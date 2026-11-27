@@ -66,16 +66,14 @@ pub fn extract_native_insomnia_with_ownership<E: GeneralEndpoint + Clone + 'stat
 }
 
 impl NativeInsomniaExtraction {
-    pub fn import_checkpoint_matches(
-        payload: &[u8],
-        model: &str,
-        destination: Option<[u8; 16]>,
-    ) -> bool {
+    pub fn import_checkpoint_matches(payload: &[u8], destination: Option<[u8; 16]>) -> bool {
         serde_json::from_slice::<Value>(payload)
             .ok()
             .is_some_and(|value| {
                 value["version"] == 1
-                    && value["model"] == model
+                    && value["model"]
+                        .as_str()
+                        .is_some_and(|model| !model.trim().is_empty())
                     && (value.get("destination") == Some(&json!(destination))
                         || value.get("destination") == Some(&Value::Null))
             })

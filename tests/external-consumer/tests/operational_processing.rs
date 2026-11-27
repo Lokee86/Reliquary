@@ -222,6 +222,13 @@ fn configured_import_processes_rel_and_phy_and_reopens_without_republication() {
     let fixture = Fixture::start_with({
         let compatible_drift = Arc::clone(&compatible_drift);
         move |request, changed_profile| {
+            assert!(
+                request["model"] != "other-insomnia-model"
+                    || !request["response_format"]["json_schema"]["name"]
+                        .as_str()
+                        .is_some_and(|name| name.starts_with("insomnia_")),
+                "resuming a saved extraction must not run extraction with the new model"
+            );
             let mut reply = fixture_reply(request, changed_profile);
             if !changed_profile && compatible_drift.load(Ordering::Acquire) {
                 if let Some(data) = reply["data"].as_array_mut() {
@@ -339,7 +346,7 @@ fn configured_import_processes_rel_and_phy_and_reopens_without_republication() {
         &root.join("other.cfg"),
         &url,
         &[
-            (ModelSlot::General, "fixture"),
+            (ModelSlot::General, "other-insomnia-model"),
             (ModelSlot::EntityResolution, "fixture"),
             (ModelSlot::Dream, "other-dream-model"),
         ],

@@ -330,12 +330,7 @@ impl Gateway {
             instance.with_entity_phy_writer(phy, |_| ())?;
         }
         if let Some(id) = options.import_id.as_deref() {
-            instance.check_import_processing_binding(
-                owner,
-                id,
-                endpoint.as_ref().expect("import needs Insomnia").model(),
-                options.destination,
-            )?;
+            instance.check_import_processing_binding(owner, id, options.destination)?;
         }
         let keys = std::iter::once(owner)
             .chain(options.destination)
@@ -629,15 +624,13 @@ impl Instance {
         &self,
         owner: OwnerId,
         import_id: &str,
-        model: &str,
         phy: Option<OwnerId>,
     ) -> Result<(), GatewayError> {
         Ok(self.with_writable_reliquary(owner, |rel| {
             let destination = phy.map(OwnerId::as_bytes);
-            rel.validate_import_processing_binding(import_id, model, destination, |payload| {
+            rel.validate_import_processing_binding(import_id, destination, |payload| {
                 reliquary_application::NativeInsomniaExtraction::import_checkpoint_matches(
                     payload,
-                    model,
                     destination,
                 )
             })
@@ -793,7 +786,7 @@ impl Instance {
         let endpoint = SharedEndpoint(endpoint);
         let ownership = ownership.map(SharedEndpoint);
         let due = if let Some(id) = import_id {
-            self.check_import_processing_binding(owner, id, endpoint.model(), options.destination)?;
+            self.check_import_processing_binding(owner, id, options.destination)?;
             let (progress, due) = self.with_writable_reliquary(owner, |rel| {
                 inspect_insomnia_work(rel, import_id, now_ns(), options.max_episodes)
             })??;

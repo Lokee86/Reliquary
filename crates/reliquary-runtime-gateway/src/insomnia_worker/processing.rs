@@ -210,13 +210,6 @@ pub(crate) fn process_claim(
             );
         }
     };
-    if import_id.is_some() && extraction.model() != endpoint.model() {
-        return hold(
-            &claim,
-            "Insomnia checkpoint uses a different configured model",
-            claim.work.held_payload.clone(),
-        );
-    }
     let payload = match extraction.checkpoint(&claim) {
         Ok(payload) => payload,
         Err(_) => return hold(&claim, "Insomnia checkpoint exceeds its bounds", None),

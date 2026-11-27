@@ -257,7 +257,6 @@ impl RelSession {
     pub fn validate_import_processing_binding(
         &self,
         import_id: &str,
-        model: &str,
         destination: Option<[u8; 16]>,
         mut checkpoint_matches: impl FnMut(&[u8]) -> bool,
     ) -> Result<(), OwnerSessionError> {
@@ -276,11 +275,10 @@ impl RelSession {
             {
                 continue;
             }
-            if completion.extractor_model != model
-                || completion
-                    .external_memory_refs
-                    .iter()
-                    .any(|reference| destination.as_deref() != Some(reference.owner_id.as_str()))
+            if completion
+                .external_memory_refs
+                .iter()
+                .any(|reference| destination.as_deref() != Some(reference.owner_id.as_str()))
             {
                 return Err(OwnerSessionError::ManagementConflict);
             }
