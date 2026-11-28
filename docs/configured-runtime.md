@@ -121,6 +121,8 @@ config.save()?;
 
 CVCFG 1.0 begins with the 12-byte header `CVCFG\0\r\n\x01\x00\x00\x00`, followed by a little-endian `u32` object count. Each entry contains a little-endian `u16` key length, `u16` schema, `u32` flags, `u32` payload length, four reserved zero bytes, then the UTF-8 key and payload. The reader rejects files over 32 MiB, more than 4096 objects, payloads over 16 MiB, duplicate keys, nonzero reserved bytes, malformed/truncated entries, and trailing data. Unknown nonreserved objects are preserved during updates. These limits and framing apply to the whole CVCFG document; encrypted credentials remain Switchboard-owned objects.
 
+Memory context retrieval uses the configured General endpoint for the Context Agent and the existing Memory Retrieval decision route for candidate selection. It uses the configured embedding route for native hybrid Archive lookup when a compatible Archive generation is available. Exact follow-ups and confirmation use the admitted owner projection and the receiving host's delivery status. [Memory context retrieval](public-product-api.md#memory-context-retrieval)
+
 ## Security and persisted state
 
 Credential values are encrypted in the config and redacted from readiness/inventory reports. The master key is held by the OS credential service, not a sibling plaintext file. The service record is keyed by config path. A legacy companion `<config-stem>.master-key.json` may be imported only by the guarded migration path: Switchboard authenticates existing ciphertext, imports and rereads the key, authenticates again, and deletes the companion only after successful verification. Failed migration keeps the companion for retry and returns an error. The CVCFG file and ciphertext are not rewritten by this key migration.

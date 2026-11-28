@@ -52,6 +52,8 @@ REL Ego preparation projects Fresh discovery sources and retained predecessor pa
 
 Context preparation prepends attributed dependency-synthesis messages before the primary request and counts them under its existing source and compaction budgets. The transcript and source view used for checkpointing contain the existing conversation evidence.
 
+The Context Agent uses the General structured endpoint for investigation, Memory declaration and the final sourced package. It invokes existing read-only lookups through an authorized adapter and sees when a search added no evidence. The regular Memory Retrieval decision endpoint continues to filter Memory candidates. [Context investigation](../../crates/reliquary-application/src/memory_context.rs)
+
 ## Failure, recovery, and invariants
 
 The key invariants are: no semantic output is treated as truth without validation; source evidence must match the owner’s accepted records; mutation is explicit and owner-local; bounded inputs are rejected before expensive reads or provider work where possible; and durable publication goes through a typed owner-session method. Recovery is performed by rereading/replaying owner state and retrying the same stable workflow identity, not by rewriting store files in Application.
