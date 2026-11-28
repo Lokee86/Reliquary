@@ -10,7 +10,18 @@ Define how `memory_context_retrieval` hands evidence to a chat or task agent and
 
 The existing recall signal can tell the chat or task agent that relevant information may be available. It can call `memory_context_retrieval` with a question. The Context Agent investigates using the authorized Reliquary read tools, and the Query Agent filters search candidates for relevance.
 
-When Context retrieval is enabled, offer it as the initial memory tool. A delivered context package opens exact Memory, source, and Echo follow-ups against its evidence for the rest of the turn. A subsequent context request can include earlier packages to close gaps. The Context Agent's lookups and use of earlier packages run through the read-only retrieval path. [Benchmark evidence](../acceptance/context-retrieval-benchmark-2026-11-28.md)
+## Tools available to chat and task agents
+
+On a Context retrieval turn, `memory_context_retrieval` is the sole tool for general memory questions. It remains available throughout the turn. A later call can include earlier packages to close gaps. The Context Agent runs its searches and use of earlier packages through the read-only retrieval path. [Benchmark evidence](../acceptance/context-retrieval-benchmark-2026-11-28.md)
+
+Once the host confirms delivery of a context package, unlock these exact follow-ups for the rest of that turn.
+
+- Read an Archive source by its disclosed reference.
+- Read Echo for a disclosed source.
+- Read a Memory by its disclosed exact reference.
+- Traverse the Graph from a disclosed Memory reference through the existing bounded traversal.
+
+Follow-ups use references from the package's evidence or from an authorized exact follow-up in the same turn. A new turn starts with the exact follow-ups locked.
 
 ## Context package handoff
 
@@ -21,7 +32,7 @@ Core rechecks the exact owner, Memory revision, and body at handoff. Freshness a
 
 ## Direct recall and Freshness
 
-Use the same Query Agent relevance decision in both paths. The trusted caller binds retrieval to the receiving agent. Core routes a lookup for the Context Agent to inspection and keeps its approved evidence separate from the chat turn's delivered Memories. An existing direct chat or task caller still gets ordinary query, refinement, and traversal, with the ordinary award on confirmed delivery of eligible REL Memories. An exact follow-up that delivers Memory content to chat uses that same confirmation path. [Agentic selection](../../crates/reliquary-application/src/agentic_retrieval.rs) · [Host-admitted chat retrieval](../public-product-api.md#host-admitted-chat-retrieval)
+Use the same Query Agent relevance decision in both paths. The trusted caller binds retrieval to the receiving agent. Core routes a lookup for the Context Agent to inspection and keeps its approved evidence separate from the chat turn's delivered Memories. Existing direct-recall integrations retain ordinary query, refinement, and traversal through their current APIs. Confirmed delivery of eligible REL Memories still earns the ordinary access award. An exact follow-up that delivers Memory content to chat uses that same confirmation path. [Agentic selection](../../crates/reliquary-application/src/agentic_retrieval.rs) · [Host-admitted chat retrieval](../public-product-api.md#host-admitted-chat-retrieval)
 
 Share the set of credited Memories across packages and direct reads within the receiving turn. Deduplicate by owning REL and Memory ID, while retaining the exact revision and body as delivery evidence. Reuse the owner's current access award and the existing receipt retry rules. Archive, Echo, and PHY evidence carry no REL Memory access award.
 
