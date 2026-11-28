@@ -22,7 +22,7 @@ Core discovers Entity pairs across authorized RELs from matching names, aliases 
 
 Core supports explicit, reversible operator confirmation for a selected cross-REL pair. Enabling the action in Hermes requires a trusted operator interaction and its own host verification. [Public API](../public-product-api.md#confirm-or-undo-separation)
 
-The Context Agent design covers the evidence handoff for `memory_context_retrieval` and how it shares confirmed-use Freshness with direct recall. [Memory context retrieval design](memory-context-retrieval-design-2026-11-28.md)
+The Context Agent design covers the evidence handoff for `memory_context_retrieval` and how it shares confirmed-use Freshness with direct recall. [Memory context retrieval design](memory-context-retrieval-design-2026-11-28.md) · [Specification and implementation plan](memory-context-retrieval-spec-2026-11-28.md)
 
 ## Shared Memory Web audit
 
