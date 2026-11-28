@@ -32,6 +32,8 @@ Cross-owner workflows keep each mutable authority local. When an operation affec
 
 Native import Dream retries a conflicting lifecycle proposal up to twice on the same pinned Memory frontier before any later Memory can publish. If the conflict persists, Application evaluates the final judgments in pinned candidate order, retains the compatible decisions, and records each incompatible pair as rejected. The validated effects and pair outcomes are published through the same grouped owner commit before the next Memory advances. Provider errors and stale owner evidence still follow their existing failure paths.
 
+Historical Freshness scores the accepted Archive turns through the import cut. The source Episode and retained evidence determine when imported Memories become available for scoring. Application uses the same scorer for new imports and for correcting a completed import at its original owner cut. The correction uses the accepted Dream settlements and requires no inference.
+
 Inspection projects a Memory summary for one ID at an exact owner cut. It shares the paginated list's lifecycle, canonical status, and Community projection.
 
 Inspection selects the retained revision metadata before loading its payload. Application propagates a failed leased Memory or Archive read as a verification error. A recorded tombstone or pruned body retains its typed availability.

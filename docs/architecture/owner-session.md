@@ -41,6 +41,8 @@ When graph-prefix replay proves an embedded explicit Begin against its birth cut
 
 The standalone Dream proof scan skips raw Frontier bodies after full REL graph-prefix replay validates them. Freshness checkpoint restore rebuilds event, receipt, and turn indexes from the accepted journal, including the events derived from accepted uses.
 
+Historical Freshness binds each new imported Memory to its verified extraction receipt. The latest accepted Archive activity in the Episode and its retained Memory evidence determine the historical birth and first-cycle Dream position. Web enrollment still comes from the durable Freshness journal. A Memory with recorded admission starts historical decay at the source position. A completed import at the original Archive, Memory, Graph, and Freshness cuts can append one Archive-timeline snapshot over a journal-timed snapshot. The original import settlement and completion receipts remain available as evidence for their physical prefix.
+
 During full leased REL replay, the packed vector store verifies each matrix in 64 KiB pages and retains its physical location and page digests. The graph-prefix check uses those admitted positions to enforce that Memory vector publications follow their backing matrices. Memory and Freshness apply their frame size limits to the records they replay.
 
 A failed checkpoint publication keeps the verified hash on the current writer lease. A later refresh on that lease can hash only the appended bytes.
