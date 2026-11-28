@@ -22,6 +22,8 @@ Core discovers Entity pairs across authorized RELs from matching names, aliases 
 
 Core supports explicit, reversible operator confirmation for a selected cross-REL pair. Enabling the action in Hermes requires a trusted operator interaction and its own host verification. [Public API](../public-product-api.md#confirm-or-undo-separation)
 
+The Context Agent design covers the evidence handoff for `memory_context_retrieval` and how it shares confirmed-use Freshness with direct recall. [Memory context retrieval design](memory-context-retrieval-design-2026-11-28.md)
+
 ## Shared Memory Web audit
 
 Ego and Perception use the same audit code for bounded batches, coverage of selected Memories, optional authorized REL search and source references. One structured discovery call returns two lists. Ego receives suggested topics and Fresh Memory references. Perception receives proposed Observations and source references, with resolved Entities for Relationships. [Audit handoff](memory-web-audit-handoff-spec-2026-11-26.md)
