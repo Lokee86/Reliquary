@@ -1,8 +1,9 @@
 use super::*;
 use crate::{
-    EarlierMemoryContextPackage, MemoryAssociationAction, MemoryAssociationRequest,
-    MemoryContextClock, MemoryContextDeliveryOutcome as Delivery, MemoryContextFollowUp,
-    MemoryDeliveryStatus, OwnerKind, Phylactery,
+    CorrectMemoryRequest, EarlierMemoryContextPackage, MemoryAssociationAction,
+    MemoryAssociationRequest, MemoryBodyId, MemoryContextClock,
+    MemoryContextDeliveryOutcome as Delivery, MemoryContextFollowUp, MemoryDeliveryStatus,
+    OwnerKind, Phylactery,
 };
 use reliquary_freshness_store::{FreshnessMemoryId, FreshnessStore};
 use reliquary_owner_session::{
@@ -145,10 +146,12 @@ impl GeneralEndpoint for Script {
             }
             ("earlier", 0) => {
                 assert!(evidence().any(|item| item["data"]["title"] == "Quasar flag"));
+                assert!(!evidence().any(|item| item["data"]["title"] == "Side note"));
+                assert_eq!(history[0]["details"]["unavailable_earlier_evidence"], 1);
                 heads(json!([]))
             }
             ("earlier", 1) => {
-                json!({"claims": [], "gaps": ["No further source for the new question."], "follow_up": []})
+                json!({"claims": [], "gaps": ["One source from the earlier package is unavailable."], "follow_up": []})
             }
             _ => panic!("unexpected Context round {question} {round}: {input}"),
         };
@@ -416,6 +419,29 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         }
     );
 
+    {
+        let work = instance.workspace_management(owner).unwrap();
+        let side_note = work.memory(link).unwrap();
+        let body = MemoryBodyId(std::array::from_fn(|i| {
+            u8::from_str_radix(&side_note.body_id[2 * i..2 * i + 2], 16).unwrap()
+        }));
+        work.correct_memory_at_cut(
+            instance
+                .semantic_graph_inspection_cut(owner, OwnerKind::Rel)
+                .unwrap(),
+            CorrectMemoryRequest {
+                request_id: "replace-context-side-note".into(),
+                memory_id: link,
+                expected_revision: side_note.revision,
+                expected_body_id: body,
+                title: "Replacement note".into(),
+                content: "This supersedes the earlier note.".into(),
+                created_at_ns: NOW,
+            },
+        )
+        .unwrap();
+    }
+
     let mut next = instance
         .begin_memory_context_turn(Some(owner), Some(active.clone()), "conversation", "next")
         .unwrap();
@@ -432,10 +458,13 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
     let later = next
         .retrieve("earlier", &[earlier], clock(), &runtime, &router, || true)
         .unwrap();
-    let rejected = next
-        .prepare_delivery(&[next.projection(&later).unwrap()], &router)
-        .unwrap()
-        .operation;
+    let later = next.projection(&later).unwrap();
+    let package: Value = serde_json::from_str(&later.content).unwrap();
+    assert_eq!(
+        package["gaps"],
+        json!(["One source from the earlier package is unavailable."])
+    );
+    let rejected = next.prepare_delivery(&[later], &router).unwrap().operation;
     status
         .lock()
         .unwrap()
