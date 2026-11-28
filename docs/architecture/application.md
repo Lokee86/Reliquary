@@ -38,6 +38,8 @@ Inspection projects a Memory summary for one ID at an exact owner cut. It shares
 
 Inspection selects the retained revision metadata before loading its payload. Application propagates a failed leased Memory or Archive read as a verification error. A recorded tombstone or pruned body retains its typed availability.
 
+Current Memory detail includes the owner-projected Freshness score when available. The score applies to an admitted, unarchived REL Memory. Historical revision inspection continues to project the selected revision and its retained lifecycle.
+
 Community recompute solves the captured graph and calculates coverage and modularity. Preview returns the report. Apply sends that same partition and its captured versions to the REL writer.
 
 For cross-REL Entity identity, Application exposes the Entity resolver’s owner-local key index to Gateway for paged candidate lookup. Gateway supplies one authorized owner pair at a time. Application prepares and evaluates one pair-specific judgment from the bounded evidence supplied by Gateway. Missing independent evidence settles the pair as unresolved. When both sides can support a judgment, Application invokes the Entity resolver and turns its checked answer into a receipt for the recording REL. During inspection, Application follows each citation to the corresponding owner's retained evidence. A mention citation recovers its exact Memory excerpt after checking the resolved Entity, mention revision or migrated source ordinal, and Memory body. A Relationship citation recovers the grounded quote from its cited Memory.
