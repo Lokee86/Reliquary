@@ -16,6 +16,8 @@ The current owner formats are REL 2.1 and PHY 2.1. `Rel` and `Phylactery` expose
 
 `Gateway::mount_owner_path` admits the selected current owner once and returns its ID. Supply the previously reviewed or registered ID when it is known. Core checks it and the requested file kind on the same leased handle before registering the mount. A detached owner snapshot and a subsequent trusted mount remain independent.
 
+Use `Gateway::mount_shared_phylactery_path` when independent trusted host profiles need to share the same PHY. Each host separately grants access to the registered owner. Reads acquire shared file leases and writes acquire exclusive file leases for the operation. Each open checks the owner and the admitted history generation. Coordinate maintenance with every host that uses the shared file.
+
 `Rel::read(path, operation)` lends the callback an opaque `RelRead` for metadata, conversation listings, and Memory history. Core holds a shared lease through the callback and can use a verified checkpoint to serve historical payloads on demand. `Rel::open` provides an owned, detached snapshot. `Rel::verify` performs a complete audit.
 
 A trusted host can release a read-only PHY mount through `HostAdmissionControl::detach_read_only_phylactery(owner)` after draining its requests. The operation leaves other mounts available. Host credential revocation and owner selection remain explicit lifecycle steps.
@@ -203,9 +205,13 @@ Later edits to the reviewed Entities preserve the confirmation when both histori
 
 `resolve_rel_dependencies()` returns the ordered, granted closure, ending with the source REL. A denied branch contributes no owners through that path. A granted dependency that is unavailable prevents a partial resolution. `Instance::prepare_context_workflow` renders current stored Ego syntheses from the resolved dependencies ahead of the primary request as budgeted evidence. Caller token estimates cover the base request. Requests, plans and finalization recheck the resolved mounts, declarations and synthesis cuts. Compaction uses its original transcript sources.
 
+`Instance::scoped_rel_dependencies` takes a trusted host's selection. `RelDependencyScope::PrimaryOnly` restricts the graph to the primary REL. `Project(owner)` follows one declared direct dependency and its granted descendants. `All` follows the conventional granted closure. `begin_memory_context_turn_with_dependencies` allows bounded read-only searches and exact follow-ups over the selected dependencies. `begin_scoped_retrieval_with_dependencies` and `begin_scoped_chat_retrieval_with_dependencies` include the selected branch in the ordinary ranking with the primary REL and active PHY. Each result retains its source owner and exact revision. Recovery rechecks the mounted scope and selected evidence. Confirmed use can credit eligible memories in the primary REL.
+
 ## Ego
 
 `Instance::start_ego_worker` binds the explicitly selected writable PHY, readable source RELs, configured routes and a profile-local pending directory. The host retains the worker handle while that admission is current and drains it before changing the profile's routes or mounts. Ordinary chat read credentials can call `ego_context` at request assembly with active owner IDs, query and host token budget.
+
+Persistent-agent hosts call `ego_context_with_options` with `EgoIdentityPolicy::Exclude` and the selected `RelDependencyScope`. The package leaves Identity empty and never passes its text to the counter. Pins, the PHY summary and the scoped REL summaries use the available budget. The host retains its own system instructions and personality. Stored Identities remain available to authorized ordinary assistants and management callers.
 
 `ego_pins` gives the Inspector and assistant the same scoped lookup. `pin_anchor`, `modify_anchor` and `delete_anchor` require the owning write grant and an exact Pin revision for edits and removal. Priority-only patches preserve the text. Named PHY Identities have separate revision and selection controls. The trusted host presents the immutable `prepare_ego_identity` draft and uses `approve_ego_identity` after user approval. The approval is bound to the owner, mounted writer, originating Instance and exact revision.
 
