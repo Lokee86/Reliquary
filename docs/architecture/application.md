@@ -54,6 +54,8 @@ Context preparation prepends attributed dependency-synthesis messages before the
 
 The Context Agent uses the General structured endpoint for investigation, Memory declaration and the final sourced package. It invokes existing read-only lookups through an authorized adapter and sees when a search added no evidence. The regular Memory Retrieval decision endpoint continues to filter Memory candidates. [Context investigation](../../crates/reliquary-application/src/memory_context.rs)
 
+Copied-source preparation binds explicit retention to the verified completed user message. The plan ends that Episode at the user node and sends later rows to the next normal Episode. The import key freezes that split and the request binding with the accepted snapshot. The same Insomnia ledger and bounded evidence retrieval handle the requested proposition. [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
+
 ## Failure, recovery, and invariants
 
 The key invariants are: no semantic output is treated as truth without validation; source evidence must match the owner’s accepted records; mutation is explicit and owner-local; bounded inputs are rejected before expensive reads or provider work where possible; and durable publication goes through a typed owner-session method. Recovery is performed by rereading/replaying owner state and retrying the same stable workflow identity, not by rewriting store files in Application.

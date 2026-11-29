@@ -85,6 +85,8 @@ Ego records keep the REL and PHY 2.1 headers and the existing ego history sequen
 
 The PHY audit binds initial pages and changes to the owner history generation and the captured Memory, Graph and Dream settlement clocks. A current, active Memory can supply evidence after its first Dream settlement or under its retained accepted PHY import authority. A changes page compares eligible revisions at the previous and captured cuts and includes withdrawals. Multiple changes to the same Memory within a page return one entry. [PHY capture reads](../../crates/reliquary-owner-session/src/session/phy_audit.rs)
 
+The REL writer derives explicit retention work from the accepted Archive Episode. It preserves an active lease when attaching a request and derives the saved outcome during the existing grouped publication. Reopen restores the request index from the work records and validates the saved owner's membership in the accepted completion. Exact verified copies retain the evidence. Fresh-history rewrite and divergent reconciliation refuse explicit requests because those operations cannot carry the whole binding. [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
+
 ## Failure, recovery, and invariants
 
 Important guarantees are owner/file-kind matching, no cross-owner write, deterministic retry identity, typed replay, and all-or-rejected grouped publication where the operation defines a group. An interrupted or uncertain publication is reconciled from owner records and stable operation ids; callers must not infer success from a prepared value alone. Verified copy/reconciliation APIs preserve source owners and reopen the result before reporting verification.
