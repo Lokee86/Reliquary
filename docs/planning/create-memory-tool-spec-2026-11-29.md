@@ -1,6 +1,6 @@
 # Explicit Memory creation tool
 
-Parent index: [Planning](INDEX.md)
+Parent index: [Planning](./INDEX.md)
 
 ## Purpose
 
