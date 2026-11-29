@@ -3197,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "reliquary-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "reliquary-memory",
  "rpassword",
@@ -3314,7 +3314,7 @@ dependencies = [
 
 [[package]]
 name = "reliquary-memory"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "blake3",
  "reliquary-application",
