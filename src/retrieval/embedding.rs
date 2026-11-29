@@ -18,11 +18,14 @@ impl Instance {
     pub(super) fn embed_scoped_query(
         &self,
         session: &RetrievalSession,
-        phy: OwnerId,
         query: &str,
         endpoint: Arc<dyn EmbeddingEndpoint>,
     ) -> Result<Option<MemoryQueryEmbedding>, GatewayError> {
-        let phy_profiles = self.inner.phy_retrieval_embedding_profiles(phy.into())?;
+        let phy_profiles = session
+            .phy
+            .map(|phy| self.inner.phy_retrieval_embedding_profiles(phy.into()))
+            .transpose()?
+            .unwrap_or_default();
         let rel_profiles = session
             .rel
             .map(|rel| self.inner.scoped_rel_embedding_profiles(rel.into()))

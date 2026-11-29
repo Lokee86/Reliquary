@@ -79,6 +79,7 @@ pub struct RetrievalSession {
     phy: Option<OwnerId>,
     mode: RetrievalMode,
     embedding_route: Option<String>,
+    dependency: bool,
 }
 
 impl RetrievalSession {
@@ -238,6 +239,7 @@ impl Instance {
             phy: None,
             mode,
             embedding_route: embedding_route.map(str::to_owned),
+            dependency: false,
         })
     }
 
@@ -264,6 +266,7 @@ impl Instance {
             phy: Some(private),
             mode,
             embedding_route: None,
+            dependency: false,
         })
     }
 
@@ -511,8 +514,8 @@ impl Instance {
                     query
                         .zip(endpoint)
                         .map(|(query, endpoint)| {
-                            if let Some(phy) = session.phy {
-                                self.embed_scoped_query(session, phy, &query, endpoint)
+                            if session.phy.is_some() || session.dependency {
+                                self.embed_scoped_query(session, &query, endpoint)
                             } else {
                                 self.embed_retrieval_query(
                                     session.owner,

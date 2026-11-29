@@ -16,6 +16,8 @@ Gateway does not own physical/semantic store encoding, Application publication p
 
 Mount admission checks owner identity and REL/PHY kind before registering an owner. Principal grants scope Instance methods, including the read-only `has_active_vectors` summary used by hosts to bind non-secret metadata before inference-backed writes. Callers cannot reuse an Instance's prepared retrieval or generation subscription across another owner, principal, stream, or Gateway binding. Worker queues serialize mutations for each mounted owner and shut down with the Gateway lifecycle.
 
+A trusted integration can opt into shared PHY admission for multiple profiles. Each operation uses the owner-session lease for its verified read or write. Gateway keeps the admitted owner and history generation, and each profile's credentials and active-owner binding still govern access. A host drains operations and workers before detaching its mount.
+
 A leased REL writer can restore a verified owner-session checkpoint during the mount. Gateway gives the owner session an opportunity to refresh derived state at its serialized writer boundary. The existing principal, owner, and cut checks continue to govern reads from preserved history.
 
 A direct Memory summary read uses the mounted REL or PHY covered by the Instance's read grant. Application checks the requested cut, and Gateway rechecks the credential before returning the summary.
@@ -51,6 +53,8 @@ A trusted path mount prepares the owner state under its file lease and checks th
 Trusted host control releases a read-only PHY under the same mount guard as quiescence. Callers drain owner operations and update their admission grants at the host boundary.
 
 Gateway coordinates REL dependency edits with mount changes under one topology guard. It validates each proposed reachable graph and resolves context in dependency-first order with an explicit read grant at each traversed owner. The prepared context carries weak mount bindings, the declaration generations and synthesis cuts. Gateway rechecks those bindings on delivery and finalization. Token counting and inference run after the locks are released.
+
+An enrolled agent's harness supplies its dedicated primary REL and selects the current project from its declared dependencies. Ego and Context discovery follow the selected granted branch. Project sources retain their own provenance and stay read-only in the agent's receiving turn. At Ego assembly the harness can exclude PHY Identity before it is read for the package or counted. The same grants govern Pins and summaries.
 
 Authentication with `ManageRel` admits Perception work for that owner's writable REL. The lifecycle takes one owner-worker lease per poll and binds the credential, mount and configured routes. It performs provider work outside the writer lock and validates the same binding before publication. A progress record retains separate cursors for routine discovery, older samples and evidence that settles between audits. The initial discovery cursor advances across the eligible web in batches of up to 125 Memories. An accepted batch can hand off Ego topics with Memory references and Perception proposals with sources for Application to synthesize. Optional lexical and
 graph requests recheck the same REL owner grant and capture before returning evidence.

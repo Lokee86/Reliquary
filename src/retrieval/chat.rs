@@ -78,6 +78,16 @@ impl Instance {
         Ok(self.chat_retrieval(session))
     }
 
+    pub(super) fn begin_dependency_chat_retrieval(
+        &self,
+        owner: OwnerId,
+        turn_id: &str,
+    ) -> Result<ChatRetrieval, ProductError> {
+        let mut session = self.begin_retrieval(owner, turn_id, RetrievalMode::Inspect)?;
+        session.dependency = true;
+        Ok(self.chat_retrieval(session))
+    }
+
     pub fn begin_scoped_chat_retrieval(
         &self,
         rel: Option<OwnerId>,

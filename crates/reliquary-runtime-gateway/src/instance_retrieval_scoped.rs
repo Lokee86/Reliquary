@@ -47,7 +47,7 @@ impl ActivePhyRecall {
 }
 
 enum PhyMount {
-    Read(Weak<PhySession>),
+    Read(Weak<MountedPhyReader>),
     Write(Weak<MountedPhyWriter>),
 }
 
