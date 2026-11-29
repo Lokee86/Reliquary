@@ -170,7 +170,7 @@ impl Instance {
         request: [u8; 32],
         conversation: Option<&str>,
     ) -> Result<Option<MemoryRetentionStatus>, ProductError> {
-        self.require(OwnerGrant::ViewRel(owner))?;
+        self.require_rel_read(owner)?;
         Ok(self
             .inner
             .memory_retention_status(owner.into(), request, conversation)?)
@@ -182,7 +182,7 @@ impl Instance {
         owner: OwnerId,
         import: &str,
     ) -> Result<Option<OwnerId>, ProductError> {
-        self.require(OwnerGrant::ViewRel(owner))?;
+        self.require_rel_read(owner)?;
         Ok(self
             .inner
             .copied_import_destination(owner.into(), import)?
