@@ -83,6 +83,10 @@ pub struct RetrievalSession {
 }
 
 impl RetrievalSession {
+    pub fn dependency_owners(&self) -> impl Iterator<Item = OwnerId> + '_ {
+        self.inner.dependency_owners().map(Into::into)
+    }
+
     pub fn owner(&self) -> OwnerId {
         self.owner
     }
@@ -251,14 +255,46 @@ impl Instance {
         turn_id: &str,
         mode: RetrievalMode,
     ) -> Result<RetrievalSession, ProductError> {
+        self.begin_scoped_retrieval_with_scope(rel, phy, turn_id, mode, None)
+    }
+
+    /// Bind a request to the primary REL, active PHY and authorized project scope.
+    pub fn begin_scoped_retrieval_with_dependencies(
+        &self,
+        primary: OwnerId,
+        phy: ActivePhyRecall,
+        turn_id: &str,
+        mode: RetrievalMode,
+        scope: crate::RelDependencyScope,
+    ) -> Result<RetrievalSession, ProductError> {
+        self.begin_scoped_retrieval_with_scope(Some(primary), phy, turn_id, mode, Some(scope))
+    }
+
+    fn begin_scoped_retrieval_with_scope(
+        &self,
+        rel: Option<OwnerId>,
+        phy: ActivePhyRecall,
+        turn_id: &str,
+        mode: RetrievalMode,
+        scope: Option<crate::RelDependencyScope>,
+    ) -> Result<RetrievalSession, ProductError> {
         if let Some(rel) = rel {
             self.require_rel_read(rel)?;
         }
         let private = phy.owner();
         self.require_phy_read(private)?;
-        let inner =
+        let inner = if let Some((primary, scope)) = rel.zip(scope) {
+            self.inner.begin_scoped_memory_retrieval_with_dependencies(
+                primary.into(),
+                phy.0,
+                turn_id,
+                mode,
+                scope.into(),
+            )?
+        } else {
             self.inner
-                .begin_scoped_memory_retrieval(rel.map(Into::into), phy.0, turn_id, mode)?;
+                .begin_scoped_memory_retrieval(rel.map(Into::into), phy.0, turn_id, mode)?
+        };
         Ok(RetrievalSession {
             inner,
             owner: rel.unwrap_or(private),
@@ -527,6 +563,7 @@ impl Instance {
                                     Some(MemoryQueryEmbedding {
                                         rel_profile: Some(profile),
                                         phy_profile: None,
+                                        dependencies: Default::default(),
                                         vector,
                                     })
                                 })

@@ -98,6 +98,24 @@ impl Instance {
         Ok(self.chat_retrieval(session))
     }
 
+    /// Create an inspecting chat controller with the host's authorized project scope.
+    pub fn begin_scoped_chat_retrieval_with_dependencies(
+        &self,
+        primary: OwnerId,
+        phy: ActivePhyRecall,
+        turn_id: &str,
+        scope: crate::RelDependencyScope,
+    ) -> Result<ChatRetrieval, ProductError> {
+        let session = self.begin_scoped_retrieval_with_dependencies(
+            primary,
+            phy,
+            turn_id,
+            RetrievalMode::Inspect,
+            scope,
+        )?;
+        Ok(self.chat_retrieval(session))
+    }
+
     fn chat_retrieval(&self, session: RetrievalSession) -> ChatRetrieval {
         ChatRetrieval {
             instance: self.clone(),

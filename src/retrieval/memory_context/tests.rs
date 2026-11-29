@@ -180,6 +180,9 @@ fn context_project_evidence_remains_exact_read_only_and_bound_to_selection() {
         .join(format!("context-project-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
     let gateway = Gateway::new();
+    let phy = gateway
+        .mount_phylactery(&Phylactery::create(dir.join("private.phy")).unwrap(), false)
+        .unwrap();
     let primary = gateway
         .mount_rel(&Rel::create(dir.join("agent.rel")).unwrap(), true)
         .unwrap();
@@ -216,6 +219,11 @@ fn context_project_evidence_remains_exact_read_only_and_bound_to_selection() {
         }
         gateway.mount_rel(&rel, false).unwrap()
     });
+    if let Some(destination) = std::env::var_os("RELIQUARY_TEST_PROJECT_CONTEXT_FIXTURE_DIR") {
+        let destination = std::path::PathBuf::from(destination);
+        fs::create_dir(&destination).unwrap();
+        fs::copy(&project_files[0], destination.join("shared.rel")).unwrap();
+    }
     let (admission, _control) = TrustedHostAdmission::new([HostCredentialBinding::new(
         "agent",
         TOKEN,
@@ -224,6 +232,7 @@ fn context_project_evidence_remains_exact_read_only_and_bound_to_selection() {
             OwnerGrant::OperateRel(primary),
             OwnerGrant::ViewRel(selected),
             OwnerGrant::ViewRel(other),
+            OwnerGrant::ViewPhylactery(phy),
         ],
     )])
     .install(&gateway)
@@ -252,6 +261,27 @@ fn context_project_evidence_remains_exact_read_only_and_bound_to_selection() {
         .unwrap(),
     )
     .unwrap();
+    let mut direct = instance
+        .begin_scoped_chat_retrieval_with_dependencies(
+            primary,
+            ActivePhyRecall::new(phy),
+            "direct",
+            RelDependencyScope::Project(selected),
+        )
+        .unwrap();
+    let result = direct
+        .query_memory_limited("approved beacon", &runtime, 2)
+        .unwrap();
+    let preview = result.preview.unwrap();
+    assert_eq!(preview.memories.len(), 1);
+    let direct_memory = preview.memories[0].reference();
+    assert_eq!(direct_memory.owner_id, selected.to_string());
+    direct
+        .validate_scoped_memory_result(&result.result_id, std::slice::from_ref(&direct_memory), &[])
+        .unwrap();
+    direct
+        .accept_scoped_memory_result(&result.result_id, std::slice::from_ref(&direct_memory), &[])
+        .unwrap();
     let confirmed = Arc::new(Mutex::new(None));
     let router = admission.connect_memory_context_host({
         let confirmed = confirmed.clone();
@@ -310,6 +340,7 @@ fn context_project_evidence_remains_exact_read_only_and_bound_to_selection() {
 
     management.replace_rel_dependencies(1, &[other]).unwrap();
     assert!(turn.projection(&id).is_err());
+    assert!(direct.query_memory("approved beacon", &runtime).is_err());
     assert!(
         turn.exact(MemoryContextFollowUp::Memory, reference)
             .is_err()
