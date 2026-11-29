@@ -59,7 +59,6 @@ fn receipt(id: EpisodeId) -> AcceptedCompletionState {
         }],
         rejected_count: 2,
         retention: None,
-        retention: None,
     }
 }
 
