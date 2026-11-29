@@ -106,6 +106,7 @@ fn versioned_episode_and_turns_admit_normal_grouped_work_after_reopen() {
         freshness_birth_turn: Some(2),
         freshness_policy_version: Some(1),
         freshness_birth_memory_ids: vec![memory.0],
+        retention: None,
     };
     assert_eq!(
         writer

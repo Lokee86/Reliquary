@@ -12,7 +12,7 @@ The current public contract is owned by [API](../public-product-api.md), [CLI](.
 
 ## Active planning
 
-1. **Memory creation tool.** Recover the explicit retention operation through Insomnia. The existing design closes the Episode through the initiating turn, gives it immediate processing priority, and reports success when a canonical Memory with that turn as provenance commits. [Tool specification and implementation plan](create-memory-tool-spec-2026-11-29.md)
+1. **Memory creation tool rollout.** Core and the host adapters implement explicit live retention. Enable it with compatible readers and a trusted completed-turn source. [Public API](../public-product-api.md#explicit-memory-requests) · [Tool specification](create-memory-tool-spec-2026-11-29.md)
 2. **Performance optimization and benchmarking.** Carry forward the [owner-open measurements](#owner-open-performance) for latency and peak working set. The matched Space Rocks trial established a baseline for the retrieval tools. Measuring the effect of Freshness requires a comparison with different scores. [Retrieval benchmark](../acceptance/context-retrieval-benchmark-2026-11-28.md)
 3. **Control and governance tooling.** Design discovery starts from existing owner grants, checked Memory changes, source import and removal, provenance inspection, Ego controls and verified copy maintenance. Decide which operator actions to expose across hosts, how to authorize them, and how to show the resulting change and its history. [Public operations](../public-product-api.md#api-families) · [Inspection and operation](../operator-workflow.md#search-and-inspect) · [Existing Ego controls](#ego-summary-inspection-and-control)
 

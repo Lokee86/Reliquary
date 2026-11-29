@@ -124,6 +124,16 @@ These mutations require a mounted REL `Instance` with `ManageRel`. The caller fi
 
 `change_memory_association(expected_cut, request)` accepts a `MemoryAssociationRequest` with principal-bound `request_id`, source and target IDs and revisions, action (`Link` or `Unlink`), and optional expected edge ID/revision. The source and target must be distinct and current at the accepted cut. The supported user-origin association is a directed Topical edge; an unlink must identify the exact edge revision. A successful `MemoryAssociationReceipt` contains the resulting edge, cut, and `replayed` flag. Unlink is recorded as an inactive user edge, so Dream processing cannot silently restore the user's removed association. Stale endpoint/cut evidence, mismatched edge identity, and changed request reuse are conflicts or stale errors rather than implicit updates.
 
+## Explicit Memory requests
+
+Hosts expose `create_memory` with an empty argument object when a live chat turn carries authenticated source admission. The tool reports `pending_source` after the host records the request. Use `Instance::prepare_memory_retention` with the current REL, a stable host turn key, and the eligible PHY when present. Keep the returned binding with the original turn.
+
+For native turns, call `admit_native_memory_retention` with the exact Archive conversation, branch, and committed user node. For copied capture, use `NativeImportPlan::bind_memory_retention` with the binding and the verified completed user message ID. The copied snapshot and its normal predecessor and removal checks are still required. A new Episode ends at the user node and preserves the remaining turn range for ordinary processing.
+
+Use `Instance::memory_retention_status` with the request ID and the source conversation when known. The current grant and source standing govern the reply. `saved` identifies the verified owner, Memory ID, and revision. Other outcomes are `queued`, `held`, `unresolved`, and `unavailable`. Repeating the same request binding returns the existing outcome. An explicit request and its status lookup award no retrieval Freshness.
+
+REL and PHY keep their 2.1 headers. Readers that predate the explicit request records can reject an owner containing those records. Update the compatible host builds before enabling the tool for a shared owner. [Implementation spec](planning/create-memory-tool-spec-2026-11-29.md)
+
 ## Native and copied-source import contracts
 
 `NativeImportPlan::from_path` prepares a bounded ChatGPT export or normalized manifest, optionally selected by a half-open RFC3339 window. `NativeImportPlan::from_hermes_copy` accepts a trusted host's already privacy-filtered text snapshot, including original profile/session scope, optional known branch/revision, ordered source message IDs, roles, timestamps, text, and provenance-only author metadata. Copy bytes and message sizes are bounded. The resulting receipt preserves the source digest and identity; a local Archive branch describes only the accepted copied view. Unknown source branch or parent identity is not asserted, and author metadata grants no PHY access.

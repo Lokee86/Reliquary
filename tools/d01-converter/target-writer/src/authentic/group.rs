@@ -154,6 +154,7 @@ pub(super) fn append(
         freshness_birth_turn,
         freshness_policy_version,
         freshness_birth_memory_ids,
+        retention: None,
     };
     let bytes = completion
         .encode_retained(group.layout, group.transaction_time_ns)
