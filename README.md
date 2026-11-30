@@ -38,6 +38,14 @@ Expected result: each successful invocation writes one JSON object to stdout. A 
 - Documentation navigation: [Documentation index](docs/INDEX.md)
 - Canonical architecture: [System](docs/architecture/system.md), [storage](docs/architecture/storage.md), [owner session](docs/architecture/owner-session.md), [application](docs/architecture/application.md), [semantic processing](docs/architecture/semantic-processing.md), [gateway](docs/architecture/gateway.md), [Switchboard](docs/architecture/switchboard.md)
 
+## Benchmarks and case studies
+
+- [Space Rocks: project-memory retrieval](docs/acceptance/context-retrieval-benchmark-2026-11-28.md) (November 2026). On a project archive of 55,724 turns, the agent with the full Memory toolkit answered all three questions correctly within 150 seconds each. With Archive search and source reads alone, it answered one and timed out on two. For the hot-lane question, both arms found the right rule; the Archive-only agent kept looking for a later revision, while the full-tool agent answered in five calls. This is a paired case study of the full toolkit, not a graph-only ablation.
+- [LoCoMo](https://github.com/snap-research/locomo) (August 2026, Reliquary Archive only). Iterative Archive search returned **93.48% exact-turn evidence recall** on completed questions, versus **72.45%** for the recorded one-shot Archive baseline. On the standard 1,540-question non-adversarial subset, the run scored **58.50% token F1** end to end, counting mechanical failures as zero. Insomnia, Dream, Ego, and extracted Memories were disabled. Some harness fixes were applied during the run, with only outstanding cases retried.
+- [LongMemEval-S](https://github.com/xiaowu0162/LongMemEval) (August 2026, predecessor Continuity). The Sol reader with a DeepSeek V4 Flash retrieval controller recorded **460/500 (92.0%)** end-to-end by majority judging. A separate direct-reader run returned at least one required source in **499/500 (99.8%)** cases and scored **448/500 (89.6%)** end to end. The 92.0% run combined six source runs, including retries; its uncommitted code changes were not archived, and one judge's labels were reconstructed.
+
+The August figures come from the historical `continuity-benchmarks` archive (`locomo/RESULTS.md` and `longmemeval-v1/RESULTS.md`). They describe the recorded configurations, not the current release or a common leaderboard comparison.
+
 ## Limits
 
 The normal runtime supports current REL 2.1 and PHY 2.1 files. It does not read REL 2.0/FRS07 or provide the offline converter. Reliquary is an embedded library and local CLI, not a network service or daemon. Provider readiness checks are distinct from provider calls; only `config verify --online` sends synthetic probe requests. Search and display are inspection operations and do not assert that a host consumed a Memory.
