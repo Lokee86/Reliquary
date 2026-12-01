@@ -25,12 +25,13 @@ Current product documentation for the library, CLI and trusted-host integration.
 
 - [Documentation policy](documentation-policy.md)
 - [Documentation procedure](documentation-procedure.md)
-- [Active remediation specification](engineering-standards-remediation-spec-2026-11-10.md)
-- [Deferred homogeneity and dependency-DAG roadmap](rel-homogeneity-and-dependency-roadmap-2026-11-10.md)
 
 ## Historical evidence and specifications
 
-All remaining direct records below are retained dated sources. Their current owner and archival decision are in [document disposition](development/document-disposition.md); none is a substitute for a current product contract.
+Find the current owners and archival decisions for these dated records in [document disposition](development/document-disposition.md).
+
+- [Standards remediation specification](engineering-standards-remediation-spec-2026-11-10.md)
+- [Original homogeneity and dependency-DAG roadmap](rel-homogeneity-and-dependency-roadmap-2026-11-10.md)
 
 ## Direct Files
 

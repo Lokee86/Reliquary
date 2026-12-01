@@ -2,6 +2,8 @@
 
 Parent index: [Planning](./INDEX.md)
 
+The implemented retrieval path now supports a dedicated Context Agent completion slot and availability hints that name relevant authorized RELs. [Current configuration](../configured-runtime.md#route-selection) · [Host status](roadmap.md#current-status-and-planned-ownership)
+
 ## Purpose
 
 Give a chat or task agent one way to ask Reliquary a general memory question and receive sourced context. The Context Agent investigates across the Memory web and Archive, so the receiving agent can spend its time on the task. Today the receiving agent can run broad searches itself, and the effects of inspecting evidence and delivering it need to remain distinct as a second agent enters the loop.

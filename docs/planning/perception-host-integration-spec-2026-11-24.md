@@ -2,6 +2,8 @@
 
 Parent index: [Planning](./INDEX.md)
 
+This specification records the original Jev integration. Current route selection uses the model configured for General Decision. [Current configuration](../configured-runtime.md#route-selection) · [Host status](roadmap.md#current-status-and-planned-ownership)
+
 ## Purpose
 
 Enable the released same-REL Perception lifecycle and chat recall in the Hermes directory plugin and Mercury’s built-in Reliquary integration. Each host needs to start the existing Core worker on its authorized writable RELs, supply the tested native Jev route, and return current Observations with trustworthy source references.

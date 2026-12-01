@@ -2,11 +2,11 @@
 
 Parent index: [Documentation](../INDEX.md)
 
-Unresolved future corrections and their acceptance boundaries.
+The roadmap tracks open work and implementation status. The dated plans preserve the original design and acceptance criteria for completed and superseded work as well.
 
 ## Files
 
-- [Current planning owner ](roadmap.md)
+- [Current roadmap and status](roadmap.md)
 
 
 ## Direct Files

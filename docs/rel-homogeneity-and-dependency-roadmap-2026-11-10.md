@@ -2,6 +2,8 @@
 
 Parent index: [Documentation](./INDEX.md)
 
+This dated roadmap records the pre-port design. The scope-free creation and dependency changes are complete in 2.1. [Homogeneity acceptance](acceptance/rel-homogeneity-2026-11-18.md) · [Dependency port acceptance](acceptance/rel-dependency-port-2026-11-18.md)
+
 ## Purpose
 
 Restore the previously accepted REL architecture without holding up the Hermes integration test. RELs are homogeneous memory owners. Organization, project, subproject, connection, and similar terms are **not fixed REL classes**. A directed acyclic dependency graph between REL owners supplies ambient context inheritance.

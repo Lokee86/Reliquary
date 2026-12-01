@@ -20,7 +20,7 @@ Every normal current page contains Purpose, Overview, Related docs and Notes plu
 
 [Document disposition](development/document-disposition.md) explicitly classifies retained pre-remediation records. Dated acceptance, audit, continuation and implementation-specification records remain at their original paths to preserve citations and durable evidence. Their historical status is declared by the navigation and disposition owner; their past claims are not rewritten as present acceptance. Exact historical paths listed in `section_exemptions` retain their original shape. This exception applies only to those immutable records, not to links, indexing, current owners or new documents. The supplied remediation specification keeps its purpose/problem/target/work-package shape and is an exact section-shape exception; it is not a canonical product page. No baseline hides findings.
 
-Unfinished behavior belongs in [planning](planning/roadmap.md); active defects, unsupported capabilities and unavailable verification belong in [limits](limits/current-limitations.md). The remediation specification governs this execution and does not establish implementation acceptance. The homogeneity roadmap remains a future correction.
+Unfinished behavior belongs in [planning](planning/roadmap.md). Active defects, unsupported capabilities and unavailable verification belong in [limits](limits/current-limitations.md). Implementation acceptance has its own [evidence index](acceptance/INDEX.md).
 
 ## Enforcement and status
 

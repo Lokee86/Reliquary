@@ -2,6 +2,8 @@
 
 Parent index: [Planning](./INDEX.md)
 
+Core implements this tool. It shipped in Hermes v0.3.6 and merged in Mercury. [Current API](../public-product-api.md#explicit-memory-requests) · [Host status](roadmap.md#current-status-and-planned-ownership)
+
 ## Purpose
 
 Let the user ask Reliquary to remember something in the current chat and confirm when a grounded Memory has been saved.

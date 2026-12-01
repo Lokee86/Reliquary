@@ -17,7 +17,7 @@ Current owners are the public API, operator workflow, configuration reference, f
 | [public-product-api.md](../public-product-api.md) | Current public reference; strengthened from existing text |
 | [operator-workflow.md](../operator-workflow.md) | Current practical guide; strengthened from existing text |
 | [configured-runtime.md](../configured-runtime.md) | Current configuration/security reference; strengthened from existing text |
-| [rel-homogeneity-and-dependency-roadmap-2026-11-10.md](../rel-homogeneity-and-dependency-roadmap-2026-11-10.md) | Retained deferred plan, routed by [planning](../planning/roadmap.md); not implemented behavior |
+| [rel-homogeneity-and-dependency-roadmap-2026-11-10.md](../rel-homogeneity-and-dependency-roadmap-2026-11-10.md) | Original plan for the completed [REL dependency port](../acceptance/rel-dependency-port-2026-11-18.md) and [homogeneity changes](../acceptance/rel-homogeneity-2026-11-18.md) |
 | [engineering-standards-remediation-spec-2026-11-10.md](../engineering-standards-remediation-spec-2026-11-10.md) | Retained executed local remediation specification; [acceptance](../acceptance/es06-local-verification-2026-11-11.md) separately records hosted/adoption limits |
 
 ## Historical records retained
