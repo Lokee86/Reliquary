@@ -61,9 +61,9 @@ The CLI accepts explicit RFC3339 bounds for temporal Archive search. Embedded ch
 - `config model set-ROUTE --model MODEL --credential ID [--provider openai-codex|openai-ready] [--url URL] [--reasoning none|minimal|low|medium|high|xhigh|max]`
 - `config model set-embedding --model MODEL --credential ID --dimensions N [--provider openai-codex|openai-ready] [--url URL] [--normalization l2|none]`
 - Decision routes (`general-decision`, `entity-resolution-decision`, `memory-retrieval-decision`) require `--model`, `--credential` and `--url`.
-- For each supported route, `config model clear-ROUTE` removes it. Route names are `general`, `insomnia`, `insomnia-metadata`, `entity-extraction`, `general-decision`, `entity-resolution-decision`, `memory-retrieval-decision`, `entity-resolution`, `dream`, `embedding`.
+- For each supported route, `config model clear-ROUTE` removes it. Route names are `general`, `memory-context`, `insomnia`, `insomnia-metadata`, `entity-extraction`, `general-decision`, `entity-resolution-decision`, `memory-retrieval-decision`, `entity-resolution`, `dream`, `embedding`. `memory-context` accepts the structured completion options used by `general`.
 
-For a managed Perception session, use `config model set-general-decision --model typesafe/jev-1.13 --credential ID --url URL` with the host's native decision endpoint. The general and embedding routes supply discovery, synthesis and receptors. [Configured runtime](../configured-runtime.md)
+For a managed Perception session, use `config model set-general-decision --model MODEL --credential ID --url URL` with a native endpoint that supports the choice contract. General and Embedding supply discovery, synthesis and receptors. [Configured runtime](../configured-runtime.md)
 
 ## Interactive JSONL
 

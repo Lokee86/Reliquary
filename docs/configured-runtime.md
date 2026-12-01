@@ -16,9 +16,9 @@ Hosts that store model selection in Switchboard can use `ConfiguredRuntime::host
 
 `Gateway::set_runtime(Some(&runtime))` supplies the Entity route for both initial and automatic cross-REL comparisons. A trusted caller can replace the binding or clear it with `None`. Eligible sessions can complete locally decidable work before inference becomes available. [Cross-REL Entity identity](public-product-api.md#cross-rel-entity-identity)
 
-The same runtime binding starts Perception for authenticated `ManageRel` sessions on writable RELs. Hosts enabling Perception alone call `Gateway::set_perception_runtime` to keep Entity routing independent. For standalone CVCFG, configure General, Embedding and `general-decision` with model `typesafe/jev-1.13` in the decision slot. For hosted runtimes, use `ConfiguredRuntime::with_native_perception_decision(endpoint, route_identity)` on either hosted constructor. The native endpoint serves Observation Contribution and Verify using the same `model`, `state`, and `questions` exchange. The ordinary General Decision slot continues to serve its selected consumers. A hosted runtime without the native binding remains usable for ordinary processing and recall while Perception waits. [Same-REL Observations](public-product-api.md#same-rel-observations)
+The same runtime binding starts Perception for authenticated `ManageRel` sessions on writable RELs. Hosts enabling Perception alone call `Gateway::set_perception_runtime` to keep Entity routing independent. Configure General, Embedding and a General Decision route for Observation Contribution and Verify. Standalone Switchboard sends the configured decision model, `state`, and `questions` to the native decisions URL. Hosted Switchboard adapts its configured General Decision completion endpoint to the checked choice contract. A host can override the Observation route with `ConfiguredRuntime::with_native_perception_decision(endpoint, route_identity)`. Perception waits when the runtime has neither decision selection. [Same-REL Observations](public-product-api.md#same-rel-observations)
 
-Supply a stable nonsecret route identity of up to 256 bytes. Change it when the selected native route changes. It affects only the Perception work-attempt identity. Hosts using an HTTP decisions endpoint can build the bounded transport with `ConfiguredDecisionEndpoint::native(url, "typesafe/jev-1.13", api_key)` and pass it as an `Arc<dyn DecisionEndpoint>`. The key stays in memory in the client and belongs in the host's credential store. Offline construction validates the route, and `online_probe_route("native-perception-decision")` is the explicit synthetic probe for this binding.
+Supply a stable nonsecret route identity of up to 256 bytes. The identity and the bound decision model affect only the Perception work-attempt identity. Hosts using an HTTP decisions endpoint can build the bounded transport with `ConfiguredDecisionEndpoint::native(url, model, api_key)` and pass it as an `Arc<dyn DecisionEndpoint>`. The key stays in memory in the client and belongs in the host's credential store. Offline construction validates the route. Use `online_probe_route("native-perception-decision")` to exercise this binding with synthetic input.
 
 Hosts combining their own completion transports with a protected Switchboard embedding route can load `ResolvedEmbeddingRoute::from_path(path)` from the protected CVCFG. It returns the embedding endpoint, an endpoint-scoped provider ID and `SearchQueryDocument` semantics for `HostedInferenceIdentity`. The loader reads the explicit embedding slot and opens only its credential. Resolution is offline and returns `None` for an absent embedding slot. Requests distinguish `search_query` and `search_document`, use batches of up to 16 inputs and have a 60-second overall deadline.
 
@@ -56,7 +56,7 @@ The first saved credential creates a random master key in the operating system c
 
 ### Route selection
 
-`config model set-ROUTE` stores a model route; `clear-ROUTE` removes it. Route labels are `general`, `insomnia`, `insomnia-metadata`, `entity-extraction`, `general-decision`, `entity-resolution-decision`, `memory-retrieval-decision`, `entity-resolution`, `dream` and `embedding`. General and embedding routes select `openai-codex` or `openai-ready`; decision routes are OpenAI-compatible URLs. Configure route credential IDs to match entries in `config credential list`.
+`config model set-ROUTE` stores a model route. `clear-ROUTE` removes it. Route labels are `general`, `memory-context`, `insomnia`, `insomnia-metadata`, `entity-extraction`, `general-decision`, `entity-resolution-decision`, `memory-retrieval-decision`, `entity-resolution`, `dream` and `embedding`. General and embedding routes select `openai-codex` or `openai-ready`. Decision routes use a compatible decisions URL. Configure route credential IDs to match entries in `config credential list`.
 
 Fresh `ReliquaryConfig::new` standard model defaults are:
 
@@ -78,11 +78,12 @@ The standard profile does not create credentials for those IDs. Switchboard sele
 | Insomnia | `models.insomnia`, then General |
 | Insomnia ownership metadata | `models.insomnia_metadata`, then selected Insomnia route, then General |
 | Dream | `models.dream`, then General |
+| Context Agent | `models.memory_context`, then General |
 | Entity generative resolution | explicit `models.entity_resolution` only; otherwise unavailable |
 | Chronos decision | General Decision, then adapted General, then unavailable |
 | Entity-resolution decision | dedicated route, then General Decision, then adapted General, then unavailable |
 | Memory-retrieval decision | dedicated route, then General Decision, then adapted General, then unavailable |
-| Observation contribution and Verify | standalone native General Decision or explicit hosted native binding with `typesafe/jev-1.13`, then unavailable |
+| Observation contribution and Verify | explicit hosted decision override, then configured General Decision, then unavailable |
 | Embedding | explicit compatible Embedding route only |
 
 Entity extraction is its own general route and is not an Entity-resolution decision route. A selected route's provider failure is reported; Switchboard does not silently step down to another route after a request fails. Do not infer route readiness from a stored model label alone.
@@ -121,7 +122,7 @@ config.save()?;
 
 CVCFG 1.0 begins with the 12-byte header `CVCFG\0\r\n\x01\x00\x00\x00`, followed by a little-endian `u32` object count. Each entry contains a little-endian `u16` key length, `u16` schema, `u32` flags, `u32` payload length, four reserved zero bytes, then the UTF-8 key and payload. The reader rejects files over 32 MiB, more than 4096 objects, payloads over 16 MiB, duplicate keys, nonzero reserved bytes, malformed/truncated entries, and trailing data. Unknown nonreserved objects are preserved during updates. These limits and framing apply to the whole CVCFG document; encrypted credentials remain Switchboard-owned objects.
 
-Memory context retrieval uses the configured General endpoint for the Context Agent and the existing Memory Retrieval decision route for candidate selection. It uses the configured embedding route for native hybrid Archive lookup when a compatible Archive generation is available. Exact follow-ups and confirmation use the admitted owner projection and the receiving host's delivery status. [Memory context retrieval](public-product-api.md#memory-context-retrieval)
+The Context Agent uses the Memory Context completion route for investigation and the final package. General serves those calls when Memory Context is unset. The Query Agent and availability hint use the Memory Retrieval Decision route for candidate selection. Hybrid Archive lookup uses the Embedding route when a compatible Archive generation is available. Exact follow-ups and confirmation use the admitted owner projection and the receiving host's delivery status. [Memory context retrieval](public-product-api.md#memory-context-retrieval)
 
 ## Security and persisted state
 
