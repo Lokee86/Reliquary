@@ -59,7 +59,7 @@ Audit contract v3 lets each list request a short lexical query or follow a graph
 
 Perception Synthesize reads the selected passages to decide the exact statement, status, time scope, Relationship roles and citations. Perception then generates separate support, challenge, qualification and change receptors and uses a bounded owner back-check for additional evidence. The configured decision endpoint judges one exact draft per Verify request using the tested choice contract. A material challenge or qualification in a back-check vetoes clearance. One bounded resynthesis can produce a distinct draft for verification.
 
-Existing Observations receive one native Jev contribution request per head and bounded hit batch. Time and scope choices suppress incompatible challenge and qualification triggers. Definitive source invalidation goes straight to review. Review verifies the current claim when its proof remains eligible and uses the same Verify contract for a changed draft. [Tested contracts](../planning/perception-implementation-plan-2026-11-24.md#release-contracts)
+Existing Observations receive one Contribution request through the configured decision endpoint per head and bounded hit batch. Time and scope choices suppress incompatible challenge and qualification triggers. Definitive source invalidation goes straight to review. Review verifies the current claim when its proof remains eligible and uses the same Verify contract for a changed draft. [Tested contracts](../planning/perception-implementation-plan-2026-11-24.md#release-contracts)
 
 ## Ego summary verification
 
