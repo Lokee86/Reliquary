@@ -47,7 +47,19 @@ impl PhyWriter {
 
     /// Acquire the exclusive writer lease after current-format durable admission.
     pub fn open_path_current(path: impl AsRef<Path>) -> Result<Self, OwnerSessionError> {
-        Self::open_path_for_owner(path, None)
+        let started = std::time::Instant::now();
+        let result = Self::open_path_for_owner(path, None);
+        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+        match &result {
+            Ok(_) => tracing::event!(target: "reliquary::diagnostics", tracing::Level::INFO,
+                operation = "owner_open", phase = "admission", outcome = "completed",
+                owner_kind = "phy", open_mode = "full_replay", elapsed_ms),
+            Err(_) => tracing::event!(target: "reliquary::diagnostics", tracing::Level::WARN,
+                operation = "owner_open", phase = "admission", outcome = "failed",
+                owner_kind = "phy", open_mode = "full_replay", elapsed_ms,
+                code = "admission_failed"),
+        }
+        result
     }
 
     pub fn open_path_for_owner(

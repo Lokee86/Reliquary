@@ -36,6 +36,7 @@ license = "MPL-2.0"
 publish = false
 
 [features]
+profile-diagnostics = ["reliquary-runtime-gateway/profile-diagnostics"]
 test-support = ["reliquary-switchboard/test-support"]
 
 [dependencies]

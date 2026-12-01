@@ -99,6 +99,8 @@ REL dependency declarations are owner-local, REL-only metadata. The writer check
 
 Ordinary 2.1 owner admission replays retained publications and verifies the owning clocks and references. The offline writer uses the same native codecs and reopens its staged output through that admission. Offline comparison reads through the optional `d02-observation` feature in a separate Cargo workspace. The historical FRS07 reader and its transfer formats run in a separate checkout. REL and PHY files produced by migration follow the usual grant rules.
 
+Owner admission emits a content-free diagnostic after the actual open path resolves. Leased REL admission reports cache acceptance, rejection, or absence and the replay strategy used. Detached current-format opens report full replay. Failures carry a coarse code and elapsed time. The host chooses whether to persist these events. [Checkpoint admission](../../crates/reliquary-owner-session/src/session/checkpoint.rs)
+
 ## Code map and tests
 
 - Public ownership surface: [`crates/reliquary-owner-session/src/lib.rs`](../../crates/reliquary-owner-session/src/lib.rs), [`session.rs`](../../crates/reliquary-owner-session/src/session.rs), and [`session/rel_writer.rs`](../../crates/reliquary-owner-session/src/session/rel_writer.rs).

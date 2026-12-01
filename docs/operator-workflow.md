@@ -77,6 +77,12 @@ If a specific held import Episode needs retry, include its `--episode` ID. Resum
 
 `rel work stop` cannot signal a different process. It returns an Unsupported error because the one-shot invocation has no control channel to an already-running job. An embedding host can stop its `OwnerProcessingJob` and join it. For an active CLI job, stop its owning process through the host's process-control mechanism, then inspect durable status before resuming.
 
+## Read runtime diagnostics
+
+Use the operation reference from a structured failure to find the corresponding `operation_ref` in the native service log. The Hermes plugin writes `reliquary/diagnostics.jsonl` in the active Hermes profile. Mercury writes `reliquary-diagnostics/diagnostics.jsonl` in the native gateway profile. The current and previous logs each have a 4 MiB limit.
+
+Filter by `operation`, `phase` and `outcome` to see admission, route binding, delivery, worker retries and publication. An owner open can report full replay, exact checkpoint restore or seeded suffix replay. For provider backpressure, `retry_after_ms` is the provider hint and `scheduled_delay_ms` is the delay the existing worker chose. A delivery with `action: reconcile` awaits trusted host status. The operator can use the existing [recovery workflow](#resume-or-recover-work). [Product error contract](public-product-api.md#errors-and-compatibility)
+
 ## Search and inspect
 
 ```text

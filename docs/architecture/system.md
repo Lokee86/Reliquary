@@ -42,6 +42,8 @@ The central invariants are single-writer owner authority, bounded and validated 
 
 Tests protecting representative boundaries include Container reopen/partial-append behavior in [`crates/reliquary-container/src/lib.rs`](../../crates/reliquary-container/src/lib.rs), owner publication and reopen cases in [`crates/reliquary-application/src/lib.rs`](../../crates/reliquary-application/src/lib.rs), and uncertain host operation recovery in [`crates/reliquary-runtime-gateway/src/host_runtime.rs`](../../crates/reliquary-runtime-gateway/src/host_runtime.rs). These are implementation tests, not historical acceptance reports.
 
+Runtime diagnostics cross the existing Root boundary. Gateway projects errors and emits safe outcomes, and the native service owns whether to install a bounded profile sink. The profile sink dependencies are enabled only by the `profile-diagnostics` feature. [Gateway diagnostics](gateway.md#failure-recovery-and-invariants)
+
 ## Static policy and test dependencies
 
 Repository-local Pitlord checks both resolved `imports` and Cargo `depends-on` evidence. Foundation, store, owner-session and semantic-service areas must remain independent of Application/Gateway in every dependency category; put cross-owner integration tests at higher orchestration, Root or consumer boundaries. Observed area cycles include test edges. This is distinct from the exact production-only package DAG: permitted Application/Gateway dev dependencies on lower stores are not mislabeled as production edges.

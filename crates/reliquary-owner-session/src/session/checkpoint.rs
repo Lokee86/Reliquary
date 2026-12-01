@@ -279,15 +279,34 @@ pub(super) fn open(
     writable: bool,
     expected: Option<[u8; 16]>,
 ) -> Result<(Container, RelSession, Option<WriterCheckpoint>), OwnerSessionError> {
-    let lease = Container::prepare_checkpoint_open(path, writable, FileKind::Reliquary, expected)?;
-    let extent = lease.extent();
-    let slot = cache_slot(lease.path())
-        .inspect_err(|_error| {
-            #[cfg(feature = "d02-observation")]
-            eprintln!("checkpoint cache directory: {_error}");
-        })
-        .ok();
-    open_leased(lease, slot, extent, writable)
+    let started = std::time::Instant::now();
+    let result = (|| {
+        let lease =
+            Container::prepare_checkpoint_open(path, writable, FileKind::Reliquary, expected)?;
+        let extent = lease.extent();
+        let slot = cache_slot(lease.path())
+            .inspect_err(|_error| {
+                #[cfg(feature = "d02-observation")]
+                eprintln!("checkpoint cache directory: {_error}");
+            })
+            .ok();
+        open_leased(lease, slot, extent, writable)
+    })();
+    let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    match &result {
+        Ok((_, _, _, open_mode, checkpoint)) => tracing::event!(
+            target: "reliquary::diagnostics", tracing::Level::INFO,
+            operation = "owner_open", phase = "admission", outcome = "completed",
+            owner_kind = "rel", open_mode = *open_mode, checkpoint = *checkpoint, elapsed_ms
+        ),
+        Err(_) => tracing::event!(
+            target: "reliquary::diagnostics", tracing::Level::WARN,
+            operation = "owner_open", phase = "admission", outcome = "failed",
+            owner_kind = "rel", checkpoint = "unavailable",
+            elapsed_ms, code = "admission_failed"
+        ),
+    }
+    result.map(|(container, session, refresh, _, _)| (container, session, refresh))
 }
 
 fn open_leased(
@@ -295,8 +314,24 @@ fn open_leased(
     slot: Option<PathBuf>,
     extent: u64,
     writable: bool,
-) -> Result<(Container, RelSession, Option<WriterCheckpoint>), OwnerSessionError> {
-    let mut entry = slot.as_deref().and_then(|path| Entry::open(path).ok());
+) -> Result<
+    (
+        Container,
+        RelSession,
+        Option<WriterCheckpoint>,
+        &'static str,
+        &'static str,
+    ),
+    OwnerSessionError,
+> {
+    let (mut entry, mut checkpoint_status) = match slot.as_deref() {
+        Some(path) => match Entry::open(path) {
+            Ok(entry) => (Some(entry), "accepted"),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, "miss"),
+            Err(_) => (None, "rejected"),
+        },
+        None => (None, "unavailable"),
+    };
     let physical = entry.as_ref().map(|entry| entry.manifest.physical.clone());
     let (mut container, prefix) = lease.finish(physical)?;
 
@@ -313,7 +348,15 @@ fn open_leased(
         let refresh = slot
             .filter(|_| writable)
             .map(|slot| WriterCheckpoint::new(slot, prefix, extent, &session));
-        return Ok((container, session, refresh));
+        let open_mode = if entry.manifest.physical.covered_end == extent {
+            "exact_checkpoint"
+        } else {
+            "seeded_suffix_replay"
+        };
+        return Ok((container, session, refresh, open_mode, checkpoint_status));
+    }
+    if entry.is_some() || prefix.is_some() {
+        checkpoint_status = "rejected";
     }
     // Full admission can replace this checkpoint. Release its file handle first.
     drop(entry);
@@ -329,6 +372,12 @@ fn open_leased(
     let refresh = slot
         .filter(|_| writable)
         .map(|slot| WriterCheckpoint::new(slot, None, extent, &session));
-    Ok((container, session, refresh))
+    Ok((
+        container,
+        session,
+        refresh,
+        "full_replay",
+        checkpoint_status,
+    ))
 }
 use self::pages::{MAX_PROJECTION_BYTES, PAGE_BYTES, PageReader, PageWriter};

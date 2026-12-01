@@ -166,10 +166,19 @@ fn create_info_verify_are_json_and_wrong_kind_fails() {
     assert_eq!(fs::read(&rel).unwrap(), before);
     let phy = temp.path("owner.phy");
     Phylactery::create(&phy).unwrap();
-    assert!(
-        !command(&["rel", "verify", phy.to_str().unwrap()])
-            .status
-            .success()
+    let wrong_kind = command(&["rel", "verify", phy.to_str().unwrap()]);
+    assert!(!wrong_kind.status.success());
+    assert!(wrong_kind.stdout.is_empty());
+    let error: Value = serde_json::from_slice(&wrong_kind.stderr).unwrap();
+    assert_eq!(error["error"]["kind"], "wrong_format");
+    assert!(error["error"]["message"].is_string());
+    assert_eq!(error["error"]["diagnostic"]["code"], "wrong_format");
+    assert_eq!(
+        error["error"]["diagnostic"]["operation_ref"]
+            .as_str()
+            .unwrap()
+            .len(),
+        32
     );
 }
 

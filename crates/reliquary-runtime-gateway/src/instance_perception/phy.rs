@@ -202,23 +202,27 @@ impl OwnerWorkerDriver for Driver {
             control: &control,
             routes: &routes,
         };
-        match poll::tick(&scope, &mut state.work) {
-            Ok(changed) => {
-                state.failures = 0;
-                state.retry_at = None;
-                Ok(if changed {
-                    OwnerWorkerPoll::Progress
-                } else {
-                    OwnerWorkerPoll::Idle
-                })
+        with_operation_reference(OperationReference::new(), || {
+            let started = Instant::now();
+            match poll::tick(&scope, &mut state.work) {
+                Ok(changed) => {
+                    state.failures = 0;
+                    state.retry_at = None;
+                    Ok(if changed {
+                        OwnerWorkerPoll::Progress
+                    } else {
+                        OwnerWorkerPoll::Idle
+                    })
+                }
+                Err(error) => {
+                    let delay = RETRY_INTERVALS[state.failures.min(RETRY_INTERVALS.len() - 1)];
+                    state.failures = state.failures.saturating_add(1);
+                    state.retry_at = Some(Instant::now() + delay);
+                    report_retry("phy_perception", "poll", &error, started, delay);
+                    Err(error.to_string())
+                }
             }
-            Err(error) => {
-                let delay = RETRY_INTERVALS[state.failures.min(RETRY_INTERVALS.len() - 1)];
-                state.failures = state.failures.saturating_add(1);
-                state.retry_at = Some(Instant::now() + delay);
-                Err(error.to_string())
-            }
-        }
+        })
     }
 }
 

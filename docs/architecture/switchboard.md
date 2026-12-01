@@ -34,6 +34,8 @@ Invalid/reserved keys, missing route adapters, failed authentication/device flow
 
 The configured General route supports one named local tool in a bounded structured continuation. It validates the tool name and unique call ID, refuses parallel calls, checks the request limit on each turn and returns the terminal structured response. Application supplies the tokenizer callback and result limit for PHY compression. [General transport](../../crates/reliquary-switchboard/src/transport.rs) · [Loopback tests](../../crates/reliquary-switchboard/src/tests.rs)
 
+Switchboard projects completion, decision and embedding errors into `RuntimeEndpointFailure`. The projection carries typed configuration, transport, provider status, backpressure and response validation facts. Backpressure retains a typed retry delay when supplied. [Safe failure projection](../../crates/reliquary-switchboard/src/configured.rs)
+
 ## Code map and tests
 
 - Configuration and route policy: [`crates/reliquary-switchboard/src/lib.rs`](../../crates/reliquary-switchboard/src/lib.rs), [`model_config.rs`](../../crates/reliquary-switchboard/src/model_config.rs), [`configured.rs`](../../crates/reliquary-switchboard/src/configured.rs), and [`routes.rs`](../../crates/reliquary-switchboard/src/protected_config/routes.rs).

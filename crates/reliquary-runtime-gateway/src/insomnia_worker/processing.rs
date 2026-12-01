@@ -1,5 +1,8 @@
 use super::{Instance, OwnerId, SharedEndpoint, now_ns};
-use crate::{GatewayError, RelInsomniaClaimInput};
+use crate::{
+    GatewayError, RelInsomniaClaimInput,
+    diagnostics::{self, DiagnosticCode, DiagnosticDetail},
+};
 use reliquary_application::processing_plan::PERSONAL_ATTRIBUTION_REQUIRED;
 use reliquary_application::{
     INSOMNIA_EXTRACTOR_CONTRACT_VERSION, NativeInsomniaExtraction,
@@ -7,6 +10,7 @@ use reliquary_application::{
     resolve_import_insomnia_evidence, resolve_native_insomnia_evidence,
 };
 use reliquary_switchboard::GeneralEndpoint;
+use std::time::Instant;
 
 pub(crate) fn process_claim(
     instance: &Instance,
@@ -17,6 +21,12 @@ pub(crate) fn process_claim(
     import_id: Option<&str>,
     ownership: Option<&SharedEndpoint>,
 ) -> Result<bool, GatewayError> {
+    let started = Instant::now();
+    let operation = if claim.work.retention.is_some() {
+        "create_memory"
+    } else {
+        "insomnia"
+    };
     let phy = if claim
         .work
         .retention
@@ -42,6 +52,13 @@ pub(crate) fn process_claim(
                 payload,
             )?;
         }
+        diagnostics::report_deferred(
+            operation,
+            "processing",
+            &DiagnosticDetail::new(DiagnosticCode::ProcessingHeld),
+            started.elapsed(),
+            None,
+        );
         Ok(false)
     };
     if claim
@@ -193,6 +210,7 @@ pub(crate) fn process_claim(
         }
         return Err(error);
     }
+    diagnostics::report_completed(operation, "settlement", started.elapsed());
     Ok(true)
 }
 

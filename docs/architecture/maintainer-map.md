@@ -43,6 +43,8 @@ Start with the intent below, then read the owner page. This map does not define 
 | Change build/test/CI, fixtures, shared standards snapshot or local checks | [Development workflow](../development/workflow.md), [Documentation policy](../documentation-policy.md) | `.github/`, `scripts/`, `.standards/`, `docs-standard.json`, `tests/`, `vendor/` | Local and CI gates, snapshot hash verification, and upstream patch provenance |
 | Report unsupported behavior or propose future scope | [Limits](../limits/current-limitations.md), [Planning](../planning/roadmap.md) | Owning current subsystem; separately scoped correction | Reproduction and owner-specific acceptance before changing status |
 
+For changes to diagnostic codes or the native sink, start with the [product error contract](../public-product-api.md#errors-and-compatibility) and [Gateway diagnostics](gateway.md#failure-recovery-and-invariants). The [operator workflow](../operator-workflow.md#read-runtime-diagnostics) owns how to locate and interpret a record.
+
 ## Cross-owner rules
 
 Root exposes opaque supported contracts. Gateway authorizes and schedules; Application composes named workflows; owner-session alone provides concrete writable owner authority; durable stores and Container own their physical state. A new seam must identify authority, immutable/proposal values, commit owner and failure/retry contract. Test-only dependencies do not authorize production reach-through. Approved DAG changes require the authoritative graph, guard and current system documentation to change deliberately together.

@@ -629,6 +629,8 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         .join(".test-tmp")
         .join(format!("memory-context-{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(&dir).unwrap();
+    #[cfg(feature = "profile-diagnostics")]
+    let diagnostic_log = diagnostics::install_profile_log(&dir).unwrap();
     let rel_path = dir.join("test.rel");
     let phy_path = dir.join("test.phy");
     let (rel, phy, first, link) = seed(&rel_path, &phy_path);
@@ -710,9 +712,12 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
     let first_delivery = turn.prepare_delivery(&[projection], &router).unwrap();
     let operation = first_delivery.operation;
     assert!(first_delivery.opens_exact_tools);
+    let diagnostic_reference = OperationReference::new();
     assert_eq!(
-        turn.resolve_delivery(&operation.stable_id, &router)
-            .unwrap(),
+        with_operation_reference(diagnostic_reference, || {
+            turn.resolve_delivery(&operation.stable_id, &router)
+                .unwrap()
+        }),
         Delivery::Pending
     );
     assert!(!turn.has_exact_tools());
@@ -723,8 +728,10 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         MemoryDeliveryStatus::Confirmed(operation.clone()),
     );
     assert_eq!(
-        turn.resolve_delivery(&operation.stable_id, &router)
-            .unwrap(),
+        with_operation_reference(diagnostic_reference, || {
+            turn.resolve_delivery(&operation.stable_id, &router)
+                .unwrap()
+        }),
         Delivery::Confirmed {
             recorded_memory_use: true
         }
@@ -837,5 +844,22 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
     );
     assert!(session.accepted_external_use(&exact.stable_id).is_none());
     drop(session);
+    #[cfg(feature = "profile-diagnostics")]
+    {
+        drop(diagnostic_log);
+        let log = fs::read_to_string(dir.join("diagnostics.jsonl")).unwrap();
+        let reference = diagnostic_reference.to_string();
+        let outcomes: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["operation_ref"] == reference)
+            .collect();
+        assert_eq!(outcomes.len(), 2);
+        assert_eq!(outcomes[0]["phase"], "delivery");
+        assert_eq!(outcomes[0]["outcome"], "deferred");
+        assert_eq!(outcomes[0]["code"], "delivery_unconfirmed");
+        assert_eq!(outcomes[0]["action"], "reconcile");
+        assert_eq!(outcomes[1]["outcome"], "completed");
+    }
     fs::remove_dir_all(dir).unwrap();
 }

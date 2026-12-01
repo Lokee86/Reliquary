@@ -205,7 +205,14 @@ fn run_phy(args: &[String]) -> Result<Value, reliquary_memory::ProductError> {
 }
 
 fn error_json(error: &ProductError) -> Value {
-    json!({"kind":error.kind(),"message":error.message()})
+    match error.diagnostic() {
+        Some(detail) => json!({
+            "kind": error.kind(),
+            "message": detail.summary(),
+            "diagnostic": detail,
+        }),
+        None => json!({"kind": error.kind(), "message": error.message()}),
+    }
 }
 
 #[path = "commands.rs"]

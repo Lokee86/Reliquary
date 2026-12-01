@@ -51,13 +51,23 @@ const C_QUALIFIED: &str =
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 enum Call {
-    Discovered { proposals: usize, sampled: bool },
+    #[cfg(feature = "profile-diagnostics")]
+    RateLimitNextDiscovery,
+    #[cfg(feature = "profile-diagnostics")]
+    RateLimited,
+    Discovered {
+        proposals: usize,
+        sampled: bool,
+    },
     CapturedMemoryTexts(Vec<String>),
     GraphFollowUp,
     Synthesized(String),
     Receptors,
     Verified(String),
-    Compared { claim: String, text: String },
+    Compared {
+        claim: String,
+        text: String,
+    },
 }
 
 struct Script {
@@ -86,6 +96,19 @@ impl GeneralEndpoint for Script {
         let input: Value = serde_json::from_str(payload).unwrap();
         Ok(match schema {
             "memory_web_audit_v3" => {
+                #[cfg(feature = "profile-diagnostics")]
+                {
+                    let mut calls = self.calls.lock().unwrap();
+                    if calls.first() == Some(&Call::RateLimitNextDiscovery)
+                        && !calls.contains(&Call::RateLimited)
+                    {
+                        calls.push(Call::RateLimited);
+                        return Err(GeneralEndpointError::Backpressure {
+                            message: "provider-private-sentinel".into(),
+                            retry_after: Some(Duration::from_secs(3)),
+                        });
+                    }
+                }
                 if self.phase == 8 {
                     assert_eq!(input["active"], json!({"ego":false, "perception":true}));
                 }
@@ -686,6 +709,60 @@ fn run(
     drop(registration);
     gateway.quiesce_owner(owner).unwrap();
     items
+}
+
+#[cfg(feature = "profile-diagnostics")]
+#[test]
+fn mounted_worker_records_rate_limit_then_commits_once_and_reopens_checkpoint() {
+    use crate::diagnostics::profile_log::capture_profile_log;
+
+    let fixture = Fixture::new();
+    fixture.append(&[("atlas-policy".into(), BASE)], 1050);
+    let calls = Arc::new(Mutex::new(vec![Call::RateLimitNextDiscovery]));
+    let log_dir = fixture.path.with_extension("diagnostics");
+    let items = capture_profile_log(&log_dir, || {
+        let items = run(&fixture, 1, 1, &calls, |_| true);
+        let (gateway, reopened, instance) = fixture.mount();
+        assert_eq!(
+            instance
+                .list_observations(reopened, None, 16)
+                .unwrap()
+                .items
+                .len(),
+            1
+        );
+        gateway.quiesce_owner(reopened).unwrap();
+        items
+    });
+    assert_eq!(claim(&items, A).standing, ObservationStanding::Current);
+    let log = fs::read_to_string(log_dir.join("diagnostics.jsonl")).unwrap();
+    let rows: Vec<Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let retries: Vec<_> = rows
+        .iter()
+        .filter(|row| row["outcome"] == "deferred")
+        .collect();
+    assert_eq!(retries.len(), 1);
+    let retry = retries[0];
+    assert_eq!(retry["operation"], "perception");
+    assert_eq!(retry["phase"], "discovery");
+    assert_eq!(retry["code"], "inference_backpressure");
+    assert_eq!(retry["retry_after_ms"], 3000);
+    assert_eq!(retry["scheduled_delay_ms"], 2000);
+    assert!(!log.contains("provider-private-sentinel"));
+    assert!(rows.iter().any(|row| {
+        row["operation"] == "perception"
+            && row["phase"] == "publication"
+            && row["outcome"] == "completed"
+    }));
+    assert!(rows.iter().any(|row| {
+        row["operation"] == "owner_open"
+            && row["open_mode"] == "exact_checkpoint"
+            && row["checkpoint"] == "accepted"
+    }));
+    fs::remove_dir_all(log_dir).unwrap();
 }
 
 fn window(name: &str, first: Option<&'static str>) -> Vec<(String, &'static str)> {

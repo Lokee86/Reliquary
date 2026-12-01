@@ -139,6 +139,8 @@ Credential values are encrypted in the config and redacted from readiness/invent
 - Invalid route or product object: correct it using `config model` or a known-good config backup; keep the original before edits.
 - Provider unavailable: distinguish offline readiness from an online probe failure; inspect the reported route category and retry only after correcting its configured endpoint or credential.
 
+A configured worker can record the missing route or projected provider failure in its native profile log. The route binding remains governed by configured selection and owner admission. [Runtime diagnostics](operator-workflow.md#read-runtime-diagnostics)
+
 ## Related docs
 
 - [CLI reference](reference/cli.md)

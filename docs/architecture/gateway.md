@@ -87,6 +87,8 @@ Gateway derives a stable explicit Memory request ID from the trusted host turn a
 
 Authorization is checked at the Instance boundary and again for sensitive operations such as owner mutation, queue cancellation, and external memory delivery. Stale prepared retrieval is rejected against current owner state. Unknown host status leaves an operation held for later reconciliation; it is not interpreted as success or failure. Queue and stream journals replay bounded local state after restart; external recipient replay requires a fresh authorized snapshot. A real host's durability, status, idempotency, and cancellation behavior is outside the proof boundary of Gateway unit tests.
 
+Gateway emits operation outcomes on the `reliquary::diagnostics` target. It projects typed failures before a retry or a held result consumes them. Operation references correlate a synchronous host request with its Core error. A managed attempt uses its own reference. Native services can install the shared bounded local sink under their profile lease before mounting owners. The sink accepts only the normalized diagnostic fields and writes asynchronously. [Diagnostics implementation](../../crates/reliquary-runtime-gateway/src/diagnostics.rs) · [Operator workflow](../operator-workflow.md#read-runtime-diagnostics)
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.

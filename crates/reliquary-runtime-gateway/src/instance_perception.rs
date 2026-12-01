@@ -6,6 +6,9 @@ mod poll;
 mod tests;
 
 use super::*;
+use crate::diagnostics::{
+    self, DiagnosticCode, DiagnosticDetail, OperationReference, with_operation_reference,
+};
 use crate::instance_owner::RelMount;
 use reliquary_owner_session::model::CompatibilityProfileId;
 use reliquary_owner_session::observation::ObservationId;
@@ -177,10 +180,11 @@ impl PerceptionLifecycle {
             .map_err(|_| GatewayError::RegistryPoisoned)?;
         if worker.is_none() {
             let control = self.control.clone();
+            let dispatch = tracing::dispatcher::get_default(Clone::clone);
             *worker = Some(
                 thread::Builder::new()
                     .name("reliquary-perception".into())
-                    .spawn(move || run(&control))
+                    .spawn(move || tracing::dispatcher::with_default(&dispatch, || run(&control)))
                     .map_err(|error| GatewayError::HostAdapter(error.to_string()))?,
             );
         }
@@ -281,24 +285,63 @@ fn run(control: &Arc<Control>) {
                     mount,
                     routes: &routes,
                 };
-                match poll::tick(&owner, state) {
-                    Ok(changed) => {
-                        state.failures = 0;
-                        state.retry_at = None;
-                        progress |= changed;
+                with_operation_reference(OperationReference::new(), || {
+                    let started = Instant::now();
+                    match poll::tick(&owner, state) {
+                        Ok(changed) => {
+                            state.failures = 0;
+                            state.retry_at = None;
+                            progress |= changed;
+                        }
+                        Err(error) => {
+                            let delay =
+                                RETRY_INTERVALS[state.failures.min(RETRY_INTERVALS.len() - 1)];
+                            state.failures = state.failures.saturating_add(1);
+                            state.retry_at = Some(Instant::now() + delay);
+                            report_retry("perception", "poll", &error, started, delay);
+                        }
                     }
-                    Err(_) => {
-                        let delay = RETRY_INTERVALS[state.failures.min(RETRY_INTERVALS.len() - 1)];
-                        state.failures = state.failures.saturating_add(1);
-                        state.retry_at = Some(Instant::now() + delay);
-                    }
-                }
+                });
             }
         }
         if !progress && let Ok(admissions) = control.admissions.lock() {
             let _guard = control.wake.wait_timeout(admissions, POLL_INTERVAL);
         }
     }
+}
+
+fn report_retry(
+    operation: &'static str,
+    phase: &'static str,
+    error: &GatewayError,
+    started: Instant,
+    delay: Duration,
+) {
+    let (phase, detail) = perception_detail(phase, error);
+    diagnostics::report_deferred(operation, phase, &detail, started.elapsed(), Some(delay));
+}
+
+fn perception_detail(
+    phase: &'static str,
+    error: &GatewayError,
+) -> (&'static str, DiagnosticDetail) {
+    let code = match error {
+        GatewayError::PerceptionInference { phase, failure } => {
+            return (phase, DiagnosticDetail::inference(*failure));
+        }
+        GatewayError::StaleRetrieval
+        | GatewayError::StaleRelContext
+        | GatewayError::OwnerSession(OwnerSessionError::ManagementStale) => {
+            DiagnosticCode::StaleCut
+        }
+        GatewayError::CredentialRevoked => DiagnosticCode::AuthorizationRevoked,
+        GatewayError::UnauthorizedRel { .. } | GatewayError::UnauthorizedPhy { .. } => {
+            DiagnosticCode::AuthorizationDenied
+        }
+        GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
+        _ => DiagnosticCode::HostUnavailable,
+    };
+    (phase, DiagnosticDetail::new(code))
 }
 
 fn collect_admissions(control: &Control) -> BTreeMap<OwnerId, Vec<Weak<Instance>>> {

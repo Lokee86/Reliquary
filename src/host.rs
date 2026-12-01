@@ -93,20 +93,48 @@ impl Gateway {
         &self,
         runtime: Option<&crate::ConfiguredRuntime>,
     ) -> Result<(), ProductError> {
-        self.perception.set_routes(runtime.and_then(|runtime| {
-            use reliquary_switchboard::DecisionConsumer;
-            Some(runtime::PerceptionRoutes {
-                general: runtime.general_endpoint()?,
-                contribution: runtime
-                    .decision_endpoint_for(DecisionConsumer::ObservationContribution)?,
-                verification: runtime
-                    .decision_endpoint_for(DecisionConsumer::ObservationVerification)?,
-                embedding: runtime.embedding_endpoint()?,
-                identity: runtime.processing_route_identity().perception,
-                embedding_identity: runtime.processing_route_identity().perception_embedding,
-            })
-        }))?;
-        Ok(())
+        let Some(runtime) = runtime else {
+            return Ok(self.perception.set_routes(None)?);
+        };
+        use crate::diagnostics::{self, DiagnosticCode, DiagnosticDetail};
+        use reliquary_switchboard::DecisionConsumer;
+        let started = std::time::Instant::now();
+        let routes = match (
+            runtime.general_endpoint(),
+            runtime.decision_endpoint_for(DecisionConsumer::ObservationContribution),
+            runtime.decision_endpoint_for(DecisionConsumer::ObservationVerification),
+            runtime.embedding_endpoint(),
+        ) {
+            (Some(general), Some(contribution), Some(verification), Some(embedding)) => {
+                runtime::PerceptionRoutes {
+                    general,
+                    contribution,
+                    verification,
+                    embedding,
+                    identity: runtime.processing_route_identity().perception,
+                    embedding_identity: runtime.processing_route_identity().perception_embedding,
+                }
+            }
+            routes => {
+                self.perception.set_routes(None)?;
+                let phase = match routes {
+                    (None, ..) => "bind_general",
+                    (_, None, ..) | (_, _, None, _) => "bind_general_decision",
+                    _ => "bind_embedding",
+                };
+                diagnostics::report_deferred(
+                    "perception",
+                    phase,
+                    &DiagnosticDetail::new(DiagnosticCode::RouteUnconfigured),
+                    started.elapsed(),
+                    None,
+                );
+                return Ok(());
+            }
+        };
+        crate::error::observe("perception", "route_binding", || {
+            Ok(self.perception.set_routes(Some(routes))?)
+        })
     }
 
     /// Require optional host evidence for each admitted Perception owner.

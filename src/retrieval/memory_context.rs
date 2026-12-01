@@ -4,6 +4,9 @@ use super::{
     ActivePhyRecall, ChatRetrieval, RetrievalMemoryReference, RetrievalMode, RetrievalRankedHit,
     RetrievalSession, unavailable, validate_text,
 };
+use crate::diagnostics::{
+    self, DiagnosticCode, DiagnosticDetail, OperationReference, with_operation_reference,
+};
 use crate::{
     CapabilityRouter, ConfiguredRuntime, Instance, MemoryDeliveryOperation, OwnerGrant, OwnerId,
     ProductError, ProductErrorKind, RelDependencyScope,
@@ -16,6 +19,7 @@ use reliquary_runtime_gateway::ContextDeliveryStatus;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 use uuid::Uuid;
 
 mod evidence;
@@ -271,15 +275,30 @@ impl MemoryContextTurn {
         router: &CapabilityRouter,
         continue_work: impl Fn() -> bool,
     ) -> Result<String, ProductError> {
+        crate::error::observe("memory_context", "investigation", || {
+            self.investigate(question, earlier, clock, runtime, router, continue_work)
+        })
+    }
+
+    fn investigate(
+        &mut self,
+        question: &str,
+        earlier: &[EarlierMemoryContextPackage],
+        clock: MemoryContextClock<'_>,
+        runtime: &ConfiguredRuntime,
+        router: &CapabilityRouter,
+        continue_work: impl Fn() -> bool,
+    ) -> Result<String, ProductError> {
         validate_text(question)?;
         if earlier.len() > crate::MAX_MANAGEMENT_PAGE_ITEMS {
             return Err(ProductError::invalid("too many earlier Context packages"));
         }
         self.instance.validate_retrieval(self.chat.session())?;
         self.validate_dependencies()?;
-        let endpoint = runtime
-            .memory_context_endpoint()
-            .ok_or_else(|| unavailable("Context requires a Memory Context or General endpoint"))?;
+        let endpoint = runtime.memory_context_endpoint().ok_or_else(|| {
+            unavailable("Context requires a Memory Context or General endpoint")
+                .with_diagnostic(DiagnosticDetail::new(DiagnosticCode::RouteUnconfigured))
+        })?;
         let mut previous = Vec::new();
         let mut missing = 0;
         for locator in earlier {
@@ -351,7 +370,10 @@ impl MemoryContextTurn {
             ContextInvestigationError::Interrupted => {
                 unavailable("Context investigation was interrupted")
             }
-            ContextInvestigationError::Inference(error) => unavailable(&error.to_string()),
+            ContextInvestigationError::Inference(error) => {
+                let detail = DiagnosticDetail::inference((&error).into());
+                unavailable(detail.summary()).with_diagnostic(detail)
+            }
         })?;
         if let Some(error) = authorization_failure {
             return Err(error);
@@ -498,6 +520,52 @@ impl MemoryContextTurn {
     /// Resolve an in-flight or retained operation through the same trusted host.
     /// Call this on confirmed operations before preparing new work on a resumed turn.
     pub fn resolve_delivery(
+        &mut self,
+        stable_id: &str,
+        router: &CapabilityRouter,
+    ) -> Result<MemoryContextDeliveryOutcome, ProductError> {
+        with_operation_reference(OperationReference::current_or_new(), || {
+            let started = Instant::now();
+            let result = self.resolve_bound_delivery(stable_id, router);
+            match result {
+                Ok(outcome) => {
+                    match outcome {
+                        MemoryContextDeliveryOutcome::Confirmed { .. } => {
+                            diagnostics::report_completed(
+                                "memory_context",
+                                "delivery",
+                                started.elapsed(),
+                            );
+                        }
+                        MemoryContextDeliveryOutcome::Pending => diagnostics::report_deferred(
+                            "memory_context",
+                            "delivery",
+                            &DiagnosticDetail::new(DiagnosticCode::DeliveryUnconfirmed),
+                            started.elapsed(),
+                            None,
+                        ),
+                        MemoryContextDeliveryOutcome::Rejected => {
+                            diagnostics::report_failed_attempt(
+                                "memory_context",
+                                "delivery",
+                                &DiagnosticDetail::new(DiagnosticCode::HostUnavailable),
+                                started.elapsed(),
+                            )
+                        }
+                    }
+                    Ok(outcome)
+                }
+                Err(error) => Err(crate::error::report_failure(
+                    "memory_context",
+                    "delivery",
+                    error,
+                    started,
+                )),
+            }
+        })
+    }
+
+    fn resolve_bound_delivery(
         &mut self,
         stable_id: &str,
         router: &CapabilityRouter,

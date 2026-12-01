@@ -11,6 +11,7 @@ use reliquary_owner_session::{
 use uuid::Uuid;
 
 mod conversation_queue;
+pub mod diagnostics;
 mod generation_stream;
 mod host_lifecycle;
 mod host_runtime;
@@ -109,6 +110,10 @@ pub enum GatewayError {
     ContextDependencyBounds(String),
     Retrieval(String),
     RetrievalUnavailable(&'static str),
+    PerceptionInference {
+        phase: &'static str,
+        failure: reliquary_switchboard::RuntimeEndpointFailure,
+    },
     IncompleteHostContract(RuntimeCapability),
     UnsupportedHostCapability(RuntimeCapability),
     RoutedMemory(String),
@@ -180,6 +185,9 @@ impl fmt::Display for GatewayError {
             Self::ContextDependencyBounds(reason) => f.write_str(reason),
             Self::Retrieval(reason) => write!(f, "agentic retrieval failed: {reason}"),
             Self::RetrievalUnavailable(reason) => f.write_str(reason),
+            Self::PerceptionInference { phase, .. } => {
+                write!(f, "Perception {phase} inference could not complete")
+            }
             Self::IncompleteHostContract(capability) => {
                 write!(f, "host queue contract is incomplete for {capability:?}")
             }

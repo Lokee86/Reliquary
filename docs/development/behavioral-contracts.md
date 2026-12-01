@@ -107,6 +107,8 @@ This is a test route, not a replacement for the owning prose or a passing-test r
 
 The explicit Memory fixture exercises native and copied admission, retained authority and grounding, interrupted PHY publication, and a request with no grounded result. Converted historical grouped completions carry no live request outcome. [Worker fixture](../../crates/reliquary-runtime-gateway/src/insomnia_worker/tests.rs) · [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
 
+The Gateway profile diagnostics tests use a scripted Perception retry, verify exact checkpoint admission after reopen, and check bounded output and allowed fields. The Context delivery and CLI owner-kind checks cover hold versus accepted delivery and the public error envelope. [Perception retry test](../../crates/reliquary-runtime-gateway/src/instance_perception/tests.rs) · [Context delivery test](../../src/retrieval/memory_context/tests.rs)
+
 ## Verification limits
 
 Cargo package edges and supported semantic imports can be checked statically. They cannot prove single-writer runtime behavior, fsync/crash semantics on every filesystem, provider quality, complete privacy, or every scheduling interleaving. The focused tests above cover named cases. The focused per-path lock test proves mutual exclusion/release of the locking primitive. It does not prove every end-to-end concurrent credential-write or legacy-migration interleaving; stale-handle/key lifecycle tests cover the named sequential cases. A new lifecycle, recovery, receipt or concurrency promise needs a test and current owner update; absent tests remain an explicit gap rather than an implied proof.

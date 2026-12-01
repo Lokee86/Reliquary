@@ -589,7 +589,11 @@ fn unavailable(message: &str) -> ProductError {
 fn retrieval_error(error: GatewayError) -> ProductError {
     match error {
         GatewayError::HostStatusUnknown => {
-            ProductError::new(ProductErrorKind::Conflict, error.to_string())
+            ProductError::new(ProductErrorKind::Conflict, error.to_string()).with_diagnostic(
+                crate::diagnostics::DiagnosticDetail::new(
+                    crate::diagnostics::DiagnosticCode::DeliveryUnconfirmed,
+                ),
+            )
         }
         GatewayError::RetrievalUnavailable(reason) => unavailable(reason),
         _ => error.into(),
