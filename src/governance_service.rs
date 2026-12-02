@@ -79,6 +79,17 @@ pub enum GovernedRelOperation {
         turn: String,
         limit: usize,
     },
+    SearchArchive {
+        query: String,
+        limit: usize,
+    },
+    ReadEcho {
+        source_identity: Option<GovernedSourceIdentity>,
+        conversation: String,
+        source_head: [u8; 32],
+        start_message: String,
+        end_message: String,
+    },
     Capture {
         source_identity: Option<GovernedSourceIdentity>,
         conversation: String,
@@ -164,6 +175,9 @@ impl GovernedRelOperation {
             }
             | Self::ReadCopiedSource {
                 source_identity, ..
+            }
+            | Self::ReadEcho {
+                source_identity, ..
             } => Some(source_identity.as_ref()),
             _ => None,
         }
@@ -191,6 +205,8 @@ impl GovernedRelOperation {
             },
             Self::CreateMemory(_) => vec![Permission::CreateMemory],
 
+            Self::SearchArchive { .. } => vec![Permission::SearchArchive],
+            Self::ReadEcho { .. } => vec![Permission::ReadEcho],
             Self::Recall { .. } => vec![Permission::Recall],
             Self::Capture { .. } => vec![Permission::CaptureTurn],
             Self::ResumeCapture { .. } => vec![Permission::AdmitWork],
@@ -231,6 +247,29 @@ impl GovernedRelOperation {
         phy: OwnerId,
     ) -> Result<Value, ProductError> {
         match self {
+            Self::SearchArchive { .. } => {
+                unreachable!("archive search has scoped runtime preparation")
+            }
+            Self::ReadEcho {
+                source_identity: _,
+                conversation,
+                source_head,
+                start_message,
+                end_message,
+            } => {
+                let rows = instance.read_hermes_copy_source(
+                    owner,
+                    &copied_scope(profile, conversation)?,
+                    source_head,
+                    &start_message,
+                    &end_message,
+                )?;
+                encode(rows.map(|rows| {
+                    rows.into_iter()
+                        .map(|row| serde_json::json!({"source": row.source, "echo": row.echo}))
+                        .collect::<Vec<_>>()
+                }))
+            }
             Self::Recall { .. } => unreachable!("recall has its own scoped preparation"),
             Self::ResumeCapture { .. } => {
                 unreachable!("receipt processing is routed before owner operations")
@@ -557,6 +596,9 @@ impl GovernedService {
 
         if let GovernedRelOperation::Recall { query, turn, limit } = operation {
             return self.recall(session, target, &query, &turn, limit, publish);
+        }
+        if let GovernedRelOperation::SearchArchive { query, limit } = operation {
+            return self.search_archive(session, target, &query, limit, publish);
         }
         if let GovernedRelOperation::ResumeCapture {
             import_id,

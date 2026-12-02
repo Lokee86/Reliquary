@@ -101,6 +101,52 @@ impl GovernedService {
             .map_err(policy_error)?;
         Ok(AuthorizedRecallScope { requests, grants })
     }
+
+    pub(super) fn search_archive<T>(
+        &self,
+        session: &GovernedPhySession,
+        target: GovernedRelTarget,
+        query: &str,
+        limit: usize,
+        publish: impl FnOnce(Value) -> T,
+    ) -> Result<T, ProductError> {
+        let requests = [target.request(Permission::SearchArchive)];
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        self.ensure_mounted(target.owner)?;
+        let runtime = self.runtime.as_ref().ok_or_else(|| {
+            ProductError::new(
+                ProductErrorKind::Unavailable,
+                "governed retrieval runtime is not configured",
+            )
+        })?;
+        let instance = self.instance(session, [OwnerGrant::ViewRel(target.owner)], None)?;
+        let found = instance.search_archive(
+            target.owner,
+            query,
+            crate::ArchiveSearchOptions {
+                limit: Some(limit),
+                embedding_route: None,
+            },
+            runtime,
+        )?;
+        let value = serde_json::json!({
+            "owner_id": target.owner,
+            "archive_version": found.source_archive_version,
+            "generation_id": found.generation_id,
+            "truncated": found.truncated,
+            "hits": found.hits.into_iter().map(|hit| serde_json::json!({
+                "fragment_id": hit.fragment_id,
+                "conversation_id": hit.conversation_id,
+                "start_node_id": hit.start_node_id,
+                "end_node_id": hit.end_node_id,
+                "score": hit.score,
+                "passage": hit.passage,
+            })).collect::<Vec<_>>(),
+        });
+        self.publish(session, &requests, || publish(value))
+    }
 }
 
 fn rel_requests(target: GovernedRelTarget, permissions: &[Permission]) -> Vec<AccessRequest> {
