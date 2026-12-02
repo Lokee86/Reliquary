@@ -60,6 +60,7 @@ pub struct GovernedSourceIdentity {
 #[serde(rename_all = "snake_case")]
 pub enum GovernedRelOperation {
     Info,
+    Verify,
     Inspect {
         query: InspectionQuery,
         cursor: Option<InspectionCursor>,
@@ -162,6 +163,7 @@ impl GovernedRelOperation {
         use InspectionQuery::*;
         match self {
             Self::Info => vec![Permission::Browse],
+            Self::Verify => vec![Permission::VerifyOwner],
             Self::Inspect { query, .. } => match query {
                 Memory { .. } | MemoryHistory { .. } => vec![Permission::ReadMemory],
                 Provenance { .. } => {
@@ -182,7 +184,7 @@ impl GovernedRelOperation {
             Self::Capture { .. } => vec![Permission::CaptureTurn],
             Self::ChangeSource { delete: true, .. } => vec![Permission::WithdrawSource],
             Self::ChangeSource { .. } => vec![Permission::RewindSource],
-            Self::ReadCopiedSource { .. } => vec![Permission::ReadArchive],
+            Self::ReadCopiedSource { .. } => vec![Permission::ReadArchive, Permission::ReadEcho],
             Self::CorrectMemory { .. } => vec![Permission::EditMemory],
             Self::RetireMemory { .. } => vec![Permission::TombstoneMemory],
             Self::Pins => vec![Permission::ReadPins],
@@ -273,13 +275,35 @@ impl GovernedRelOperation {
                 source_head,
                 start_message,
                 end_message,
-            } => encode(instance.read_hermes_copy_source(
-                owner,
-                &copied_scope(profile, conversation)?,
-                source_head,
-                &start_message,
-                &end_message,
-            )?),
+            } => {
+                let rows = instance.read_hermes_copy_source(
+                    owner,
+                    &copied_scope(profile, conversation)?,
+                    source_head,
+                    &start_message,
+                    &end_message,
+                )?;
+                Ok(match rows {
+                    Some(rows) => Value::Array(
+                        rows.into_iter()
+                            .map(|row| {
+                                serde_json::json!({
+                                    "source": row.source,
+                                    "archive": {
+                                        "node_id": row.archive.node_id,
+                                        "role": row.archive.role,
+                                        "principal_id": row.archive.principal_id,
+                                        "timestamp_ns": row.archive.timestamp_ns,
+                                        "content": row.archive.content,
+                                    },
+                                    "echo": row.echo,
+                                })
+                            })
+                            .collect(),
+                    ),
+                    None => Value::Null,
+                })
+            }
             Self::CorrectMemory { expected, request } => encode(
                 instance
                     .workspace_management(owner)?
@@ -357,6 +381,7 @@ impl GovernedRelOperation {
             Self::LiveStatus => encode(instance.live_status(owner, OwnerKind::Rel)?),
 
             Self::Info => encode(instance.rel_info(owner)?),
+            Self::Verify => unreachable!("verification manages the protected file lease"),
             Self::Inspect {
                 query,
                 cursor,
@@ -490,6 +515,9 @@ impl GovernedService {
 
         if let GovernedRelOperation::Recall { query, turn, limit } = operation {
             return self.recall(session, target, &query, &turn, limit, publish);
+        }
+        if matches!(operation, GovernedRelOperation::Verify) {
+            return self.verify_registered(session, target, publish);
         }
         use GovernedRelOperation::*;
         let source = operation.source_identity();

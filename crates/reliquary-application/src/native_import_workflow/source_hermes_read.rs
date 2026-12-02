@@ -4,7 +4,7 @@ use super::*;
 use reliquary_owner_session::model::ResolvedTurn;
 
 /// One exact Archive source and its bounded, redacted Echo projection.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HermesCopiedSourceTurn {
     pub source: HermesCopiedSource,
     pub archive: ResolvedTurn,

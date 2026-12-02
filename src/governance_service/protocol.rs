@@ -145,6 +145,7 @@ impl GovernedService {
                                     Permission::CreateMemory,
                                     Permission::EditMemory,
                                     Permission::TombstoneMemory,
+                                    Permission::VerifyOwner,
                                     Permission::CreatePin,
                                     Permission::EditPin,
                                     Permission::DeletePin,

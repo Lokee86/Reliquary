@@ -202,9 +202,10 @@ pub(super) fn run(args: &[String]) -> Result<Value, ProductError> {
             Ok(json!({"ok":true,"owner_id":owner}))
         }
         ("info", [file, scope]) => inspect(&config, file, scope, GovernedRelOperation::Info),
-        ("inspect", [file, scope, request]) => {
-            let request = serde_json::from_str(request)
-                .map_err(|_| invalid("invalid governed inspection operation"))?;
+        ("verify", [file, scope]) => inspect(&config, file, scope, GovernedRelOperation::Verify),
+        ("operate", [file, scope, request]) => {
+            let request =
+                serde_json::from_str(request).map_err(|_| invalid("invalid governed operation"))?;
             inspect(&config, file, scope, request)
         }
         _ => Err(invalid("unsupported governance command or arguments")),

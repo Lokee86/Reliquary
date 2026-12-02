@@ -73,7 +73,8 @@ The service holds one governance profile, serves its registered PHYs, and opens 
 | `governance <CONFIG> create <REL_ID>` | Create a protected REL for an owner already registered in policy. |
 | `governance <CONFIG> serve` | Start the profile-local service under the account that owns its directory and keys. |
 | `governance <CONFIG> info <REL_PATH> <SCOPE_ID>` | Verify standalone sign-in and inspect the registered REL through the running service. |
-| `governance <CONFIG> inspect <REL_PATH> <SCOPE_ID> <JSON_OPERATION>` | Invoke a supported governed operation with the same scope and sign-in checks. |
+| `governance <CONFIG> verify <REL_PATH> <SCOPE_ID>` | Verify the authenticated stream and accepted logical history with the explicit verify grant. |
+| `governance <CONFIG> operate <REL_PATH> <SCOPE_ID> <JSON_OPERATION>` | Invoke a supported governed operation with the same scope and sign-in checks. |
 
 The JSON configuration names `profile_id`, `directory` and `policy`. Use a service-account-only directory. Paths are resolved relative to the configuration file. Optional `handoff_key_file` refers to the separate profile key shared with a trusted host for login assertions. Configure `google_client_id` and, if required, `google_client_secret_file` for standalone sign-in. `phys` maps registered PHY owner IDs to their existing files. `runtime_config` selects the service's configured retrieval routes. On Windows, the CLI and service use the same user and login session for the local pipe.
 

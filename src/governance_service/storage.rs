@@ -200,6 +200,44 @@ impl GovernedService {
         self.open_registered(&registration, &key)
     }
 
+    pub(super) fn verify_registered<T>(
+        &self,
+        session: &GovernedPhySession,
+        target: GovernedRelTarget,
+        publish: impl FnOnce(Value) -> T,
+    ) -> Result<T, ProductError> {
+        let requests = [target.request(Permission::VerifyOwner)];
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        let _writes = self.writes.lock().map_err(|_| unavailable())?;
+        let owner = target.owner;
+        let registration = self
+            .keys
+            .owner_file(owner.as_bytes())
+            .map_err(custody_error)?
+            .filter(|registration| registration.installed)
+            .ok_or_else(locked)?;
+        let key = self
+            .keys
+            .owner_key(registration.header)
+            .map_err(custody_error)?;
+        let mounted = self
+            .gateway
+            .record(owner)
+            .is_ok_and(|(_, kind, mounted)| kind == OwnerKind::Rel && mounted);
+        if mounted {
+            self.gateway.quiesce(owner)?;
+        }
+        let proof =
+            RelWriter::verify_protected_copy(self.owner_path(owner), registration.header, &key)?;
+        if mounted {
+            self.open_registered(&registration, &key)?;
+        }
+        let value = encode(proof)?;
+        self.publish(session, &requests, || publish(value))
+    }
+
     fn open_registered(
         &self,
         registration: &OwnerFile,
