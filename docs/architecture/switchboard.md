@@ -22,6 +22,8 @@ For hosts that use Switchboard's route selection while retaining host-owned tran
 
 A host can resolve a standalone protected embedding slot independently of completion. Switchboard opens the selected credential and supplies endpoint-scoped provider identity and query/document semantics for a hosted binding. See the [configuration reference](../configured-runtime.md).
 
+The configured embedding transport splits each logical batch into provider requests of at most 16 inputs and returns the vectors in input order. Bounded calls share one response-byte budget across the requests. The whole call shares a 60-second deadline.
+
 A cross-REL Entity receipt binds the selected Entity route by a digest of its provider, model, endpoint URL and reasoning effort. A hosted runtime binds the host's general provider and model. Changing an unrelated embedding route leaves the Entity comparison eligible for reuse.
 
 Perception binds the configured general, native decision and embedding choices to each work attempt. Its receptor vectors use an independent embedding route identity. The Contribution and Verify consumers share a native transport. Hosted runtimes add that transport and its nonsecret identity with `with_native_perception_decision`. Saved hosted route references retain their existing schema and fallback behavior. Perception owns both versioned question templates and their acceptance rules. [Perception semantics](semantic-processing.md#observation-inference)
