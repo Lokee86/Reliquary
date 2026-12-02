@@ -1,6 +1,6 @@
 use super::*;
 use crate::Phylactery;
-use crate::governance_keys::{RecoverySecret, tests::TestKeyStore};
+use crate::governance_keys::{RecoverySecret, TestKeyStore};
 use reliquary_governance::{
     Assignment, MemberId, PolicyChange, PolicyMutation, ProfileConfig, RequestId, RoleDefinition,
     RoleId, ScopeDefinition, ScopeKind, VerifiedIdentity,
