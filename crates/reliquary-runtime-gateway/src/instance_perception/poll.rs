@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) mod claim_vectors;
 use crate::ego_audit_handoff::shared_ego_run;
+use crate::live_status::ObservedEndpoint;
 use reliquary_application::ego_pending::EgoBatchKey;
 use reliquary_application::observation_drafts::{
     ObservationDraftRoutes, ObservationWorkflowError, PreparedObservation, ProposalEvaluation,
@@ -99,8 +100,14 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
             let started = Instant::now();
             let result = (|| {
                 let profile = resolve_memory_profile(owner, state)?;
-                let review = match evaluate_review(owner, &draft_routes(owner.routes, profile), id)
-                {
+                let general = synthesis_endpoint(owner);
+                let verification = verification_endpoint(owner);
+                let routes = ObservationDraftRoutes {
+                    general: &general,
+                    verification: &verification,
+                    ..draft_routes(owner.routes, profile)
+                };
+                let review = match evaluate_review(owner, &routes, id) {
                     Err(error) if error.malformed_native_reply() => {
                         report_malformed("perception", "verification");
                         if let Some(cut) = state.review_cut {
@@ -323,7 +330,12 @@ fn audit_page(
     let discovery = discover(
         &capture,
         page.batch as usize,
-        owner.routes.general.as_ref(),
+        &ObservedEndpoint {
+            endpoint: owner.routes.general.as_ref(),
+            work: owner.status,
+            stage: LiveStage::Discovery,
+            route: LiveRoute::General,
+        },
         request,
         &mut lookup,
     )
@@ -473,7 +485,13 @@ fn proposals(
     memory_profile: Option<CompatibilityProfileId>,
     candidates: Vec<ObservationProposal>,
 ) -> Result<(Vec<PreparedObservation>, Vec<ObservationOperation>), GatewayError> {
-    let routes = draft_routes(owner.routes, memory_profile);
+    let general = synthesis_endpoint(owner);
+    let verification = verification_endpoint(owner);
+    let routes = ObservationDraftRoutes {
+        general: &general,
+        verification: &verification,
+        ..draft_routes(owner.routes, memory_profile)
+    };
     let (drafts, duplicate_targets) =
         prepare_candidates(owner, &routes, audit_owner_cut(cut), candidates)
             .map_err(draft_error)?;
@@ -587,6 +605,28 @@ pub(super) fn draft_routes(
     }
 }
 
+fn synthesis_endpoint<'a>(
+    owner: &'a OwnerWork<'_>,
+) -> ObservedEndpoint<'a, dyn reliquary_switchboard::GeneralEndpoint> {
+    ObservedEndpoint {
+        endpoint: owner.routes.general.as_ref(),
+        work: owner.status,
+        stage: LiveStage::Synthesis,
+        route: LiveRoute::General,
+    }
+}
+
+fn verification_endpoint<'a>(
+    owner: &'a OwnerWork<'_>,
+) -> ObservedEndpoint<'a, dyn reliquary_switchboard::DecisionEndpoint> {
+    ObservedEndpoint {
+        endpoint: owner.routes.verification.as_ref(),
+        work: owner.status,
+        stage: LiveStage::Verification,
+        route: LiveRoute::Decision,
+    }
+}
+
 /// Reuse only existing owner vectors whose recorded probe profile the
 /// configured route has verified. The cache lives with the route and mount.
 fn resolve_memory_profile(
@@ -641,6 +681,7 @@ fn publish(
         })
         .transpose()?;
     let started = Instant::now();
+    owner.status.running(LiveStage::Publication);
     owner.with_writer(|writer| {
         let rel = writer.read_session();
         if rel.archive_source_removal_version() != source_removal
@@ -685,6 +726,7 @@ fn publish(
         })?;
         Ok(())
     })?;
+    owner.status.committed(LiveStage::Publication, None);
     diagnostics::report_completed("perception", "publication", started.elapsed());
     Ok(())
 }

@@ -15,6 +15,7 @@ pub mod diagnostics;
 mod generation_stream;
 mod host_lifecycle;
 mod host_runtime;
+mod live_status;
 use conversation_queue::ArchiveCommitProof;
 pub use conversation_queue::{
     ArchiveReceipt, ConversationQueue, ConversationSubmissionId, DurableGeneration,
@@ -34,6 +35,10 @@ pub use host_lifecycle::{
 pub use host_runtime::{
     HostDispatchOutcome, HostOperation, HostQueueGuarantees, HostReconcileStatus,
     TrustedHostAdapter,
+};
+pub use live_status::{
+    LiveCounts, LiveRoute, LiveStage, LiveState, LiveStatusItem, LiveStatusSnapshot,
+    LiveWaitReason, LiveWorkflow,
 };
 use std::{
     collections::{BTreeSet, HashMap},
@@ -240,6 +245,7 @@ impl MountedOwner {
 #[derive(Clone, Default)]
 pub struct Gateway {
     owners: Arc<RwLock<HashMap<OwnerId, MountedOwner>>>,
+    live_status: Arc<live_status::LiveRegistry>,
     owner_worker_leases: Arc<Mutex<BTreeSet<(OwnerId, u8)>>>,
     pub(crate) ego_audit_registry: Arc<ego_audit_handoff::EgoAuditRegistry>,
     credential_publication: Arc<RwLock<()>>,
@@ -424,6 +430,7 @@ impl HostAdmissionAdapter {
 pub struct Instance {
     credential_publication: Arc<RwLock<()>>,
     owners: Arc<RwLock<HashMap<OwnerId, MountedOwner>>>,
+    live_status: Arc<live_status::LiveRegistry>,
     rel_topology: Arc<RwLock<()>>,
     principal: Arc<str>,
     instance_id: Uuid,
