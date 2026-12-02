@@ -124,6 +124,37 @@ fn archive_search_matches_reference_and_reopens() {
                 )
             })
             .expect("Archive fixture must have an active vector generation");
+        if let Some(output) = std::env::var_os("RELIQUARY_ARCHIVE_PROFILE_OUTPUT") {
+            let profile = profiles
+                .get_active(generation.compatibility_profile_id)
+                .unwrap();
+            let references = profile
+                .references
+                .iter()
+                .map(|probe| &probe.vector)
+                .collect::<Vec<_>>();
+            assert_eq!(references.len(), 4);
+            let normalization = match profile.normalization {
+                reliquary_vector_store::VectorNormalization::None => "none",
+                reliquary_vector_store::VectorNormalization::L2 => "l2",
+            };
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(output)
+                .unwrap();
+            serde_json::to_writer(
+                file,
+                &serde_json::json!({
+                    "dimensions": profile.dimensions,
+                    "normalization": normalization,
+                    "query_probe_vectors": &references[..2],
+                    "document_probe_vectors": &references[2..],
+                    "query_vector": references[0],
+                }),
+            )
+            .unwrap();
+        }
         let mapping = archives.get(generation.archive_vector_id).unwrap();
         let sources = mapping
             .fragment_ids
