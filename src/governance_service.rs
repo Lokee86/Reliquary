@@ -162,6 +162,8 @@ pub enum GovernedRelOperation {
         parents: Vec<GovernedRelTarget>,
     },
     LiveStatus,
+    WorkStatus,
+    StopWork,
 }
 
 impl GovernedRelOperation {
@@ -236,6 +238,8 @@ impl GovernedRelOperation {
             Self::Parents => vec![Permission::Browse],
             Self::EditParents { .. } => vec![Permission::EditParents],
             Self::LiveStatus => vec![Permission::ViewDiagnostics],
+            Self::WorkStatus => vec![Permission::ViewWork],
+            Self::StopWork => vec![Permission::StopWork],
         }
     }
 
@@ -433,6 +437,9 @@ impl GovernedRelOperation {
                 )
             }
             Self::LiveStatus => encode(instance.live_status(owner, OwnerKind::Rel)?),
+            Self::WorkStatus | Self::StopWork => {
+                unreachable!("work controls use the service job registry")
+            }
 
             Self::Info => encode(instance.rel_info(owner)?),
             Self::Verify | Self::RepairTail => {
@@ -618,6 +625,13 @@ impl GovernedService {
         }
         if matches!(operation, GovernedRelOperation::RepairTail) {
             return self.repair_registered(session, target, publish);
+        }
+        if matches!(
+            operation,
+            GovernedRelOperation::WorkStatus | GovernedRelOperation::StopWork
+        ) {
+            let stop = matches!(operation, GovernedRelOperation::StopWork);
+            return self.work_status(session, target, stop, publish);
         }
         use GovernedRelOperation::*;
         let source = operation.source_identity();

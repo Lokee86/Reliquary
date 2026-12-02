@@ -18,6 +18,35 @@ struct RunningImport {
 }
 
 impl GovernedService {
+    pub(super) fn work_status<T>(
+        &self,
+        session: &GovernedPhySession,
+        target: GovernedRelTarget,
+        stop: bool,
+        publish: impl FnOnce(Value) -> T,
+    ) -> Result<T, ProductError> {
+        let action = if stop {
+            Permission::StopWork
+        } else {
+            Permission::ViewWork
+        };
+        let requests = [target.request(action)];
+        let jobs = self.processing.0.lock().map_err(|_| unavailable())?;
+        self.publish(session, &requests, || {
+            let job = jobs
+                .get(&target.owner)
+                .filter(|active| !active.job.is_finished());
+            if stop && let Some(active) = job {
+                active.job.request_stop();
+            }
+            publish(serde_json::json!({
+                "import_id": job.map(|active| active.import_id.as_str()),
+                "running": job.is_some(),
+                "stop_requested": stop && job.is_some(),
+            }))
+        })
+    }
+
     pub(super) fn resume_capture<T>(
         &self,
         session: &GovernedPhySession,
