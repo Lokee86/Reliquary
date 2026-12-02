@@ -29,6 +29,7 @@ mod backup;
 mod context;
 mod processing;
 mod protocol;
+mod prune;
 mod recall;
 mod storage;
 
@@ -73,6 +74,9 @@ pub enum GovernedRelOperation {
         limit: usize,
     },
     CreateMemory(CreateMemoryRequest),
+    PruneMemory {
+        memory_ids: Vec<crate::MemoryId>,
+    },
 
     Recall {
         query: String,
@@ -206,6 +210,7 @@ impl GovernedRelOperation {
                 _ => vec![Permission::Browse],
             },
             Self::CreateMemory(_) => vec![Permission::CreateMemory],
+            Self::PruneMemory { .. } => vec![Permission::PruneMemory],
 
             Self::SearchArchive { .. } => vec![Permission::SearchArchive],
             Self::ReadEcho { .. } => vec![Permission::ReadEcho],
@@ -275,6 +280,9 @@ impl GovernedRelOperation {
                 }))
             }
             Self::Recall { .. } => unreachable!("recall has its own scoped preparation"),
+            Self::PruneMemory { .. } => {
+                unreachable!("pruning stages a separate protected artifact")
+            }
             Self::ResumeCapture { .. } => {
                 unreachable!("receipt processing is routed before owner operations")
             }
@@ -603,6 +611,9 @@ impl GovernedService {
 
         if let GovernedRelOperation::Recall { query, turn, limit } = operation {
             return self.recall(session, target, &query, &turn, limit, publish);
+        }
+        if let GovernedRelOperation::PruneMemory { memory_ids } = operation {
+            return self.prune_registered(session, target, &memory_ids, publish);
         }
         if let GovernedRelOperation::SearchArchive { query, limit } = operation {
             return self.search_archive(session, target, &query, limit, publish);

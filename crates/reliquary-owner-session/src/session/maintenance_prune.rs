@@ -11,6 +11,7 @@ use crate::records::{
     RetentionTarget, VerifiedOwnerCopyPlan,
 };
 use crate::staged_copy::StagedCopy;
+use reliquary_container::{ProtectedOwner, ProtectionKey};
 use reliquary_memory_core::{MemoryBodyId, PayloadState};
 use reliquary_vector_store::generation::{generation_receipt_target, relocate_generation_receipt};
 use std::{
@@ -96,19 +97,106 @@ fn transform_terminal_memory_copy(
     }
     .map_err(|e| e.to_string())?;
     plan.verify_source(&source, source_path)?;
+    let staged = StagedCopy::create(if replace_source {
+        source_path
+    } else {
+        destination_path
+    })?;
+    let report = write_terminal_candidate(
+        &source,
+        &staged.path,
+        selected_memory_ids,
+        Some(graph_admission),
+        None,
+    )?;
+    plan.verify_source(&source, source_path)?;
+    if replace_source {
+        fs::hard_link(source_path, destination_path)
+            .map_err(|error| format!("could not retain original owner as backup: {error}"))?;
+        plan.verify_source(&source, destination_path)?;
+        plan.verify_source(&source, source_path)?;
+        fs::rename(&staged.path, source_path).map_err(|error| {
+            format!("could not replace verified owner; original retained at backup: {error}")
+        })?;
+    } else {
+        let publication = VerifiedOwnerCopyPlan::prepare(&staged.path)?
+            .copy_to(&staged.path, destination_path)
+            .map_err(|error| format!("could not publish verified maintenance snapshot: {error}"))?;
+        if publication.owner_id != source.owner_id()
+            || publication.identity != source.identity()
+            || publication.byte_len != report.transformed_bytes
+        {
+            let _ = fs::remove_file(destination_path);
+            return Err("published maintenance snapshot differs from verified candidate".into());
+        }
+    }
+    Ok(report)
+}
+
+impl RelWriter {
+    /// Stage a verified encrypted prune artifact while the source writer remains leased.
+    /// The caller publishes it only after checking its maintenance grant.
+    pub fn stage_protected_terminal_memory_prune(
+        &self,
+        candidate: &Path,
+        selected_memory_ids: &[MemoryId],
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<PrunedOwnerCopyReport, String> {
+        self.session
+            .ensure_write_certain()
+            .map_err(|error| error.to_string())?;
+        if self.container.protected_owner() != Some(owner) {
+            return Err("protected prune lease does not match the active owner".into());
+        }
+        if selected_memory_ids.is_empty() || selected_memory_ids.len() > 128 {
+            return Err("pruning requires between 1 and 128 explicit terminal Memories".into());
+        }
+        write_terminal_candidate(
+            &self.container,
+            candidate,
+            selected_memory_ids,
+            None,
+            Some((owner, key)),
+        )
+    }
+}
+
+fn open_prune_rel(
+    container: &Container,
+    admission: Option<&GraphAdmission>,
+) -> Result<RelSession, String> {
+    match admission {
+        Some(grant) => RelSession::open(container, grant, [], []),
+        None => RelSession::open_leased_current(container),
+    }
+    .map_err(|error| error.to_string())
+}
+
+fn write_terminal_candidate(
+    source: &Container,
+    candidate: &Path,
+    selected_memory_ids: &[MemoryId],
+    graph_admission: Option<&GraphAdmission>,
+    protection: Option<(ProtectedOwner, &ProtectionKey)>,
+) -> Result<PrunedOwnerCopyReport, String> {
     let owner_id = source.owner_id();
-    if !OwnerMaintenanceStore::open(&source)?.is_empty() {
+    if !OwnerMaintenanceStore::open(source)?.is_empty() {
         return Err("repeated destructive pruning requires a new lineage contract".into());
     }
-    safe_memory_only_frames(&source, false)?;
-    let (source_state, observations) = match plan.file_kind() {
+    safe_memory_only_frames(source, false)?;
+    let (source_state, observations) = match source.identity().file_kind {
         FileKind::Reliquary => {
-            let rel =
-                RelSession::open(&source, graph_admission, [], []).map_err(|e| e.to_string())?;
+            let rel = open_prune_rel(source, graph_admission)?;
             (rel.common, Some(rel.observations))
         }
         FileKind::Phylactery => {
-            let phy = PhySession::open(&source, graph_admission, []).map_err(|e| e.to_string())?;
+            let phy = PhySession::open(
+                source,
+                graph_admission.ok_or("protected pruning requires a REL")?,
+                [],
+            )
+            .map_err(|e| e.to_string())?;
             let mut common = phy.common;
             let observations = std::mem::take(&mut common.phy_observations.store);
             (common, Some(observations))
@@ -162,7 +250,7 @@ fn transform_terminal_memory_copy(
             tombstone_global_version: None,
             tombstone_domain_version: Some(tombstone.memory_version),
             tombstone_digest: tombstone_digest(id, tombstone),
-            retained_structure_digest: memory_structure_digest(&source, id)?,
+            retained_structure_digest: memory_structure_digest(source, id)?,
             payloads: vec![PrunedPayload::MemoryBody(body.0)],
         });
     }
@@ -186,19 +274,21 @@ fn transform_terminal_memory_copy(
     let manifest = HistoryPruneManifest {
         owner_uuid: source.owner_id(),
         source_global_version: source.latest_version(),
-        source_history_digest: frame_history_digest(&source, &bodies)?,
+        source_history_digest: frame_history_digest(source, &bodies)?,
         descriptors,
     };
     let manifest_bytes = manifest.encode()?;
     let manifest_digest = manifest.digest()?;
-    let source_bytes = fs::metadata(source_path).map_err(|e| e.to_string())?.len();
-    let staged = StagedCopy::create(if replace_source {
-        source_path
-    } else {
-        destination_path
-    })?;
-    let mut target = Container::create(&staged.path, source.identity(), source.owner_id())
-        .map_err(|e| e.to_string())?;
+    let source_bytes = fs::metadata(source.path())
+        .map_err(|e| e.to_string())?
+        .len();
+    let mut target = match protection {
+        Some((owner, key)) => {
+            Container::create_protected_rel(candidate, source.identity().scope, owner, key)
+        }
+        None => Container::create(candidate, source.identity(), source.owner_id()),
+    }
+    .map_err(|e| e.to_string())?;
     let mut skipped = BTreeSet::new();
     let mut removed_grouped_bodies = BTreeSet::new();
     let mut relocated_generations = BTreeMap::new();
@@ -252,9 +342,15 @@ fn transform_terminal_memory_copy(
     target.sync().map_err(|e| e.to_string())?;
     drop(target);
 
-    plan.verify_source(&source, source_path)?;
-    let copy =
-        Container::open_read_only_as(&staged.path, plan.file_kind()).map_err(|e| e.to_string())?;
+    let copy = match protection {
+        Some((owner, key)) => {
+            Container::prepare_protected_checkpoint_open(candidate, false, owner, key)
+                .and_then(|admission| admission.finish(None))
+                .map(|(container, _)| container)
+        }
+        None => Container::open_read_only_as(candidate, source.identity().file_kind),
+    }
+    .map_err(|e| e.to_string())?;
     if copy.identity() != source.identity()
         || copy.owner_id() != source.owner_id()
         || copy.latest_version() != source.latest_version()
@@ -262,36 +358,20 @@ fn transform_terminal_memory_copy(
     {
         return Err("transformed copy changed owner clocks or retained source history".into());
     }
-    match plan.file_kind() {
+    match source.identity().file_kind {
         FileKind::Reliquary => {
-            RelSession::open(&copy, graph_admission, [], []).map_err(|e| e.to_string())?;
+            open_prune_rel(&copy, graph_admission)?;
         }
         FileKind::Phylactery => {
-            PhySession::open(&copy, graph_admission, []).map_err(|e| e.to_string())?;
+            PhySession::open(
+                &copy,
+                graph_admission.ok_or("protected pruning requires a REL")?,
+                [],
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
-    plan.verify_source(&source, source_path)?;
-    let transformed_bytes = fs::metadata(&staged.path).map_err(|e| e.to_string())?.len();
-    if replace_source {
-        fs::hard_link(source_path, destination_path)
-            .map_err(|error| format!("could not retain original owner as backup: {error}"))?;
-        plan.verify_source(&source, destination_path)?;
-        plan.verify_source(&source, source_path)?;
-        fs::rename(&staged.path, source_path).map_err(|error| {
-            format!("could not replace verified owner; original retained at backup: {error}")
-        })?;
-    } else {
-        let publication = VerifiedOwnerCopyPlan::prepare(&staged.path)?
-            .copy_to(&staged.path, destination_path)
-            .map_err(|error| format!("could not publish verified maintenance snapshot: {error}"))?;
-        if publication.owner_id != source.owner_id()
-            || publication.identity != source.identity()
-            || publication.byte_len != transformed_bytes
-        {
-            let _ = fs::remove_file(destination_path);
-            return Err("published maintenance snapshot differs from verified candidate".into());
-        }
-    }
+    let transformed_bytes = fs::metadata(candidate).map_err(|e| e.to_string())?.len();
     Ok(PrunedOwnerCopyReport {
         owner_id,
         pruned_memories: selected.len(),

@@ -97,6 +97,8 @@ The REL writer derives explicit retention work from the accepted Archive Episode
 
 The governing service can resolve a named accepted copied-source receipt or the current open copied import on the mounted owner. Owner-session matches the stored source namespace and returns the receipt's destination and completion state. Recovery uses that durable record and the existing processing checkpoints. [Governed copied-source processing](governance.md#copied-source-processing)
 
+Terminal Memory pruning reuses the same validated frame transform for ordinary copies and protected artifacts. The protected path reads the authenticated logical stream under the active REL writer lease and writes encrypted frames directly to its candidate. Reopening the candidate verifies the terminal manifest, retained history and owner clocks.
+
 ## Failure, recovery, and invariants
 
 Important guarantees are owner/file-kind matching, no cross-owner write, deterministic retry identity, typed replay, and all-or-rejected grouped publication where the operation defines a group. An interrupted or uncertain publication is reconciled from owner records and stable operation ids; callers must not infer success from a prepared value alone. Verified copy/reconciliation APIs preserve source owners and reopen the result before reporting verification.

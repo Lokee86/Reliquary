@@ -46,6 +46,8 @@ Gateway stages a live copied-source PHY binding only through an Instance with op
 
 For a governed processing Instance, Root binds a profile publication callback before starting the existing worker. The callback holds the service write lock, checks current policy and executes the bounded writer operation. A routed publication shares one check across its REL and PHY writers. Provider calls and inference proposal preparation stay outside the profile fence. [Governed copied-source processing](governance.md#copied-source-processing)
 
+Governed terminal Memory prune prepares a verified encrypted candidate from the mounted lease. The service keeps the owner write lock across preparation and publishes the separate artifact only after a fresh Prune Memory check.
+
 For a copied Hermes range, Gateway checks the authenticated REL grant and the copy's principal before reading source receipts, Archive rows and attached Echo. The read uses the requested Archive version and exact ancestry. The Root chat controller also checks the current inspection cut and records which references the host disclosed in the turn.
 
 Gateway passes committed transcript removals through the existing owner writer admission. Its bounded current-head UID lookup lets a host identify the copied portion of a committed rewind. Retrieval preparation, disclosure and historical recovery recheck durable removal eligibility. A previously accepted delivery receipt can still support accounting. A stale handoff cannot expose changed source bodies.
