@@ -4,12 +4,11 @@
 //! Usage:
 //! `local_performance_open [--hold-for-sample] <rel|phy> <read|seed|append> <owner-path> <new-diagnostics-dir> <expected-owner-id|-> [<memory-id> <memory-revision> <conversation-id> <node-id>]`
 //!
-//! Use separate processes and fresh diagnostics directories. For a new REL
-//! copy, measure `read`, run `seed` to publish its checkpoint on clean quiesce,
-//! and measure `read` again. To measure a bounded suffix on that same file, run
-//! `append` with its expected owner ID, then measure another `read`. The append
-//! process exits after durable success without a clean quiesce, leaving the
-//! existing verified checkpoint as the seed for the next admission.
+//! Use separate processes and fresh diagnostics directories. Use the normal
+//! writer mount with `seed` to measure REL admission and publish a checkpoint
+//! during clean quiescence. The `append` action commits a bounded write and
+//! exits without quiescing so the next `seed` must replay its suffix against
+//! the same physical file. The read-only mount uses a full replay.
 //!
 //! The optional selectors request one exact retained Memory revision and one
 //! exact Archive turn from the mounted REL. Reports contain no corpus text or

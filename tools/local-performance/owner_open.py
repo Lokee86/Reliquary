@@ -98,7 +98,7 @@ def run_case(binary, verifier, name, kind, source, pin, expected, selectors, dir
         if write["owner"] != expected or commit["suffix_bytes"] <= 0:
             raise RuntimeError("append did not start from the verified cut")
         appended = (commit["memory_id"], str(commit["revision"]), *selectors[2:])
-        suffix = measure("suffix", "read", "seeded_suffix_replay", "accepted", appended)
+        suffix = measure("suffix", "seed", "seeded_suffix_replay", "accepted", appended)
         if (suffix["witness"]["memory"]["body_id"] != commit["body_id"]
                 or suffix["witness"]["memory"]["revision"] != commit["revision"]
                 or suffix["owner"]["memory_version"] != commit["memory_version"]
