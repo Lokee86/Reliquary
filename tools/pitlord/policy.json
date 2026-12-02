@@ -7,6 +7,13 @@
   ],
   "areas": [
     {
+      "id": "governance",
+      "description": "Shared profile policy, identity and authorization",
+      "paths": [
+        "crates/reliquary-governance"
+      ]
+    },
+    {
       "id": "container",
       "description": "REL/PHY physical format and container primitives",
       "paths": [

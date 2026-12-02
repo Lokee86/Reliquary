@@ -7,6 +7,12 @@
   "direction": "A depends_on B means A may import B; reverse imports prohibited",
   "packages": [
     {
+      "id": "reliquary-governance",
+      "layer": "policy-authority",
+      "depends_on": [],
+      "boundary": "Profile policy, member and owner bindings, delegated administration and publication fencing"
+    },
+    {
       "id": "reliquary-container",
       "layer": "physical",
       "depends_on": [],

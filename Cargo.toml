@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/reliquary-governance",
     "crates/reliquary-container",
     "crates/reliquary-switchboard",
     "crates/reliquary-chronos",

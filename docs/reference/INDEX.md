@@ -12,6 +12,7 @@ This index routes readers to exact supported consumer contracts.
 | --- | --- |
 | [CLI](cli.md) | Standalone command families, flags, defaults, output and diagnostics |
 | [Public product API](../public-product-api.md) | Rust Root exports, owner grants and compatibility |
+| [Profile governance](../architecture/governance.md) | Shared Rust policy catalog, identity binding, roles and publication fence |
 | [Configured runtime](../configured-runtime.md) | CVCFG configuration, credentials, routes and checks |
 
 ## Related docs
