@@ -12,7 +12,7 @@ The current public contract is owned by [API](../public-product-api.md), [CLI](.
 
 ## Active planning
 
-1. **Local performance.** Measure first open and peak working set on disposable copies of the 28-day REL/PHY pair and a larger REL. For each REL, compare an open with an empty checkpoint and a reopen from a verified checkpoint. Compare recall latency with workers idle and processing scripted work. [Local performance specification](local-performance-spec-2026-12-01.md) · [Owner-open measurements](#owner-open-performance)
+1. **Local performance.** The matched Core, host startup, and recall pass is recorded. The historical G5 peak-working-set target remains open. [Windows measurements](../acceptance/local-performance-2026-12-02.md) · [Specification](local-performance-spec-2026-12-01.md)
 2. **Live status.** Use the existing diagnostic details and owning workers' state to show what is running, waiting, retrying or failed. Verify a Perception retry before adding broader coverage. [Live status specification](live-status-spec-2026-12-01.md)
 3. **Recovery and operator controls.** Pause and resume owned source processing in Hermes and Mercury, retry exact held Episodes, and verify restart and profile restore with scripted failures. [Recovery and controls specification](live-recovery-and-controls-spec-2026-12-01.md) · [Operator recovery](../operator-workflow.md#resume-or-recover-work)
 4. **Governance and multi-profile operation.** Start from owner grants, checked Memory changes and provenance inspection. Decide which actions to expose, who can perform them and how operators see the resulting history. Check contention and resource limits across profiles. [Public operations](../public-product-api.md#api-families) · [Existing Ego controls](#ego-summary-inspection-and-control)
@@ -153,7 +153,7 @@ The local Hermes host admits each mounted owner once. Core can reopen a REL from
 
 **Open follow-up — cold Hermes attach on the migrated 28-day pair.** With Core `d9ea3d49`, median logical reads fell from 2.323 to 1.553 GiB, while median elapsed time went from 2.63 to 2.82 s and median host peak working set rose from 192.4 to 211.6 MiB. Elapsed ranges overlapped across five fresh attaches per build on a busy Windows host. Profile where the host spends time and reaches peak memory during first attach. Compare against the recorded baseline on fresh copies with an empty REL checkpoint and verify the same owner cuts and historical Memory body. [Matched measurements and fixture details](../acceptance/rel-checkpoint-open-2026-11-23.md#first-attach-with-store-specific-replay)
 
-A later Windows Core probe on a 426 MB imported REL measured 5.249 s with an empty checkpoint and 0.793 s reopening at the exact checkpoint extent. This measures Core admission on a separate workload. The 28-day host attach and G5 peak-memory follow-ups remain open. [Import receipt checkpoint measurements](../acceptance/rel-checkpoint-open-2026-11-23.md#import-receipts-at-checkpoint-scale)
+A later Windows Core probe on a 426 MB imported REL measured 5.249 s with an empty checkpoint and 0.793 s reopening at the exact checkpoint extent. This measures Core admission on a separate workload. [Import receipt checkpoint measurements](../acceptance/rel-checkpoint-open-2026-11-23.md#import-receipts-at-checkpoint-scale)
 
 ## Open decisions
 
