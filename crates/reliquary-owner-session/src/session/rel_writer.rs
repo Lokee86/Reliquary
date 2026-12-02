@@ -2,6 +2,13 @@ use super::*;
 
 mod archive_import;
 
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProtectedCopyWitness {
+    pub owner_id: [u8; 16],
+    pub logical_extent: u64,
+    pub digest: [u8; 32],
+}
+
 impl Drop for RelWriter {
     fn drop(&mut self) {
         if let Some(checkpoint) = &mut self.checkpoint {
@@ -153,6 +160,48 @@ impl RelWriter {
             session,
             checkpoint,
             verified_dream_import: None,
+        })
+    }
+
+    /// Seal an exact logical copy while the current owner is write leased.
+    /// The service selects the destination only after verifying this witness.
+    pub fn write_protected_copy(
+        &self,
+        destination: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        self.session.ensure_write_certain()?;
+        let (source, _) = self.container.capture_checkpoint(None)?;
+        self.container
+            .copy_to_protected(destination.as_ref(), owner, key)?;
+        let witness = Self::verify_protected_copy(destination, owner, key)?;
+        if witness.owner_id != source.owner_id
+            || witness.logical_extent != source.covered_end
+            || witness.digest != source.digest
+        {
+            return Err(OwnerSessionError::Record(
+                "protected conversion changed the logical owner stream".into(),
+            ));
+        }
+        Ok(witness)
+    }
+
+    /// Reopen a staged destination, validate its semantic history, and hash
+    /// the admitted logical stream without exporting its plaintext.
+    pub fn verify_protected_copy(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        let (container, _) =
+            Container::prepare_protected_checkpoint_open(path, true, owner, key)?.finish(None)?;
+        RelSession::open_leased_current(&container)?;
+        let (physical, _) = container.capture_checkpoint(None)?;
+        Ok(ProtectedCopyWitness {
+            owner_id: physical.owner_id,
+            logical_extent: physical.covered_end,
+            digest: physical.digest,
         })
     }
 

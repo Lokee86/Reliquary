@@ -101,26 +101,27 @@ fn protected_checkpoint_is_encrypted_verified_and_falls_back_after_damage() {
         key_id: [2; 16],
     };
     let key = ProtectionKey::from_bytes([7; 32]);
-    let mut writer = RelWriter::create_protected_path(&owner_path, owner, &key).unwrap();
-    let memory = writer
+    let plain = directory.path().join("plain.rel");
+    let mut source = RelWriter::create_current_path(&plain, OWNER).unwrap();
+    let memory = source
         .session
         .common
         .memories
-        .publish(&mut writer.container, None, 0, draft())
+        .publish(&mut source.container, None, 0, draft())
         .unwrap()
         .revision;
-    writer.container.sync().unwrap();
-    writer.session.writer_lease_proof = writer.container.writer_lease_proof();
-    let mut checkpoint = WriterCheckpoint::new(
-        slot.clone(),
-        None,
-        writer.container.extent().unwrap(),
-        &writer.session,
-    );
-    checkpoint
-        .publish(&writer.container, &writer.session)
+    source.container.sync().unwrap();
+    source.session.writer_lease_proof = source.container.writer_lease_proof();
+    let witness = source
+        .write_protected_copy(&owner_path, owner, &key)
         .unwrap();
-    drop(writer);
+    assert_eq!(witness.logical_extent, source.container.extent().unwrap());
+    drop(source);
+    let (container, session, _) = open_protected(&owner_path, true, owner, &key).unwrap();
+    let mut checkpoint =
+        WriterCheckpoint::new(slot.clone(), None, container.extent().unwrap(), &session);
+    checkpoint.publish(&container, &session).unwrap();
+    drop((container, session));
 
     let mut encrypted = fs::read(&slot).unwrap();
     assert!(encrypted.starts_with(PROTECTED_MAGIC));

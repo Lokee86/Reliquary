@@ -1,5 +1,5 @@
 use crate::{ProductError, ProductErrorKind};
-use reliquary_owner_session::{PhySession, PhyWriter, RelSession, RelWriter};
+use reliquary_owner_session::{PhySession, PhyWriter, ProtectedOwner, RelSession, RelWriter};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{
     fmt,
@@ -109,12 +109,33 @@ pub struct OwnerInfo {
     pub rel_turn_count: Option<u64>,
 }
 
+/// Readable protection metadata. The governing service verifies the
+/// authenticated header against its own registration before use.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ProtectedRelInfo {
+    pub owner_id: OwnerId,
+    pub governing_profile_id: String,
+    pub key_id: String,
+}
+
 #[derive(Clone)]
 pub struct Rel {
     path: Arc<PathBuf>,
     session: Arc<RelSession>,
 }
 impl Rel {
+    pub fn protected_info(
+        path: impl AsRef<Path>,
+    ) -> Result<Option<ProtectedRelInfo>, ProductError> {
+        let protected = ProtectedOwner::inspect(path)
+            .map_err(reliquary_owner_session::OwnerSessionError::from)?;
+        Ok(protected.map(|owner| ProtectedRelInfo {
+            owner_id: OwnerId::from_bytes(owner.owner_id),
+            governing_profile_id: Uuid::from_bytes(owner.profile_id).to_string(),
+            key_id: Uuid::from_bytes(owner.key_id).to_string(),
+        }))
+    }
+
     /// Create a current REL at a new path with a fresh owner identity.
     pub fn create(path: impl AsRef<Path>) -> Result<Self, ProductError> {
         let writer = RelWriter::create_current_path(path.as_ref(), *Uuid::new_v4().as_bytes())?;

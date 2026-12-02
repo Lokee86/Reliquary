@@ -34,6 +34,7 @@ pub use reliquary_insomnia_store::MAX_HELD_PAYLOAD_BYTES as MAX_INSOMNIA_CHECKPO
 pub use reliquary_insomnia_store::{
     CompletionCheck, InsomniaLeaseToken, InsomniaWorkState, MemoryRetention, RetainedMemory,
 };
+pub use session::ProtectedCopyWitness;
 pub use session::{
     CommunityRecomputeCut, CommunityRecomputeInput, MemoryRetentionBinding, MemoryRetentionStatus,
 };

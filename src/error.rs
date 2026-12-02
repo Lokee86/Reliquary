@@ -148,6 +148,7 @@ fn owner_kind(error: &OwnerSessionError) -> ProductErrorKind {
             ProductErrorKind::WrongFormat
         }
         OwnerFailureKind::Admission => ProductErrorKind::Admission,
+        OwnerFailureKind::ProtectionRequired => ProductErrorKind::Unauthorized,
         OwnerFailureKind::WriterConflict => ProductErrorKind::WriterUnavailable,
         OwnerFailureKind::Io => ProductErrorKind::Io,
         OwnerFailureKind::Corruption => ProductErrorKind::Verification,

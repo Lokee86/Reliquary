@@ -50,6 +50,8 @@ fn trusted_host_example(token: String) -> Result<(), ProductError> {
 
 The host passes a credential loaded from its protected configuration as `token`; the example takes it as a function argument so the snippet remains compilable without inventing a host secret-store API. Do not pass the token as a CLI argument, serialize it into requests, or log it. Grants are bound to owner IDs and REL/PHY kinds. `ManageRel` is the management grant; `OperateRel` and `ViewRel` are narrower operation scopes. PHY supports view and operate grants, not REL management. Read-only mounts cannot be used for writes. Revocation fences authorized operations, including publication boundaries.
 
+For a protected REL, `Rel::protected_info` reads the owner, governing profile and key IDs. These fields identify where to request access. Authenticated owner verification still requires the governing service.
+
 ## API families
 
 | Family | Root entry points | Contract |

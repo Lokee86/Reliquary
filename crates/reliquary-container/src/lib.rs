@@ -201,6 +201,67 @@ fn acquire_exclusive(file: &File) -> Result<(), ContainerError> {
     })
 }
 
+#[cfg(not(windows))]
+fn acquire_protected(file: &File, mode: Mode) -> Result<(), ContainerError> {
+    if mode == Mode::Read {
+        acquire_shared(file)
+    } else {
+        acquire_exclusive(file)
+    }
+}
+
+#[cfg(windows)]
+fn acquire_protected(file: &File, mode: Mode) -> Result<(), ContainerError> {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        event: *mut c_void,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LockFileEx(
+            file: *mut c_void,
+            flags: u32,
+            reserved: u32,
+            length_low: u32,
+            length_high: u32,
+            overlapped: *mut Overlapped,
+        ) -> i32;
+    }
+
+    const TRY_LOCK: u32 = 1;
+    const EXCLUSIVE: u32 = 2;
+    const LOCK_VIOLATION: i32 = 33;
+    let flags = TRY_LOCK | if mode == Mode::Read { 0 } else { EXCLUSIVE };
+    // The protected writer leases one reserved offset beyond the possible
+    // signed file extent. Independent callers can still read routing data.
+    let mut range = Overlapped {
+        internal: 0,
+        internal_high: 0,
+        offset: u32::MAX,
+        offset_high: 0x7fff_ffff,
+        event: std::ptr::null_mut(),
+    };
+    // SAFETY: The synchronous File and completed OVERLAPPED call keep the
+    // handle and range live. On close Windows releases the acquired lease.
+    if unsafe { LockFileEx(file.as_raw_handle(), flags, 0, 1, 0, &mut range) } != 0 {
+        return Ok(());
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(LOCK_VIOLATION) {
+        Err(ContainerError::WriterConflict)
+    } else {
+        Err(ContainerError::Io(error))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectRef {
     pub offset: u64,
@@ -495,7 +556,7 @@ impl Container {
             .write(true)
             .create_new(true)
             .open(path)?;
-        acquire_exclusive(&file)?;
+        acquire_protected(&file, Mode::Write)?;
         Ok(file)
     }
 
@@ -523,7 +584,7 @@ impl Container {
         expected: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<Self, ContainerError> {
-        let file = Self::open_file_for_lease(path, mode)?;
+        let file = Self::open_file_for_lease(path, mode, true)?;
         let stream = ProtectedStream::open(&file, expected, key)?;
         let mut bytes = [0; HEADER_LEN as usize];
         let mut cache = ReadCache::default();
@@ -617,7 +678,7 @@ impl Container {
         kind: Option<FileKind>,
         owner: Option<[u8; 16]>,
     ) -> Result<Self, ContainerError> {
-        let mut file = Self::open_file_for_lease(path, mode)?;
+        let mut file = Self::open_file_for_lease(path, mode, false)?;
         let (identity, owner_id) = read_header(&mut file)?;
         check_kind(identity, kind)?;
         if owner.is_some_and(|expected| expected != owner_id) {
@@ -626,12 +687,18 @@ impl Container {
         Ok(Self::from_lease(file, path, identity, owner_id, mode, None))
     }
 
-    fn open_file_for_lease(path: &Path, mode: Mode) -> Result<File, ContainerError> {
+    fn open_file_for_lease(
+        path: &Path,
+        mode: Mode,
+        protected: bool,
+    ) -> Result<File, ContainerError> {
         let file = OpenOptions::new()
             .read(true)
             .write(mode != Mode::Read)
             .open(path)?;
-        if mode == Mode::Read {
+        if protected {
+            acquire_protected(&file, mode)?;
+        } else if mode == Mode::Read {
             acquire_shared(&file)?;
         } else {
             acquire_exclusive(&file)?;
@@ -1445,6 +1512,11 @@ mod tests {
         let key = ProtectionKey::from_bytes([7; 32]);
         let mut writer =
             Container::create_protected_rel(&path, ReliquaryScope::Project, owner, &key).unwrap();
+        assert_eq!(ProtectedOwner::inspect(&path).unwrap(), Some(owner));
+        assert!(matches!(
+            Container::prepare_protected_checkpoint_open(&path, true, owner, &key),
+            Err(ContainerError::WriterConflict)
+        ));
         writer.append(b"accepted").unwrap();
         writer.sync().unwrap();
         let end = writer.extent().unwrap();
