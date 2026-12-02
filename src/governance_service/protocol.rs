@@ -444,8 +444,22 @@ fn oauth_unavailable() -> ProductError {
     )
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl GovernedDaemon {
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn serve_fixture(
+        &self,
+        requests: usize,
+        ready: impl FnOnce(),
+    ) -> Result<(), GovernanceIpcError> {
+        let endpoint =
+            GovernanceIpcEndpoint::for_profile(&self.service.directory, self.service.profile())?;
+        let listener = GovernanceIpcListener::bind(&endpoint)?;
+        ready();
+        self.serve_test_requests(listener, requests)
+    }
+
     pub(super) fn serve_test_requests(
         &self,
         mut listener: GovernanceIpcListener,

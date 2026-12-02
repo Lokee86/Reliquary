@@ -43,6 +43,11 @@ pub enum GovernedContextOperation {
         payload_digest: [u8; 32],
         confirmed_consumption: bool,
     },
+    RestoreConfirmed {
+        operation: MemoryDeliveryOperation,
+        stable_id: String,
+        payload_digest: [u8; 32],
+    },
     HasExactTools,
     Close,
 }
@@ -71,24 +76,18 @@ impl GovernedDaemon {
             return Err(unavailable());
         }
         let id = GovernedContextId(Uuid::new_v4());
-        let actor = session.actor;
-        self.service
-            .catalog
-            .with_admitted_publication(&actor, |_| {
-                if !session.is_unexpired() {
-                    return Err(crate::governance_handoff::revoked());
-                }
-                turns.insert(
-                    id,
-                    ContextSlot {
-                        key: *blake3::hash(token.as_bytes()).as_bytes(),
-                        session,
-                        turn: Arc::new(Mutex::new(ctx)),
-                    },
-                );
-                encode(id)
-            })
-            .map_err(policy_error)?
+        let requests = ctx.access_requests().to_vec();
+        self.service.publish(&session, &requests, || {
+            turns.insert(
+                id,
+                ContextSlot {
+                    key: *blake3::hash(token.as_bytes()).as_bytes(),
+                    session: session.clone(),
+                    turn: Arc::new(Mutex::new(ctx)),
+                },
+            );
+            encode(id)
+        })?
     }
 
     pub(super) fn memory_context(
@@ -145,6 +144,20 @@ impl GovernedDaemon {
                     stable_id,
                     payload_digest,
                     confirmed_consumption,
+                },
+                encode,
+            )?,
+            RestoreConfirmed {
+                operation,
+                stable_id,
+                payload_digest,
+            } => turn.restore_confirmed(
+                service,
+                &operation,
+                &MemoryDeliveryReceipt {
+                    stable_id,
+                    payload_digest,
+                    confirmed_consumption: true,
                 },
                 encode,
             )?,

@@ -1,54 +1,6 @@
 use super::*;
 use reliquary_container::{Container, ContainerError, ReliquaryScope};
-use std::{
-    collections::BTreeMap,
-    fs,
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, Ordering},
-    },
-};
-
-#[derive(Default)]
-pub(crate) struct TestKeyStore {
-    keys: Mutex<BTreeMap<(Id, Id), SecretKey>>,
-    unavailable: AtomicBool,
-    reject_delete: AtomicBool,
-}
-
-impl WrappingKeyStore for TestKeyStore {
-    fn load(&self, profile: Id, generation: Id) -> Result<Option<SecretKey>, MasterKeyError> {
-        if self.unavailable.load(Ordering::SeqCst) {
-            return Err(MasterKeyError::StoreUnavailable);
-        }
-        Ok(self
-            .keys
-            .lock()
-            .unwrap()
-            .get(&(profile, generation))
-            .cloned())
-    }
-
-    fn install(&self, profile: Id, generation: Id, key: &SecretKey) -> Result<(), MasterKeyError> {
-        use std::collections::btree_map::Entry;
-        match self.keys.lock().unwrap().entry((profile, generation)) {
-            Entry::Occupied(stored) if **stored.get() != **key => Err(MasterKeyError::Changed),
-            Entry::Occupied(_) => Ok(()),
-            Entry::Vacant(entry) => {
-                entry.insert(key.clone());
-                Ok(())
-            }
-        }
-    }
-
-    fn delete(&self, profile: Id, generation: Id) -> Result<(), MasterKeyError> {
-        if self.reject_delete.load(Ordering::SeqCst) {
-            return Err(MasterKeyError::StoreUnavailable);
-        }
-        self.keys.lock().unwrap().remove(&(profile, generation));
-        Ok(())
-    }
-}
+use std::{fs, sync::atomic::Ordering};
 
 fn scratch() -> tempfile::TempDir {
     fs::create_dir_all(".test-tmp").unwrap();

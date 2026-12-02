@@ -18,6 +18,10 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+#[cfg(any(test, feature = "test-support"))]
+mod fixture;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use fixture::TestKeyStore;
 mod owner_files;
 mod profile_backup;
 pub(crate) use owner_files::OwnerFile;
@@ -740,4 +744,4 @@ fn unseal(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

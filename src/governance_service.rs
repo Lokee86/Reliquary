@@ -434,6 +434,29 @@ impl GovernedService {
         Self::with_keys(directory, catalog, keys, handoff_key)
     }
 
+    /// Open a disposable test profile with isolated in-process key custody.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn open_fixture(
+        catalog_path: impl AsRef<Path>,
+        directory: impl AsRef<Path>,
+        profile: ProfileId,
+        handoff_key: HostHandoffKey,
+    ) -> Result<Self, ProductError> {
+        use crate::governance_keys::{RecoverySecret, TestKeyStore};
+        let directory = directory.as_ref().canonicalize().map_err(io_error)?;
+        let catalog = PolicyCatalog::open(catalog_path, profile).map_err(policy_error)?;
+        let keys = ProfileKeys::with_store(
+            &directory,
+            profile.as_bytes(),
+            std::sync::Arc::new(TestKeyStore::default()),
+        )
+        .map_err(custody_error)?;
+        let secret = RecoverySecret::generate().map_err(custody_error)?;
+        keys.provision(&secret).map_err(custody_error)?;
+        Self::with_keys(directory, catalog, keys, handoff_key)
+    }
+
     fn with_keys(
         directory: PathBuf,
         catalog: PolicyCatalog,

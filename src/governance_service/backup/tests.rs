@@ -1,5 +1,5 @@
 use super::*;
-use crate::governance_keys::tests::TestKeyStore;
+use crate::governance_keys::TestKeyStore;
 use crate::{HostHandoffKey, Rel};
 use reliquary_governance::{
     MemberId, MembershipSource, PhyOwnerId, ProfileConfig, VerifiedIdentity,

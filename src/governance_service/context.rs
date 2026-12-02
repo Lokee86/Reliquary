@@ -315,6 +315,10 @@ impl GovernedContextTurn {
         })
     }
 
+    pub(super) fn access_requests(&self) -> &[AccessRequest] {
+        &self.requests
+    }
+
     fn authorize(&self, service: &GovernedService) -> Result<(), ProductError> {
         authorize(service, &self.session, &self.requests)
     }

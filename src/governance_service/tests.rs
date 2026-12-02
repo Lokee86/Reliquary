@@ -1,7 +1,7 @@
 use super::*;
 use crate::Rel;
 use crate::governance_keys::RecoverySecret;
-use crate::governance_keys::tests::TestKeyStore;
+use crate::governance_keys::TestKeyStore;
 use reliquary_governance::{
     Assignment, MemberId, MembershipSource, PhyOwnerId, PolicyChange, PolicyMutation,
     ProfileConfig, RequestId, RoleDefinition, RoleId, ScopeDefinition, ScopeKind, VerifiedIdentity,
