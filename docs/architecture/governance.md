@@ -32,6 +32,12 @@ The profile service listens on a local Windows named pipe or a Unix socket deriv
 
 Each connection exchanges one length-prefixed JSON request and response, with a 1 MiB limit per frame. The service checks login and operation grants independently of the operating-system peer check.
 
+### Governed memory context
+
+An attested model host starts a Context turn for the target scope and active registered PHY. The service mounts the primary REL and its separately authorized parents and admits the source permissions used by the investigation. When finer reads are enabled, Context requires the Memory, Archive, Echo, Graph browsing and recall grants needed by its lookup tools. Ordinary recall still uses its recall grant.
+
+The host offers the exact checked projections for delivery and confirms their content-bound receipt after model consumption. The service checks the receiving turn and its pending operation before unlocking exact follow-ups. It rechecks the same source grants before publishing any result. A primary REL with a source-bound turn grant can record the existing Freshness receipt upon confirmed consumption. Internal lookup and parent results do not write Freshness.
+
 ### Restored policy review
 
 An owner-local restore preserves the role catalog and audit history. The restored catalog gets a fresh session incarnation and records a pending review in a policy revision before publication. It refuses existing sessions and new member sign-ins from both OAuth paths. A trusted local recovery operator can inspect and edit the restored policy and then approve the exact reviewed revision. Stale approval fails. Restored members sign in again after approval.

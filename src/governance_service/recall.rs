@@ -1,6 +1,12 @@
 use super::*;
 use crate::{ActivePhyRecall, RelDependencyScope, RetrievalMode};
+use reliquary_governance::PolicyError;
 use std::collections::BTreeSet;
+
+pub(super) struct AuthorizedRecallScope {
+    pub(super) requests: Vec<AccessRequest>,
+    pub(super) grants: Vec<OwnerGrant>,
+}
 
 impl GovernedService {
     pub(super) fn recall<T>(
@@ -12,21 +18,44 @@ impl GovernedService {
         limit: usize,
         publish: impl FnOnce(Value) -> T,
     ) -> Result<T, ProductError> {
-        let mut requests = vec![
-            active.request(Permission::Recall),
-            phy_request(session, Permission::ReadPhy),
-        ];
-        let mut grants = vec![OwnerGrant::ViewPhylactery(session.phy())];
-        self.catalog
-            .authorize(&session.actor, &requests)
-            .map_err(policy_error)?;
+        let AuthorizedRecallScope { requests, grants } =
+            self.authorized_recall_scope(session, active, &[Permission::Recall])?;
         let runtime = self.runtime.as_ref().ok_or_else(|| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
                 "governed recall runtime is not configured",
             )
         })?;
+        let instance = self.instance(session, grants, None)?;
+        let retrieval = instance.begin_scoped_retrieval_with_dependencies(
+            active.owner,
+            ActivePhyRecall::new(session.phy()),
+            turn,
+            RetrievalMode::Inspect,
+            RelDependencyScope::All,
+        )?;
+        let value = encode(instance.memory_query_limited(&retrieval, query, runtime, limit)?)?;
+        self.publish(session, &requests, || publish(value))
+    }
 
+    /// Mount the active REL and the allowed part of its declared parent graph.
+    /// Every admitted REL has one scope satisfying the requested evidence grants.
+    pub(super) fn authorized_recall_scope(
+        &self,
+        session: &GovernedPhySession,
+        active: GovernedRelTarget,
+        permissions: &[Permission],
+    ) -> Result<AuthorizedRecallScope, ProductError> {
+        self.check_session(session)?;
+        let Some(action) = permissions.first() else {
+            return Err(ProductError::invalid("recall requires an evidence grant"));
+        };
+        let mut requests = rel_requests(active, permissions);
+        requests.push(phy_request(session, Permission::ReadPhy));
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        let mut grants = vec![OwnerGrant::ViewPhylactery(session.phy())];
         let mut pending = vec![active.owner];
         let mut visited = BTreeSet::from([active.owner]);
         while let Some(owner) = pending.pop() {
@@ -44,30 +73,40 @@ impl GovernedService {
                     .authorized_rel_scopes(
                         &session.actor,
                         RelOwnerId::from_bytes(parent.as_bytes()),
-                        Permission::Recall,
+                        action.clone(),
                     )
                     .map_err(policy_error)?;
-                if let Some(scope) = scopes.into_iter().next() {
-                    requests.push(
+                for scope in scopes {
+                    let parent_requests = rel_requests(
                         GovernedRelTarget {
                             scope,
                             owner: parent,
-                        }
-                        .request(Permission::Recall),
+                        },
+                        permissions,
                     );
-                    pending.push(parent);
+                    match self.catalog.authorize(&session.actor, &parent_requests) {
+                        Ok(_) => {
+                            requests.extend(parent_requests);
+                            pending.push(parent);
+                            break;
+                        }
+                        Err(PolicyError::Denied) => continue,
+                        Err(error) => return Err(policy_error(error)),
+                    }
                 }
             }
         }
-        let instance = self.instance(session, grants, None)?;
-        let retrieval = instance.begin_scoped_retrieval_with_dependencies(
-            active.owner,
-            ActivePhyRecall::new(session.phy()),
-            turn,
-            RetrievalMode::Inspect,
-            RelDependencyScope::All,
-        )?;
-        let value = encode(instance.memory_query_limited(&retrieval, query, runtime, limit)?)?;
-        self.publish(session, &requests, || publish(value))
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        Ok(AuthorizedRecallScope { requests, grants })
     }
+}
+
+fn rel_requests(target: GovernedRelTarget, permissions: &[Permission]) -> Vec<AccessRequest> {
+    permissions
+        .iter()
+        .cloned()
+        .map(|permission| target.request(permission))
+        .collect()
 }

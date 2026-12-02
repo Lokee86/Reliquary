@@ -1,0 +1,154 @@
+use super::*;
+use crate::Phylactery;
+use crate::governance_keys::{RecoverySecret, tests::TestKeyStore};
+use reliquary_governance::{
+    Assignment, MemberId, PolicyChange, PolicyMutation, ProfileConfig, RequestId, RoleDefinition,
+    RoleId, ScopeDefinition, ScopeKind, VerifiedIdentity,
+};
+
+#[test]
+fn context_requires_host_confirmation_and_current_source_grants() {
+    fs::create_dir_all(".test-tmp").unwrap();
+    let directory = tempfile::tempdir_in(".test-tmp").unwrap();
+    let profile = ProfileId::new();
+    let member = MemberId::new();
+    let scope = ScopeId::new();
+    let role = RoleId::new();
+    let rel = RelOwnerId::from_bytes([3; 16]);
+    let issuer = "https://context-fixture.test";
+    let subject = "context-fixture-owner";
+    let identity = VerifiedIdentity::from_verified_claims(issuer, subject);
+    let catalog = PolicyCatalog::create(
+        directory.path().join("profile.sqlite"),
+        ProfileConfig {
+            id: profile,
+            owner: member,
+            owner_identity: identity.clone(),
+            trusted_issuers: [issuer.to_owned()].into(),
+            teams_enabled: true,
+        },
+    )
+    .unwrap();
+    let recovery = catalog.trusted_recovery_actor().unwrap();
+    let save = |changes| {
+        catalog
+            .apply(
+                &recovery,
+                &PolicyMutation {
+                    request_id: RequestId::new(),
+                    expected_revision: catalog.revision().unwrap(),
+                    changes,
+                },
+            )
+            .unwrap();
+    };
+    let phy_path = directory.path().join("private.phy");
+    let phy = Phylactery::create(&phy_path).unwrap().owner_id();
+    save(vec![
+        PolicyChange::RegisterPhy {
+            member,
+            owner: PhyOwnerId::from_bytes(phy.as_bytes()),
+        },
+        PolicyChange::RegisterRel { owner: rel },
+        PolicyChange::SetScope {
+            scope,
+            definition: ScopeDefinition {
+                name: "Context project".into(),
+                kind: ScopeKind::Project,
+                rels: [rel].into(),
+            },
+        },
+        PolicyChange::CreateRole {
+            role,
+            definition: RoleDefinition {
+                name: "Use Context".into(),
+                tier: 1,
+                permissions: [Permission::Access, Permission::Recall].into(),
+                scopes: [scope].into(),
+            },
+        },
+        PolicyChange::AssignRole(Assignment {
+            member,
+            role,
+            scope,
+        }),
+    ]);
+
+    let keys = ProfileKeys::with_store(
+        directory.path(),
+        profile.as_bytes(),
+        Arc::new(TestKeyStore::default()),
+    )
+    .unwrap();
+    keys.provision(&RecoverySecret::generate().unwrap())
+        .unwrap();
+    let signer = HostHandoffKey::from_bytes([9; 32]);
+    let service = GovernedService::with_keys(
+        directory.path().canonicalize().unwrap(),
+        catalog.clone(),
+        keys,
+        HostHandoffKey::from_bytes([9; 32]),
+    )
+    .unwrap();
+    let owner = OwnerId::from_bytes(rel.as_bytes());
+    service.create_protected_rel(owner).unwrap();
+    service.mount_phylactery(phy, &phy_path).unwrap();
+    let target = GovernedRelTarget { owner, scope };
+
+    let standalone = service.admit_standalone(&identity).unwrap();
+    assert!(
+        service
+            .begin_context(&standalone, target, "conversation", "turn")
+            .is_err()
+    );
+    let challenge = service.begin_host_handoff().unwrap();
+    let proof = signer
+        .sign_verified_identity(challenge, [8; 16], issuer.into(), subject.into())
+        .unwrap();
+    let hosted = service.exchange_host_handoff(proof).unwrap();
+    let mut context = service
+        .begin_context(&hosted, target, "conversation", "turn")
+        .unwrap();
+    assert!(
+        !context
+            .has_exact_tools(&service, |enabled| enabled)
+            .unwrap()
+    );
+    assert!(
+        context
+            .exact(
+                &service,
+                MemoryContextFollowUp::Memory,
+                "unconfirmed",
+                |_| unreachable!()
+            )
+            .is_err()
+    );
+    let unprepared = MemoryDeliveryReceipt {
+        stable_id: "unprepared".into(),
+        payload_digest: [1; 32],
+        confirmed_consumption: true,
+    };
+    assert!(
+        context
+            .resolve(&service, &unprepared, |_| unreachable!())
+            .is_err()
+    );
+
+    save(vec![PolicyChange::SetFineGrainedReads(true)]);
+    assert!(
+        context
+            .has_exact_tools(&service, |_| unreachable!())
+            .is_err()
+    );
+    assert!(
+        service
+            .begin_context(&hosted, target, "conversation", "turn")
+            .is_err()
+    );
+    assert!(
+        service
+            .authorized_recall_scope(&hosted, target, &[Permission::Recall])
+            .is_ok()
+    );
+}
