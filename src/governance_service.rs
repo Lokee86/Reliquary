@@ -240,7 +240,7 @@ impl GovernedRelOperation {
                     None => NativeImportPlan::from_hermes_copy_with_echo(snapshot, echo)?,
                 };
                 if let Some(uid) = verified_user_message {
-                    plan = plan.bind_hermes_live_source(phy.as_bytes(), Some(uid))?;
+                    plan = plan.bind_hermes_live_source(phy, Some(uid))?;
                 }
                 encode(instance.stage_native_import(owner, plan)?)
             }
