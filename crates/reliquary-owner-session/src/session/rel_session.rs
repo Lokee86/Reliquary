@@ -812,20 +812,15 @@ impl RelSession {
             OwnerSessionError::Record("routed Memory lacks owner-qualified source proof".into())
         })?;
         let episode_id = reliquary_archive::EpisodeId(source.source_episode_id);
-        let episode = self.archive.episode(episode_id).ok_or_else(|| {
-            OwnerSessionError::Record("routed Memory source Episode is unavailable".into())
-        })?;
-        let source_turn = self
-            .archive_evidence_turn(&episode.conversation_id, &source.source_node_id)?
-            .ok_or_else(|| {
-                OwnerSessionError::Record("routed Memory source turn is unavailable".into())
-            })?;
         let episode_turns = self.archive_evidence_episode(episode_id)?.ok_or_else(|| {
             OwnerSessionError::Record("routed Memory source Episode is unavailable".into())
         })?;
-        let in_episode = episode_turns
+        let source_turn = episode_turns
             .iter()
-            .any(|turn| turn.node_id == source_turn.node_id);
+            .find(|turn| turn.node_id == source.source_node_id)
+            .ok_or_else(|| {
+                OwnerSessionError::Record("routed Memory source turn is unavailable".into())
+            })?;
         let expected_source_time_ns = if let Some(quote) = authority_quote {
             if !matches!(draft.authority_kind.as_str(), "adoption" | "retention")
                 || quote.trim().is_empty()
@@ -888,11 +883,9 @@ impl RelSession {
             || source.principal_id != source_turn.principal_id
             || source_turn.role != "user"
             || source_turn.principal_id.is_none()
-            || source.source_node_id != source_turn.node_id
             || draft.source_time_ns != Some(expected_source_time_ns)
             || source_quote.trim().is_empty()
             || !source_turn.content.contains(source_quote)
-            || !in_episode
             || !privacy_valid
             || draft.mutation_id.trim().is_empty()
         {

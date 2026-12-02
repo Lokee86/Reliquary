@@ -14,7 +14,9 @@ mod normalized;
 mod stage;
 
 use crate::native_import_workflow::NativeImportEpisode;
-use reliquary_owner_session::model::{Branch, ImportedConversation, TurnInput};
+use reliquary_owner_session::model::{
+    Branch, ImportedConversation, MAX_IMPORT_TURN_BYTES, TurnInput,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -44,7 +46,7 @@ pub use stage::{
 const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_CONVERSATIONS: usize = 4_096;
 const MAX_NODES: usize = 32_768;
-const MAX_TURN_BYTES: usize = 256 * 1024;
+const MAX_TURN_BYTES: usize = MAX_IMPORT_TURN_BYTES;
 const MAX_ACTION_BYTES: usize = 64 * 1024 * 1024;
 const EPISODE_TURNS: usize = 24;
 const EPISODE_BYTES: usize = 24_000;

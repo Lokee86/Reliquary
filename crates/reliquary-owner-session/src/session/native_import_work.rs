@@ -398,6 +398,12 @@ impl RelWriter {
     ) -> Result<RelInsomniaClaimInput, OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
         self.validate_import_episode_identity(import_id, episode_id)?;
+        let episode = self.session.archive.episode(episode_id).cloned().ok_or(
+            OwnerSessionError::Insomnia(InsomniaError::UnacceptedEpisode),
+        )?;
+        let turns = self.session.archive_evidence_episode(episode_id)?.ok_or(
+            OwnerSessionError::Insomnia(InsomniaError::UnacceptedEpisode),
+        )?;
         let result = self.session.insomnia.claim_episode(
             &mut self.container,
             WorkEpisodeId(episode_id.0),
@@ -406,12 +412,6 @@ impl RelWriter {
             lease_duration_ns,
         );
         let work = self.finish_insomnia_write(result)?;
-        let episode = self.session.archive.episode(episode_id).cloned().ok_or(
-            OwnerSessionError::Insomnia(InsomniaError::UnacceptedEpisode),
-        )?;
-        let turns = self.session.archive_evidence_episode(episode_id)?.ok_or(
-            OwnerSessionError::Insomnia(InsomniaError::UnacceptedEpisode),
-        )?;
         Ok(RelInsomniaClaimInput {
             owner_id: self.session.owner_id,
             work,
