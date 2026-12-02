@@ -248,7 +248,10 @@ impl GovernedDaemon {
             }
             Request::Check { token } => {
                 let session = self.session(Zeroizing::new(token))?;
-                encode(session.current_revision()?.0)
+                self.service
+                    .catalog
+                    .with_admitted_publication(&session.actor, |revision| encode(revision.0))
+                    .map_err(policy_error)?
             }
             Request::Operate {
                 token,
@@ -276,12 +279,22 @@ impl GovernedDaemon {
         getrandom::fill(&mut *randomness).map_err(|_| unavailable())?;
         let token = Zeroizing::new(hex::encode(&*randomness));
         let key = *blake3::hash(token.as_bytes()).as_bytes();
-        let phy = session.phy();
-        sessions.insert(key, session);
-        encode(Login {
-            token: token.to_string(),
-            phy,
-        })
+        let actor = session.actor;
+        self.service
+            .catalog
+            .with_admitted_publication(&actor, |_| {
+                if !session.is_unexpired() {
+                    return Err(crate::governance_handoff::revoked());
+                }
+                let phy = session.phy();
+                let reply = encode(Login {
+                    token: token.to_string(),
+                    phy,
+                })?;
+                sessions.insert(key, session);
+                Ok(reply)
+            })
+            .map_err(policy_error)?
     }
 
     fn session(&self, token: Zeroizing<String>) -> Result<GovernedPhySession, ProductError> {
@@ -400,4 +413,18 @@ fn oauth_unavailable() -> ProductError {
         ProductErrorKind::Unsupported,
         "standalone sign-in is not configured for this profile",
     )
+}
+
+#[cfg(test)]
+impl GovernedDaemon {
+    pub(super) fn serve_test_requests(
+        &self,
+        mut listener: GovernanceIpcListener,
+        requests: usize,
+    ) -> Result<(), GovernanceIpcError> {
+        for _ in 0..requests {
+            listener.serve_one(|request| self.handle(request))?;
+        }
+        Ok(())
+    }
 }

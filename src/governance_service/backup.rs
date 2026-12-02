@@ -103,7 +103,7 @@ impl GovernedService {
             destination.as_ref(),
             profile,
             &secret,
-            |directory| ProfileKeys::open(directory, profile),
+            |directory| ProfileKeys::open(directory, profile.as_bytes()),
         )
     }
 

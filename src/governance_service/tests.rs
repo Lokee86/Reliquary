@@ -232,16 +232,24 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
         })
         .unwrap();
     assert_eq!(info["memory_count"], 2);
+
+    let endpoint = crate::GovernanceIpcEndpoint::for_profile(&server.directory, profile).unwrap();
+    let listener = crate::governance_ipc::GovernanceIpcListener::bind(&endpoint).unwrap();
+    let client = GovernedClient::for_profile(&server.directory, profile).unwrap();
+    let daemon = GovernedDaemon::new(server);
+    let worker = std::thread::spawn(move || daemon.serve_test_requests(listener, 4));
+    let remote = client
+        .authenticate_host(&signer, [13; 16], ISSUER, "member")
+        .unwrap();
+    assert_eq!(remote.phy(), OwnerId::from_bytes(phy.as_bytes()));
+    let redeployed = client
+        .operate_rel(&remote, target, GovernedRelOperation::Info)
+        .unwrap();
+    assert_eq!(redeployed["memory_count"], 2);
     save(vec![PolicyChange::SetTeamsEnabled(false)]);
-    assert!(
-        server
-            .operate_rel(
-                &standalone,
-                target,
-                GovernedRelOperation::CreateMemory(new),
-                |_| panic!()
-            )
-            .is_err()
-    );
-    assert!(server.admit_standalone(&identity("member")).is_err());
+    let error = client
+        .operate_rel(&remote, target, GovernedRelOperation::CreateMemory(new))
+        .unwrap_err();
+    assert_eq!(error.kind(), ProductErrorKind::Revoked);
+    worker.join().unwrap().unwrap();
 }

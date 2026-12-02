@@ -3,12 +3,14 @@
 use crate::governance_handoff::{denied, policy_error};
 use crate::governance_keys::{KeyCustodyError, ProfileKeys};
 use crate::{
-    ConfiguredRuntime, CorrectMemoryRequest, CreateMemoryRequest, EgoPinId, EgoPinPatch,
-    EgoPinPriority, EgoScope, Gateway, GovernedHostAdmission, GovernedPhySession, HermesCopiedEcho,
-    HermesCopiedMessage, HermesCopiedSnapshot, HermesCopyScope, HermesCopySourceChange,
-    HostCredentialBinding, HostHandoffChallenge, HostHandoffKey, InspectionCursor, InspectionCut,
-    InspectionQuery, Instance, MemoryRetirementRequest, NativeImportPlan, OwnerGrant, OwnerId,
-    OwnerKind, ProductError, ProductErrorKind, SignedHostHandoff, TrustedHostAdmission,
+    ConfiguredRuntime, CorrectMemoryRequest, CreateMemoryRequest, CreateRelationshipRequest,
+    EgoPinId, EgoPinPatch, EgoPinPriority, EgoScope, EgoSummaryEdit, EntityRetirementRequest,
+    Gateway, GovernedHostAdmission, GovernedPhySession, HermesCopiedEcho, HermesCopiedMessage,
+    HermesCopiedSnapshot, HermesCopyScope, HermesCopySourceChange, HostCredentialBinding,
+    HostHandoffChallenge, HostHandoffKey, InspectionCursor, InspectionCut, InspectionQuery,
+    Instance, MemoryAssociationAction, MemoryAssociationRequest, MemoryRetirementRequest,
+    NativeImportPlan, OwnerGrant, OwnerId, OwnerKind, ProductError, ProductErrorKind,
+    RelationshipRetirementRequest, SignedHostHandoff, TrustedHostAdmission,
 };
 use reliquary_governance::{
     AccessRequest, Permission, PhyOwnerId, PolicyCatalog, ProfileId, RelOwnerId, ScopeId,
@@ -120,6 +122,24 @@ pub enum GovernedRelOperation {
     Summary {
         revision: Option<u64>,
     },
+
+    SummaryEdit {
+        expected_revision: u64,
+        edit: EgoSummaryEdit,
+    },
+    ChangeAssociation {
+        expected: InspectionCut,
+        request: MemoryAssociationRequest,
+    },
+    RetireEntity(EntityRetirementRequest),
+    CreateRelationship(CreateRelationshipRequest),
+    RetireRelationship(RelationshipRetirementRequest),
+    Parents,
+    EditParents {
+        expected_generation: u64,
+        parents: Vec<GovernedRelTarget>,
+    },
+    LiveStatus,
 }
 
 impl GovernedRelOperation {
@@ -170,6 +190,22 @@ impl GovernedRelOperation {
             Self::EditPin { .. } => vec![Permission::EditPin],
             Self::DeletePin { .. } => vec![Permission::DeletePin],
             Self::Summary { .. } => vec![Permission::ReadSummary],
+
+            Self::SummaryEdit { edit, .. } => vec![match edit {
+                EgoSummaryEdit::Withdraw { .. } => Permission::RetireSummary,
+                EgoSummaryEdit::LiftSuppression { .. } => Permission::EditSummary,
+                EgoSummaryEdit::ReplacePoint { .. } => Permission::ReplaceSummary,
+            }],
+            Self::ChangeAssociation { request, .. } => vec![match request.action {
+                MemoryAssociationAction::Link => Permission::AddAssociation,
+                MemoryAssociationAction::Unlink => Permission::RemoveAssociation,
+            }],
+            Self::RetireEntity(_) => vec![Permission::RetireEntity],
+            Self::CreateRelationship(_) => vec![Permission::CreateRelationship],
+            Self::RetireRelationship(_) => vec![Permission::RetireRelationship],
+            Self::Parents => vec![Permission::Browse],
+            Self::EditParents { .. } => vec![Permission::EditParents],
+            Self::LiveStatus => vec![Permission::ViewDiagnostics],
         }
     }
 
@@ -178,7 +214,7 @@ impl GovernedRelOperation {
         instance: &Instance,
         owner: OwnerId,
         profile: &str,
-        phy: [u8; 16],
+        phy: OwnerId,
     ) -> Result<Value, ProductError> {
         match self {
             Self::Recall { .. } => unreachable!("recall has its own scoped preparation"),
@@ -204,7 +240,7 @@ impl GovernedRelOperation {
                     None => NativeImportPlan::from_hermes_copy_with_echo(snapshot, echo)?,
                 };
                 if let Some(uid) = verified_user_message {
-                    plan = plan.bind_hermes_live_source(phy, Some(uid))?;
+                    plan = plan.bind_hermes_live_source(phy.as_bytes(), Some(uid))?;
                 }
                 encode(instance.stage_native_import(owner, plan)?)
             }
@@ -277,8 +313,48 @@ impl GovernedRelOperation {
                 expected_revision,
             } => encode(instance.delete_anchor(EgoScope::Rel(owner), pin, expected_revision)?),
             Self::Summary { revision } => {
-                encode(instance.inspect_ego_rel_summary(owner, revision)?)
+                encode(instance.inspect_ego_rel_summary(phy, owner, revision)?)
             }
+            Self::SummaryEdit {
+                expected_revision,
+                edit,
+            } => encode(instance.edit_ego_rel_summary(phy, owner, expected_revision, edit)?),
+            Self::ChangeAssociation { expected, request } => encode(
+                instance
+                    .workspace_management(owner)?
+                    .change_memory_association(expected, request)?,
+            ),
+            Self::RetireEntity(request) => encode(
+                instance
+                    .workspace_management(owner)?
+                    .retire_entity(request)?,
+            ),
+            Self::CreateRelationship(request) => encode(
+                instance
+                    .workspace_management(owner)?
+                    .create_relationship(request)?,
+            ),
+            Self::RetireRelationship(request) => encode(
+                instance
+                    .workspace_management(owner)?
+                    .retire_relationship(request)?,
+            ),
+            Self::Parents => encode(instance.workspace_management(owner)?.rel_dependencies()?),
+            Self::EditParents {
+                expected_generation,
+                parents,
+            } => {
+                let owners = parents
+                    .into_iter()
+                    .map(|parent| parent.owner)
+                    .collect::<Vec<_>>();
+                encode(
+                    instance
+                        .workspace_management(owner)?
+                        .replace_rel_dependencies(expected_generation, &owners)?,
+                )
+            }
+            Self::LiveStatus => encode(instance.live_status(owner, OwnerKind::Rel)?),
 
             Self::Info => encode(instance.rel_info(owner)?),
             Self::Inspect {
@@ -439,6 +515,12 @@ impl GovernedService {
                     | Pin { .. }
                     | EditPin { .. }
                     | DeletePin { .. }
+                    | SummaryEdit { .. }
+                    | ChangeAssociation { .. }
+                    | RetireEntity(_)
+                    | CreateRelationship(_)
+                    | RetireRelationship(_)
+                    | EditParents { .. }
             );
         let mut requests = operation
             .permissions()
@@ -456,11 +538,30 @@ impl GovernedService {
             requests.push(phy_request(session, Permission::OperatePhy));
             grants.push(OwnerGrant::OperatePhylactery(session.phy()));
         }
+        if matches!(operation, Summary { .. }) {
+            requests.push(phy_request(session, Permission::ReadPhy));
+            grants.push(OwnerGrant::ViewPhylactery(session.phy()));
+        }
+        if matches!(operation, SummaryEdit { .. }) {
+            requests.push(phy_request(session, Permission::OperatePhy));
+            grants.push(OwnerGrant::OperatePhylactery(session.phy()));
+        }
+        if let EditParents { parents, .. } = &operation {
+            for parent in parents {
+                requests.push(parent.request(Permission::Browse));
+                grants.push(OwnerGrant::ViewRel(parent.owner));
+            }
+        }
         self.catalog
             .authorize(&session.actor, &requests)
             .map_err(policy_error)?;
         self.ensure_mounted(target.owner)?;
-        grants.push(if host_write {
+        if let EditParents { parents, .. } = &operation {
+            for parent in parents {
+                self.ensure_mounted(parent.owner)?;
+            }
+        }
+        grants.push(if host_write || matches!(operation, LiveStatus) {
             OwnerGrant::OperateRel(target.owner)
         } else if write {
             OwnerGrant::ManageRel(target.owner)
@@ -468,14 +569,7 @@ impl GovernedService {
             OwnerGrant::ViewRel(target.owner)
         });
         let instance = self.instance(session, grants, source_principal.as_deref())?;
-        let run = || {
-            operation.run(
-                &instance,
-                target.owner,
-                &source_profile,
-                session.phy().as_bytes(),
-            )
-        };
+        let run = || operation.run(&instance, target.owner, &source_profile, session.phy());
         if write {
             let _writes = self.writes.lock().map_err(|_| unavailable())?;
             self.publish(session, &requests, || run().map(publish))?

@@ -129,7 +129,7 @@ impl GovernanceIpcListener {
     }
 
     #[cfg(test)]
-    fn serve_one<Request: DeserializeOwned, Response: Serialize>(
+    pub(crate) fn serve_one<Request: DeserializeOwned, Response: Serialize>(
         &mut self,
         handler: impl FnOnce(Request) -> Response,
     ) -> Result<()> {
