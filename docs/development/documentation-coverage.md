@@ -8,7 +8,7 @@ Account for every production package and cross-cutting public, persistent and st
 
 ## Overview
 
-The [maintainer map](../architecture/maintainer-map.md) routes change intents. This inventory accounts for all 23 approved workspace packages plus the separately shipped CLI. The [system owner](../architecture/system.md) explains composition and the executable [DAG](../../architecture/target-crate-dag-2026-11-03.json) defines approved production edges. Tests are protecting surfaces, not evidence of a fresh pass; measured outcomes belong in [acceptance](../acceptance/INDEX.md).
+The [maintainer map](../architecture/maintainer-map.md) routes change intents. This inventory covers the workspace packages and the separately shipped CLI. The [system owner](../architecture/system.md) explains composition and the executable [DAG](../../architecture/target-crate-dag-2026-11-03.json) defines approved production edges. Tests are protecting surfaces, not evidence of a fresh pass; measured outcomes belong in [acceptance](../acceptance/INDEX.md).
 
 ## Production package inventory
 
@@ -32,6 +32,7 @@ Paths below are relative to the repository root. A focused owner serves several 
 | `reliquary-owner-session` | [Owner-session](../architecture/owner-session.md) | crate `src/session/` and `src/records/` grouped admission/replay tests |
 | `reliquary-application` | [Application](../architecture/application.md) | Named workflow publication, maintenance, import, management and [shared REL and PHY draft review tests](../../crates/reliquary-application/src/observation_drafts/tests.rs) |
 | `reliquary-runtime-gateway` | [Gateway](../architecture/gateway.md) | queue/host/worker/authentication tests; retained-host consumer |
+| `reliquary-governance` | [Profile governance](../architecture/governance.md) | [Policy tests](../../crates/reliquary-governance/src/tests.rs) cover scoped authorization, retry, and policy publication across processes |
 | `reliquary-switchboard` | [Switchboard](../architecture/switchboard.md), [configuration](../configured-runtime.md) | crate credential/key/route/provider tests, bounded embedding batch and response-budget tests, credential-free hosted route persistence/binding tests; external `configured_runtime` |
 | `reliquary-insomnia` | [Semantic processing](../architecture/semantic-processing.md) | crate evaluator/routing tests; native worker reopen tests |
 | `reliquary-dream` | [Semantic processing](../architecture/semantic-processing.md) | crate evaluator tests; Application Dream grouped publication tests |

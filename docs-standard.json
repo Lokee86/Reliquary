@@ -15,6 +15,7 @@
     "docs/documentation-procedure.md",
     "docs/architecture/INDEX.md",
     "docs/architecture/system.md",
+    "docs/architecture/governance.md",
     "docs/architecture/maintainer-map.md",
     "docs/development/documentation-coverage.md",
     "docs/development/behavioral-contracts.md",
@@ -85,6 +86,10 @@
     "Notes"
   ],
   "coverage": [
+    {
+      "paths": ["crates/reliquary-governance/**"],
+      "docs": ["docs/architecture/governance.md"]
+    },
     {
       "paths": [
         "src/**"
@@ -209,6 +214,10 @@
     }
   ],
   "change_rules": [
+    {
+      "paths": ["crates/reliquary-governance/**"],
+      "docs": ["docs/architecture/governance.md"]
+    },
     {
       "paths": [
         "src/**"
