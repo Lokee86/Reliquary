@@ -732,6 +732,10 @@ fn mounted_worker_records_rate_limit_then_commits_once_and_reopens_checkpoint() 
             1
         );
         gateway.quiesce_owner(reopened).unwrap();
+        let phy = fixture.path.with_extension("phy");
+        drop(PhyWriter::create_path(&phy, AUDIT_PHY).unwrap());
+        drop(PhySession::open_path_for_owner(&phy, Some(AUDIT_PHY)).unwrap());
+        drop(PhyWriter::open_path_for_owner(&phy, Some(AUDIT_PHY)).unwrap());
         items
     });
     assert_eq!(claim(&items, A).standing, ObservationStanding::Current);
@@ -762,6 +766,17 @@ fn mounted_worker_records_rate_limit_then_commits_once_and_reopens_checkpoint() 
             && row["open_mode"] == "exact_checkpoint"
             && row["checkpoint"] == "accepted"
     }));
+    assert_eq!(
+        rows.iter()
+            .filter(|row| {
+                row["operation"] == "owner_open"
+                    && row["owner_kind"] == "phy"
+                    && row["open_mode"] == "full_replay"
+                    && row["outcome"] == "completed"
+            })
+            .count(),
+        2,
+    );
     fs::remove_dir_all(log_dir).unwrap();
 }
 

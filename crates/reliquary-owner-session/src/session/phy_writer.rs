@@ -47,39 +47,29 @@ impl PhyWriter {
 
     /// Acquire the exclusive writer lease after current-format durable admission.
     pub fn open_path_current(path: impl AsRef<Path>) -> Result<Self, OwnerSessionError> {
-        let started = std::time::Instant::now();
-        let result = Self::open_path_for_owner(path, None);
-        let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
-        match &result {
-            Ok(_) => tracing::event!(target: "reliquary::diagnostics", tracing::Level::INFO,
-                operation = "owner_open", phase = "admission", outcome = "completed",
-                owner_kind = "phy", open_mode = "full_replay", elapsed_ms),
-            Err(_) => tracing::event!(target: "reliquary::diagnostics", tracing::Level::WARN,
-                operation = "owner_open", phase = "admission", outcome = "failed",
-                owner_kind = "phy", open_mode = "full_replay", elapsed_ms,
-                code = "admission_failed"),
-        }
-        result
+        Self::open_path_for_owner(path, None)
     }
 
     pub fn open_path_for_owner(
         path: impl AsRef<Path>,
         expected: Option<[u8; 16]>,
     ) -> Result<Self, OwnerSessionError> {
-        let container = Container::open_writer_for(path, FileKind::Phylactery, expected)?;
-        require_kind(&container, FileKind::Phylactery)?;
-        reject_rel_only_records(&container)?;
-        let common = open_common_for_owner(&container, container.owner_id(), [], false)?;
-        let writer_lease_proof = container.writer_lease_proof();
-        Ok(Self {
-            container_file_identity: container.physical_file_identity()?,
-            history_generation: owner_history_generation_from_container(&container)
-                .map_err(OwnerSessionError::Record)?,
-            owner_id: container.owner_id(),
-            container,
-            common,
-            writer_lease_proof,
-            poisoned: false,
+        trace_full_replay("phy", || {
+            let container = Container::open_writer_for(path, FileKind::Phylactery, expected)?;
+            require_kind(&container, FileKind::Phylactery)?;
+            reject_rel_only_records(&container)?;
+            let common = open_common_for_owner(&container, container.owner_id(), [], false)?;
+            let writer_lease_proof = container.writer_lease_proof();
+            Ok(Self {
+                container_file_identity: container.physical_file_identity()?,
+                history_generation: owner_history_generation_from_container(&container)
+                    .map_err(OwnerSessionError::Record)?,
+                owner_id: container.owner_id(),
+                container,
+                common,
+                writer_lease_proof,
+                poisoned: false,
+            })
         })
     }
 

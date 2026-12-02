@@ -929,6 +929,28 @@ impl RelSession {
 }
 common_reads!(RelSession, common);
 
+fn trace_full_replay<T>(
+    owner_kind: &'static str,
+    open: impl FnOnce() -> Result<T, OwnerSessionError>,
+) -> Result<T, OwnerSessionError> {
+    let started = std::time::Instant::now();
+    let result = open();
+    let elapsed_ms = started.elapsed().as_millis().min(u64::MAX as u128) as u64;
+    match &result {
+        Ok(_) => tracing::info!(
+            target: "reliquary::diagnostics", operation = "owner_open",
+            phase = "admission", outcome = "completed", owner_kind,
+            open_mode = "full_replay", elapsed_ms,
+        ),
+        Err(_) => tracing::warn!(
+            target: "reliquary::diagnostics", operation = "owner_open",
+            phase = "admission", outcome = "failed", owner_kind,
+            code = "admission_failed", elapsed_ms,
+        ),
+    }
+    result
+}
+
 impl PhySession {
     /// Replay PHY owner domains. This deliberately has no Archive, imported
     /// turn, or REL-only external-source API.
@@ -995,8 +1017,10 @@ impl PhySession {
         path: impl AsRef<Path>,
         expected: Option<[u8; 16]>,
     ) -> Result<Self, OwnerSessionError> {
-        let container = Container::open_read_only_for(path, FileKind::Phylactery, expected)?;
-        Self::open_current(&container)
+        trace_full_replay("phy", || {
+            let container = Container::open_read_only_for(path, FileKind::Phylactery, expected)?;
+            Self::open_current(&container)
+        })
     }
 
     #[cfg(feature = "d02-observation")]
