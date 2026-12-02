@@ -46,6 +46,52 @@ impl Drop for FixtureDir {
     }
 }
 
+struct LocalEmbedding;
+
+impl EmbeddingEndpoint for LocalEmbedding {
+    fn model(&self) -> Option<&str> {
+        Some("local-performance-embedding")
+    }
+
+    fn dimensions(&self) -> u32 {
+        2
+    }
+
+    fn normalization(&self) -> EmbeddingNormalization {
+        EmbeddingNormalization::L2
+    }
+
+    fn supports_bounded_embedding(&self) -> bool {
+        true
+    }
+
+    fn embed_bounded(
+        &self,
+        mode: SwitchboardEmbeddingMode,
+        inputs: &[String],
+        _: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.embed(mode, inputs)
+    }
+
+    fn embed(
+        &self,
+        _: SwitchboardEmbeddingMode,
+        inputs: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        Ok(inputs
+            .iter()
+            .map(|input| {
+                if input.to_ascii_lowercase().contains(QUERY) {
+                    vec![1.0, 0.0]
+                } else {
+                    vec![0.0, 1.0]
+                }
+            })
+            .collect())
+    }
+}
+
 struct LocalWork {
     recall: Script,
     entered: Sender<Instant>,
@@ -372,12 +418,12 @@ fn local_performance_recall_during_dream() {
     });
     let runtime = ConfiguredRuntime::hosted(
         script.clone(),
-        Arc::new(TestEmbedding),
+        Arc::new(LocalEmbedding),
         HostedInferenceIdentity::new(
             "test",
             "context-fixture",
             "test",
-            "embedding-test",
+            "local-performance-embedding",
             2,
             HostedEmbeddingInputSemantics::Shared,
             EmbeddingNormalization::L2,
@@ -459,6 +505,7 @@ fn local_performance_recall_during_dream() {
             .start_live_processing_stage(owner, &runtime, None, 1, LiveProcessingSelection::Dream)
             .unwrap()
     };
+    let dream_started = Instant::now();
     let job = run_dream();
     let entered = at_classification
         .recv_timeout(WAIT)
@@ -495,12 +542,14 @@ fn local_performance_recall_during_dream() {
         },
     );
     let delivery_ns = delivery_started.elapsed().as_nanos() as u64;
+    let after_delivery = fs::metadata(&rel_path).unwrap().len();
     assert_eq!(
         instance
             .deliver_retrieval_confirmed(&delivery, &prepared, &router)
             .unwrap(),
         RetrievalDeliveryOutcome::Replay,
     );
+    assert_eq!(fs::metadata(&rel_path).unwrap().len(), after_delivery);
     assert_eq!(host.0.lock().unwrap().len(), 1);
     assert_eq!(score(), initial_score + 1);
     let delivery_id = prepared.stable_id().to_owned();
@@ -515,6 +564,7 @@ fn local_performance_recall_during_dream() {
     );
     assert!(delivery_started + Duration::from_nanos(delivery_ns) <= released);
     let report = job.join().unwrap();
+    let dream_finished = Instant::now();
     let stage = report.live_stages.last().unwrap();
     assert_eq!(stage.stage, ImportStage::Dream);
     assert_eq!(stage.state, StageState::Complete);
@@ -572,6 +622,8 @@ fn local_performance_recall_during_dream() {
             "query_ns": samples.query_ns,
             "recall_started_ns": offset(samples.started),
             "recall_finished_ns": offset(samples.finished),
+            "dream_started_ns": overlap.then(|| offset(dream_started)),
+            "dream_finished_ns": overlap.then(|| offset(dream_finished)),
             "dream_classification_entered_ns": overlap.then(|| offset(entered)),
             "dream_classification_released_ns": overlap.then(|| offset(released)),
             "dream_classifications": overlap.then_some(classifications),
