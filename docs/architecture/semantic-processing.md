@@ -31,6 +31,8 @@ Together with Application and the runtime, these packages complete the 23-packag
 
 Inputs are grounded in accepted owner records or explicit caller-provided evidence, bounded before expensive operations where the contract requires it, and validated before a result leaves the semantic owner. Model-backed classifications and decisions are treated as fallible inputs: malformed, incomplete, out-of-range, or unavailable responses become errors or no result, not implicit durable facts. Stable source references and deterministic compatibility identities permit workflow retries without claiming a semantic result is already published.
 
+The Entity Resolution response schema enumerates the same mention kinds as the evaluator. Responses still pass through local kind, identity, and candidate checks before Application can publish a resolution.
+
 Stateful lifecycle and recovery are not hidden in these computation packages. For example, candidate reevaluation after an owner change belongs to Application's recheck step; durable write/replay belongs to owner-session/stores. The exact external model behavior is not proven by unit tests and is governed by configured endpoints in [Switchboard](switchboard.md).
 
 Insomnia receives the verified principal on each attributed Archive turn, including turns resolved as supporting evidence. Its ownership classifier distinguishes personal state from project state even when the speaker is unknown. Gateway enforces author and destination authority before committing the classifier's personal proposals.

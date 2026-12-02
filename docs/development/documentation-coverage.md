@@ -35,7 +35,7 @@ Paths below are relative to the repository root. A focused owner serves several 
 | `reliquary-switchboard` | [Switchboard](../architecture/switchboard.md), [configuration](../configured-runtime.md) | crate credential/key/route/provider tests, bounded embedding batch and response-budget tests, credential-free hosted route persistence/binding tests; external `configured_runtime` |
 | `reliquary-insomnia` | [Semantic processing](../architecture/semantic-processing.md) | crate evaluator/routing tests; native worker reopen tests |
 | `reliquary-dream` | [Semantic processing](../architecture/semantic-processing.md) | crate evaluator tests; Application Dream grouped publication tests |
-| `reliquary-entity-resolution` | [Semantic processing](../architecture/semantic-processing.md) | crate evaluator/fast-path tests; entity worker replay |
+| `reliquary-entity-resolution` | [Semantic processing](../architecture/semantic-processing.md) | crate evaluator and mention-kind schema tests, fast-path tests, entity worker replay |
 | `reliquary-vectors` | [Semantic processing](../architecture/semantic-processing.md) | crate `contract_tests.rs`; profile/compatibility tests |
 | `reliquary-freshness` | [Semantic processing](../architecture/semantic-processing.md) | crate state/transition tests; Freshness worker reopen |
 | `reliquary-retrieval` | [Semantic processing](../architecture/semantic-processing.md) | crate candidate/ranking tests; Application agentic retrieval |
