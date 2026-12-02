@@ -227,7 +227,7 @@ permissions! {
         CreateMemory, EditMemory, TombstoneMemory, PruneMemory,
         CreatePin, EditPin, DeletePin, EditSummary, ReplaceSummary, RetireSummary,
         AddAssociation, RemoveAssociation, AddGraphEdge, RemoveGraphEdge, RetireEntity,
-        CreateRelationship, RetireRelationship, RecomputeCommunities,
+        CreateRelationship, RetireRelationship, RecomputeCommunities, RenameCommunity,
         CreateObservation, EditObservation, RetireObservation, ReviewObservation,
         RecordIdentityDecision, ConfirmIdentityDecision, UndoIdentityDecision,
         AttachOwner, DetachOwner, ReopenOwner, EditParents,

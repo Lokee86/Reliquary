@@ -130,11 +130,22 @@ impl GovernedService {
         self.catalog
             .authorize(&session.actor, &requests)
             .map_err(policy_error)?;
+        let fence = self.scoped_publication_fence(session, &requests);
+        let result = self.launch_import(target.owner, principal, accepted, fence)?;
+        Ok((result, requests))
+    }
+
+    /// Guard an existing runtime writer using the exact admitted service operation.
+    pub(super) fn scoped_publication_fence(
+        &self,
+        session: &GovernedPhySession,
+        requests: &[AccessRequest],
+    ) -> ProcessingPublicationFence {
         let catalog = self.catalog.clone();
         let writes = Arc::clone(&self.writes);
         let session = session.clone();
-        let publication_requests = requests.clone();
-        let fence: ProcessingPublicationFence = Arc::new(move |publish| {
+        let publication_requests = requests.to_vec();
+        Arc::new(move |publish| {
             let _writes = writes.lock().map_err(|_| GatewayError::RegistryPoisoned)?;
             catalog
                 .with_authorized_publication(&session.actor, &publication_requests, |_| {
@@ -145,9 +156,7 @@ impl GovernedService {
                     Ok(())
                 })
                 .map_err(|_| GatewayError::CredentialRevoked)?
-        });
-        let result = self.launch_import(target.owner, principal, accepted, fence)?;
-        Ok((result, requests))
+        })
     }
 
     /// Reopen only canonical captures whose original destination is still

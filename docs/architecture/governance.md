@@ -42,6 +42,14 @@ When a host resumes a turn, it can reconcile an operation from its durable confi
 
 The service seals the delivery payload before giving it to the host for durable status tracking. The sealed payload authenticates the governing profile, primary REL, scope, data key ID and the existing operation identifier and digest. Identical preparations for the same proof produce the same opaque bytes. The service opens retained proofs under its current authorization before recovering their evidence.
 
+### Governed REL management
+
+The service offers existing Observation lists, retained revisions and exact evidence reads, Community preview, recompute and rename, and cross-REL Entity comparison and separation. Observation evidence must belong to the requested REL. Reading an exact cited Memory also requires Memory read in that scope.
+
+An Entity pair identifies a recording REL and a peer REL with a scope for each. Listing and inspection require separate Browse grants. Comparing a pair or inspecting its cited Memory excerpts requires Memory read on both RELs. Recording a comparison, confirming separation and undoing separation each require the corresponding mutation grant on the recording REL. Recomputing and renaming a Community require separate grants on that Community's REL.
+
+A separation review returns the existing operator preview and an expiring review ID tied to the same admitted service session. The operator's explicit commit rechecks the scoped grants and the reviewed evidence. The operator can recover a recorded decision using its durable action ID after reconnecting. Community calculation and identity model evaluation finish before the policy publication fence. The final write checks current grants for every involved REL.
+
 ### Restored policy review
 
 An owner-local restore preserves the role catalog and audit history. The restored catalog gets a fresh session incarnation and records a pending review in a policy revision before publication. It refuses existing sessions and new member sign-ins from both OAuth paths. A trusted local recovery operator can inspect and edit the restored policy and then approve the exact reviewed revision. Stale approval fails. Restored members sign in again after approval.

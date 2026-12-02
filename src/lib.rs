@@ -44,8 +44,8 @@ pub use governance_oauth::{
 };
 pub use governance_service::{
     GovernedClient, GovernedClientSession, GovernedContextId, GovernedContextOperation,
-    GovernedDaemon, GovernedRelOperation, GovernedRelTarget, GovernedService,
-    GovernedSourceIdentity,
+    GovernedDaemon, GovernedEntityPair, GovernedManagementOperation, GovernedRelOperation,
+    GovernedRelTarget, GovernedService, GovernedSourceIdentity,
 };
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,

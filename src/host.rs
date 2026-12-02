@@ -76,6 +76,14 @@ impl Gateway {
         &self,
         runtime: Option<&crate::ConfiguredRuntime>,
     ) -> Result<(), ProductError> {
+        self.set_identity_runtime(runtime)?;
+        self.set_perception_runtime(runtime)
+    }
+
+    pub(crate) fn set_identity_runtime(
+        &self,
+        runtime: Option<&crate::ConfiguredRuntime>,
+    ) -> Result<(), ProductError> {
         let endpoint = runtime.and_then(crate::ConfiguredRuntime::entity_endpoint);
         let route = runtime
             .map(|runtime| {
@@ -84,8 +92,7 @@ impl Gateway {
                     .to_string()
             })
             .unwrap_or_default();
-        self.identity.set_route(endpoint, route)?;
-        self.set_perception_runtime(runtime)
+        Ok(self.identity.set_route(endpoint, route)?)
     }
 
     /// Bind the managed Perception routes for authorized REL and active PHY work.

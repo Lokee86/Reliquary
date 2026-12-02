@@ -27,12 +27,14 @@ use uuid::Uuid;
 
 mod backup;
 mod context;
+mod controls;
 mod processing;
 mod protocol;
 mod prune;
 mod recall;
 mod storage;
 
+pub use controls::{GovernedEntityPair, GovernedManagementOperation};
 pub use protocol::{
     GovernedClient, GovernedClientSession, GovernedContextId, GovernedContextOperation,
     GovernedDaemon,
@@ -68,6 +70,7 @@ pub enum GovernedRelOperation {
     Info,
     Verify,
     RepairTail,
+    Management(GovernedManagementOperation),
     Inspect {
         query: InspectionQuery,
         cursor: Option<InspectionCursor>,
@@ -195,6 +198,7 @@ impl GovernedRelOperation {
             Self::Info => vec![Permission::Browse],
             Self::Verify => vec![Permission::VerifyOwner],
             Self::RepairTail => vec![Permission::RepairOwner],
+            Self::Management(_) => unreachable!("management has its own scoped preparation"),
             Self::Inspect { query, .. } => match query {
                 Memory { .. } | MemoryHistory { .. } => vec![Permission::ReadMemory],
                 Provenance { .. } => {
@@ -283,6 +287,7 @@ impl GovernedRelOperation {
             Self::PruneMemory { .. } => {
                 unreachable!("pruning stages a separate protected artifact")
             }
+            Self::Management(_) => unreachable!("management has its own scoped preparation"),
             Self::ResumeCapture { .. } => {
                 unreachable!("receipt processing is routed before owner operations")
             }
@@ -483,6 +488,7 @@ pub struct GovernedService {
     directory: PathBuf,
     writes: Arc<Mutex<()>>,
     processing: processing::ProcessingJobs,
+    identity_reviews: controls::IdentityReviews,
     runtime: Option<ConfiguredRuntime>,
     _lease: fs::File,
 }
@@ -542,6 +548,7 @@ impl GovernedService {
             directory,
             writes: Arc::new(Mutex::new(())),
             processing: processing::ProcessingJobs::default(),
+            identity_reviews: controls::IdentityReviews::default(),
             runtime: None,
             _lease: lease,
         })
@@ -609,6 +616,9 @@ impl GovernedService {
     ) -> Result<T, ProductError> {
         self.check_session(session)?;
 
+        if let GovernedRelOperation::Management(operation) = operation {
+            return self.operate_management(session, target, operation, publish);
+        }
         if let GovernedRelOperation::Recall { query, turn, limit } = operation {
             return self.recall(session, target, &query, &turn, limit, publish);
         }

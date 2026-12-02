@@ -178,6 +178,7 @@ impl GovernedHostAdmission {
         let phy = actor.phy().ok_or_else(denied)?;
         Ok(GovernedPhySession {
             catalog: self.catalog.clone(),
+            admission: Arc::new(()),
             issuer: Arc::clone(&self.issuer),
             actor,
             host_login,
@@ -195,6 +196,7 @@ pub struct GovernedPhySession {
     pub(crate) actor: PolicyActor,
     pub(crate) host_login: Option<[u8; 16]>,
     issuer: Arc<()>,
+    admission: Arc<()>,
     phy: OwnerId,
     expires: Instant,
 }
@@ -202,6 +204,10 @@ pub struct GovernedPhySession {
 impl GovernedPhySession {
     pub fn phy(&self) -> OwnerId {
         self.phy
+    }
+
+    pub(crate) fn same_admission(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.admission, &other.admission)
     }
 
     pub(crate) fn is_unexpired(&self) -> bool {
