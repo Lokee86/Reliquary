@@ -27,7 +27,7 @@ The 28-day pair includes an 83,691,741-byte REL and a 1,706,572-byte PHY. The la
 
 The 28-day and large REL first opens improved by 20% and 17%. Median process CPU time moved from 1.33 to 1.06 s and from 5.73 to 4.77 s. The 28-day first-open peak working set increased by 22.8 MiB, and the larger REL peak increased by 8.0 MiB. The 28-day leased checkpoint reopen meets its 1.5 s budget. Checkpoint sizes were 32.75 MiB and 57.70 MiB.
 
-Every owner matched independent verification. The writable REL mount reported full replay and exact checkpoint admission at the expected cuts. A 706-byte append on each larger copy reopened through seeded suffix replay. The committed Memory and retained Archive turn agreed with an independent full verify. The older Memory revision and Archive turn also agreed across baseline and candidate. Their median candidate reads after an exact reopen were 0.11 ms and 0.06 ms on the 28-day REL, and 0.11 ms and 36.89 ms on the larger REL. The frozen input hashes were preserved.
+Every owner matched independent verification. The writable REL mount reported full replay and exact checkpoint admission at the expected cuts. A 706-byte append on each larger copy reopened through seeded suffix replay. Suffix admission returned the committed Memory and retained Archive turn. Its owner cut matched independent full verification. The older Memory revision and Archive turn also agreed across baseline and candidate. Their median candidate reads after an exact reopen were 0.11 ms and 0.06 ms on the 28-day REL, and 0.11 ms and 36.89 ms on the larger REL. The frozen input hashes were preserved.
 
 ## Configured native startup
 
