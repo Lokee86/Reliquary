@@ -237,6 +237,10 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
         );
     }
     assert!(!controls.directory.exists());
+    assert_eq!(
+        controls.status(&actor, owner, false).unwrap().disposition,
+        SourceProcessingDisposition::Enabled
+    );
     let pause = request("pause", 0, SourceProcessingAction::Pause);
     let pause_receipt = controls
         .command(&actor, owner, pause.clone(), None, |_| Ok(()))
@@ -248,6 +252,21 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
     assert_eq!(
         controls.status(&actor, owner, true).unwrap().disposition,
         SourceProcessingDisposition::Pausing
+    );
+    let wrong_profile = SourceProcessingControls::new(&fixture.root, "other-profile", "operator");
+    assert_eq!(
+        wrong_profile
+            .status(&actor, owner, false)
+            .unwrap()
+            .disposition,
+        SourceProcessingDisposition::Held
+    );
+    assert_eq!(
+        wrong_profile
+            .permits_dispatch(&actor, owner, |_| Ok(()))
+            .unwrap_err()
+            .kind(),
+        ProductErrorKind::Verification
     );
     drop((actor, reader, rel_only));
 
@@ -334,15 +353,31 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
             ProductErrorKind::Stale,
         );
         let (history, destination) = controls.binding(&actor, owner).unwrap();
-        let mut journal = controls.load(owner, history).unwrap();
-        journal.revision += 1;
         let operation_ref = OperationReference::new();
-        journal.pending = Some(Pending {
-            request: retry.clone(),
-            destination,
-            operation_ref,
+        let mut checks = 0;
+        let interrupted = diagnostics::with_operation_reference(operation_ref, || {
+            controls.command(&actor, owner, retry.clone(), None, |_| {
+                checks += 1;
+                if checks == 1 {
+                    return Ok(());
+                }
+                Err(ProductError::new(
+                    ProductErrorKind::Unavailable,
+                    "fixture stops after saving retry intent",
+                ))
+            })
         });
-        controls.save(&journal).unwrap();
+        assert_eq!(
+            interrupted.unwrap_err().kind(),
+            ProductErrorKind::Unavailable
+        );
+        assert_eq!(checks, 2);
+        let journal = controls.load(owner, history).unwrap();
+        assert_eq!(journal.revision, snapshot.revision + 1);
+        assert_eq!(
+            journal.pending.as_ref().unwrap().operation_ref,
+            operation_ref
+        );
         if committed {
             actor
                 .inner
@@ -372,6 +407,13 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
                 .unwrap(),
             pause_receipt,
         );
+        if !committed {
+            let recovered = controls
+                .command(&reopened, owner, retry.clone(), None, |_| Ok(()))
+                .unwrap();
+            assert_eq!(recovered.outcome, SourceProcessingOutcome::Requeued);
+            assert_eq!(recovered.operation_ref, operation_ref);
+        }
         assert!(
             !controls
                 .permits_dispatch(&reopened, owner, |_| Ok(()))
@@ -520,5 +562,19 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
     assert_eq!(
         (fs::read(rel_path).unwrap(), fs::read(phy_path).unwrap()),
         sealed_bytes
+    );
+    let hex = |value: &[u8]| {
+        value
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    eprintln!(
+        "REL {owner} Memory {}. PHY {phy} Memory {}. Import {} receipt {}. Retry operation {}.",
+        hex(&expected_ids.0[0].0),
+        hex(&expected_ids.1[0].0),
+        staged.import_id,
+        hex(&staged.receipt_digest),
+        retry_receipt.operation_ref,
     );
 }
