@@ -23,6 +23,7 @@ The roadmap tracks open work and implementation status. The dated plans preserve
 - [ego-rel-summary-spec-2026-11-26.md](ego-rel-summary-spec-2026-11-26.md) - Two-call Ego REL summary synthesis, verification and publication sequence.
 - [leiden-community-recomputation-plan-2026-11-18.md](leiden-community-recomputation-plan-2026-11-18.md) - Leiden implementation order and copied-REL acceptance.
 - [leiden-community-recomputation-spec-2026-11-18.md](leiden-community-recomputation-spec-2026-11-18.md) - Leiden recomputation contract and compatibility.
+- [live-recovery-and-controls-spec-2026-12-01.md](live-recovery-and-controls-spec-2026-12-01.md) - Host pause, resume and exact retry, plus a verified REL/PHY profile restore.
 - [live-status-spec-2026-12-01.md](live-status-spec-2026-12-01.md) - Live worker status, diagnostic correlation and focused Core, Hermes and Mercury acceptance.
 - [memory-context-retrieval-design-2026-11-28.md](memory-context-retrieval-design-2026-11-28.md) - Context package handoff, confirmed Freshness, and direct recall.
 - [memory-context-retrieval-spec-2026-11-28.md](memory-context-retrieval-spec-2026-11-28.md) - Context inference, exact recall, confirmed Freshness, and the Hermes and Mercury implementation plan.
