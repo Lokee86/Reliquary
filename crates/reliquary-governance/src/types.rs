@@ -92,6 +92,7 @@ pub struct MemberRegistration {
     pub source: MembershipSource,
     pub phy: Option<PhyOwnerId>,
     pub revoked: bool,
+    pub enrollment_scope: Option<ScopeId>,
 }
 
 pub struct ProfileConfig {
@@ -150,19 +151,56 @@ pub(crate) enum PermissionDomain {
     Phy,
 }
 
+/// A stable, exact host operation name such as `mercury.cancel_turn`.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct HostAction(String);
+
+impl HostAction {
+    pub fn new(name: impl Into<String>) -> Result<Self, crate::PolicyError> {
+        let name = name.into();
+        if name.len() > 128 || !name.contains('.') || !name.split('.').all(valid_action_segment) {
+            return Err(crate::PolicyError::Invalid(
+                "invalid namespaced host action",
+            ));
+        }
+        Ok(Self(name))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for HostAction {
+    fn deserialize<D: serde::Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        Self::new(String::deserialize(source)?).map_err(serde::de::Error::custom)
+    }
+}
+
+fn valid_action_segment(segment: &str) -> bool {
+    let mut bytes = segment.bytes();
+    bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
+}
+
 macro_rules! permissions {
     ($($domain:ident => [$($action:ident),+ $(,)?]),+ $(,)?) => {
         /// A host or Reliquary operation that can be granted within a scope.
-        #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+        #[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
         #[serde(rename_all = "snake_case")]
         pub enum Permission {
             $($($action,)+)+
+            Host(HostAction),
         }
 
         impl Permission {
-            pub(crate) const fn domain(self) -> PermissionDomain {
+            pub(crate) const fn domain(&self) -> PermissionDomain {
                 match self {
                     $($(Self::$action)|+ => PermissionDomain::$domain,)+
+                    Self::Host(_) => PermissionDomain::Scope,
                 }
             }
         }
@@ -173,8 +211,7 @@ permissions! {
     Bundle => [Access],
     Scope => [
         ViewSession, UseSession, CreateSession, EndSession, DeleteSession, CreateOwner,
-        ManageProjects, ManageBots, ManageGroups, ManageGateway,
-        CreateRoles, EditRoles, AssignRoles,
+        CreateRoles, EditRoles, AssignRoles, EnrollMembers, RemoveMembers, BindPhy, BindScope, ReadAudit,
     ],
     Rel => [
         Browse, Recall, ReadMemory, SearchArchive, ReadArchive, ReadEcho, ReadPins, ReadSummary,
@@ -195,12 +232,12 @@ permissions! {
 }
 
 impl Permission {
-    pub(crate) fn grants(self, action: Self, fine_grained_reads: bool) -> bool {
+    pub(crate) fn grants(&self, action: &Self, fine_grained_reads: bool) -> bool {
         self == action
-            || self == Self::Access
+            || self == &Self::Access
                 && (matches!(
                     action,
-                    Self::ViewSession | Self::UseSession | Self::CaptureTurn
+                    Self::CreateSession | Self::ViewSession | Self::UseSession | Self::CaptureTurn
                 ) || !fine_grained_reads
                     && matches!(
                         action,
@@ -217,7 +254,7 @@ impl Permission {
 }
 
 /// Each resource carries its explicit authorization scope or active PHY.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AccessRequest {
     Scope {
         scope: ScopeId,
@@ -274,6 +311,11 @@ pub enum PolicyChange {
         source: MembershipSource,
         identity: VerifiedIdentity,
     },
+    EnrollMember {
+        member: MemberId,
+        scope: ScopeId,
+        identity: VerifiedIdentity,
+    },
     LinkIdentity {
         member: MemberId,
         identity: VerifiedIdentity,
@@ -300,6 +342,14 @@ pub enum PolicyChange {
     },
     RemoveScope {
         scope: ScopeId,
+    },
+    BindRelScope {
+        scope: ScopeId,
+        owner: RelOwnerId,
+    },
+    UnbindRelScope {
+        scope: ScopeId,
+        owner: RelOwnerId,
     },
     CreateRole {
         role: RoleId,
@@ -335,6 +385,7 @@ pub struct PolicyMutation {
 #[serde(rename_all = "snake_case")]
 pub enum ChangeKind {
     AddMember,
+    EnrollMember,
     LinkIdentity,
     RevokeMember,
     RegisterPhy,
@@ -343,6 +394,8 @@ pub enum ChangeKind {
     WithdrawRel,
     SetScope,
     RemoveScope,
+    BindRelScope,
+    UnbindRelScope,
     CreateRole,
     EditRole,
     RetireRole,
@@ -393,5 +446,6 @@ pub struct ScopePolicy {
     pub definition: ScopeDefinition,
     pub roles: BTreeMap<RoleId, RoleDefinition>,
     pub assignments: BTreeSet<Assignment>,
+    pub members: BTreeMap<MemberId, MemberRegistration>,
     pub delegation: Option<DelegationLimit>,
 }
