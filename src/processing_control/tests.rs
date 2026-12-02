@@ -16,6 +16,9 @@ use std::sync::{
 
 const PROJECT: &str = "Lantern release uses the amber checklist.";
 const PRIVATE: &str = "My preferred meeting window is afternoons.";
+const OPERATOR_TOKEN: &str = "fixture-source-processing-control-operator";
+const READER_TOKEN: &str = "fixture-source-processing-control-reader";
+const REL_ONLY_TOKEN: &str = "fixture-source-processing-control-rel-only";
 
 #[derive(Default)]
 struct Script {
@@ -83,6 +86,20 @@ impl EmbeddingEndpoint for Script {
         EmbeddingNormalization::L2
     }
 
+    fn supports_bounded_embedding(&self) -> bool {
+        true
+    }
+
+    fn embed_bounded(
+        &self,
+        mode: SwitchboardEmbeddingMode,
+        inputs: &[String],
+        max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        assert!(inputs.len() <= max_response_bytes / (2 * size_of::<f32>()));
+        self.embed(mode, inputs)
+    }
+
     fn embed(
         &self,
         _: SwitchboardEmbeddingMode,
@@ -118,31 +135,23 @@ impl Fixture {
         let (admission, _) = TrustedHostAdmission::new([
             HostCredentialBinding::new(
                 "operator",
-                "fixture-control-operator",
+                OPERATOR_TOKEN,
                 [
                     OwnerGrant::OperateRel(owner),
                     OwnerGrant::OperatePhylactery(phy),
                 ],
             ),
-            HostCredentialBinding::new(
-                "reader",
-                "fixture-control-reader",
-                [OwnerGrant::ViewRel(owner)],
-            ),
-            HostCredentialBinding::new(
-                "rel-only",
-                "fixture-control-rel-only",
-                [OwnerGrant::OperateRel(owner)],
-            ),
+            HostCredentialBinding::new("reader", READER_TOKEN, [OwnerGrant::ViewRel(owner)]),
+            HostCredentialBinding::new("rel-only", REL_ONLY_TOKEN, [OwnerGrant::OperateRel(owner)]),
         ])
         .install(&gateway)
         .unwrap();
         (
             owner,
             phy,
-            admission.authenticate("fixture-control-operator").unwrap(),
-            admission.authenticate("fixture-control-reader").unwrap(),
-            admission.authenticate("fixture-control-rel-only").unwrap(),
+            admission.authenticate(OPERATOR_TOKEN).unwrap(),
+            admission.authenticate(READER_TOKEN).unwrap(),
+            admission.authenticate(REL_ONLY_TOKEN).unwrap(),
         )
     }
 
