@@ -70,9 +70,26 @@ impl RelWriter {
         scope: reliquary_container::ReliquaryScope,
         owner_id: [u8; 16],
     ) -> Result<Self, OwnerSessionError> {
-        let mut container = Container::create(path, ContainerIdentity::reliquary(scope), owner_id)?;
+        let container = Container::create(path, ContainerIdentity::reliquary(scope), owner_id)?;
+        Self::initialize(container)
+    }
+
+    pub fn create_protected_path(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Self, OwnerSessionError> {
+        Self::initialize(Container::create_protected_rel(
+            path,
+            reliquary_container::ReliquaryScope::Unspecified,
+            owner,
+            key,
+        )?)
+    }
+
+    fn initialize(mut container: Container) -> Result<Self, OwnerSessionError> {
         super::create::initialize_owner(&mut container)?;
-        let admission = GraphAdmission::for_replay(owner_id, [], [], [], [], []);
+        let admission = GraphAdmission::for_replay(container.owner_id(), [], [], [], [], []);
         let session = RelSession::open(&container, &admission, [], [])?;
         Ok(Self {
             container,
@@ -116,6 +133,21 @@ impl RelWriter {
     ) -> Result<Self, OwnerSessionError> {
         let (container, session, checkpoint) =
             super::checkpoint::open(path.as_ref(), true, expected)?;
+        Ok(Self {
+            container,
+            session,
+            checkpoint,
+            verified_dream_import: None,
+        })
+    }
+
+    pub fn open_protected_path(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Self, OwnerSessionError> {
+        let (container, session, checkpoint) =
+            super::checkpoint::open_protected(path.as_ref(), true, owner, key)?;
         Ok(Self {
             container,
             session,

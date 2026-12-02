@@ -73,6 +73,61 @@ impl ProtectionKey {
     }
 }
 
+pub const CHECKPOINT_SEAL_BYTES: usize = NONCE + TAG;
+
+/// Keeps protected checkpoint records under a key distinct from owner chunks.
+#[derive(Clone)]
+pub struct CheckpointProtection {
+    cipher: XChaCha20Poly1305,
+    owner_header: [u8; 32],
+}
+
+impl CheckpointProtection {
+    pub fn seal(
+        &self,
+        purpose: &[u8],
+        index: u64,
+        data: &mut [u8],
+    ) -> io::Result<[u8; CHECKPOINT_SEAL_BYTES]> {
+        let nonce = nonce()?;
+        let associated = self.associated(purpose, index);
+        let tag = self
+            .cipher
+            .encrypt_in_place_detached((&nonce).into(), &associated, data)
+            .map_err(|_| invalid_chunk())?;
+        let mut seal = [0; CHECKPOINT_SEAL_BYTES];
+        seal[..NONCE].copy_from_slice(&nonce);
+        seal[NONCE..].copy_from_slice(&tag);
+        Ok(seal)
+    }
+
+    pub fn open(
+        &self,
+        purpose: &[u8],
+        index: u64,
+        seal: &[u8; CHECKPOINT_SEAL_BYTES],
+        data: &mut [u8],
+    ) -> io::Result<()> {
+        let associated = self.associated(purpose, index);
+        self.cipher
+            .decrypt_in_place_detached(
+                seal[..NONCE].into(),
+                &associated,
+                data,
+                seal[NONCE..].into(),
+            )
+            .map_err(|_| invalid_chunk())
+    }
+
+    fn associated(&self, purpose: &[u8], index: u64) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        hash.update(&self.owner_header);
+        hash.update(&index.to_le_bytes());
+        hash.update(purpose);
+        *hash.finalize().as_bytes()
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Chunk {
     logical: u64,
@@ -115,14 +170,20 @@ pub(super) struct ProtectedStream {
     header_digest: [u8; 32],
     metadata_cipher: XChaCha20Poly1305,
     data_cipher: XChaCha20Poly1305,
+    checkpoint: CheckpointProtection,
     layout: RwLock<Layout>,
 }
 
 impl ProtectedStream {
     fn new(owner: ProtectedOwner, header: &[u8; HEADER], key: &ProtectionKey) -> Self {
+        let header_digest = *blake3::hash(header).as_bytes();
         Self {
             owner,
-            header_digest: *blake3::hash(header).as_bytes(),
+            header_digest,
+            checkpoint: CheckpointProtection {
+                cipher: key.cipher("Reliquary protected checkpoint v1"),
+                owner_header: header_digest,
+            },
             metadata_cipher: key.cipher("Reliquary protected owner metadata v1"),
             data_cipher: key.cipher("Reliquary protected owner chunks v1"),
             layout: RwLock::new(Layout {
@@ -178,6 +239,10 @@ impl ProtectedStream {
 
     pub(super) fn owner(&self) -> ProtectedOwner {
         self.owner
+    }
+
+    pub(super) fn checkpoint_protection(&self) -> &CheckpointProtection {
+        &self.checkpoint
     }
 
     pub(super) fn extent(&self, file: &File) -> io::Result<u64> {

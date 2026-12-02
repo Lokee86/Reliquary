@@ -1,8 +1,8 @@
 //! Verification of an admitted physical prefix and its append-only suffix.
 
 use super::{
-    Container, ContainerError, ContainerIdentity, FileKind, FormatVersion, HEADER_LEN, Mode,
-    PhysicalClock, ProtectedOwner, ProtectionKey,
+    CheckpointProtection, Container, ContainerError, ContainerIdentity, FileKind, FormatVersion,
+    HEADER_LEN, Mode, PhysicalClock, ProtectedOwner, ProtectionKey,
 };
 use blake3::Hasher;
 use serde::{Deserialize, Serialize};
@@ -84,6 +84,10 @@ impl LeasedContainer {
 
     pub fn extent(&self) -> u64 {
         self.extent
+    }
+
+    pub fn checkpoint_protection(&self) -> Option<&CheckpointProtection> {
+        self.container.checkpoint_protection()
     }
 
     /// A supplied checkpoint must have passed its private cache integrity and

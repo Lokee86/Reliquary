@@ -29,7 +29,7 @@ mod replay_scan;
 pub use replay_scan::{ClockedFrameScan, ClockedScannedFrame};
 use replay_scan::{REPLAY_PREFIX_BYTES, ReplayDirectory, ReplayEntry};
 mod protected;
-pub use protected::{ProtectedOwner, ProtectionKey};
+pub use protected::{CHECKPOINT_SEAL_BYTES, CheckpointProtection, ProtectedOwner, ProtectionKey};
 use protected::{ProtectedStream, ReadCache};
 mod publication_envelope;
 pub use publication_envelope::{PublicationEnvelope, decode_publication, replace_publication_body};
@@ -501,6 +501,12 @@ impl Container {
 
     pub fn protected_owner(&self) -> Option<ProtectedOwner> {
         self.protection.as_ref().map(|stream| stream.owner())
+    }
+
+    pub fn checkpoint_protection(&self) -> Option<&CheckpointProtection> {
+        self.protection
+            .as_deref()
+            .map(ProtectedStream::checkpoint_protection)
     }
 
     pub fn open_protected_for_repair(
