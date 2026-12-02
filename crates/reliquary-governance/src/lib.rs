@@ -7,12 +7,12 @@ pub use types::*;
 
 use policy::{DelegationCheck, Policy};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const APPLICATION_ID: i64 = i64::from_be_bytes(*b"\0\0\0\0RLGP");
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
@@ -81,6 +81,11 @@ impl PolicyCatalog {
                 digest BLOB NOT NULL CHECK (length(digest) = 32),
                 receipt BLOB NOT NULL,
                 delegation_checks BLOB NOT NULL
+            ) STRICT;
+            CREATE TABLE audit_scopes (
+                scope_id BLOB NOT NULL CHECK (length(scope_id) = 16),
+                revision INTEGER NOT NULL REFERENCES audit (revision),
+                PRIMARY KEY (scope_id, revision)
             ) STRICT;",
         )?;
         transaction.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -104,6 +109,16 @@ impl PolicyCatalog {
 
     pub fn profile(&self) -> ProfileId {
         self.profile
+    }
+
+    /// Discover the profile ID at a path already selected from trusted local
+    /// configuration. The result is metadata, and carries no authorization.
+    pub fn profile_at(path: impl AsRef<Path>) -> Result<ProfileId, PolicyError> {
+        let path = absolute_path(path.as_ref())?;
+        let mut connection = Self::connect_at(&path, OpenFlags::empty())?;
+        let transaction = connection.transaction()?;
+        let (policy, _) = Self::load_state(&transaction)?;
+        Ok(policy.profile())
     }
 
     pub fn revision(&self) -> Result<PolicyRevision, PolicyError> {
@@ -202,10 +217,33 @@ impl PolicyCatalog {
         requests: &[AccessRequest],
         publish: impl FnOnce(PolicyRevision) -> T,
     ) -> Result<T, PolicyError> {
+        self.publication(actor, Some(requests), publish)
+    }
+
+    /// Fence a liveness notice or an already authorized collection response.
+    /// For a collection the callback must compare its authorization revision
+    /// to the supplied current revision before it queues the response.
+    pub fn with_admitted_publication<T>(
+        &self,
+        actor: &PolicyActor,
+        publish: impl FnOnce(PolicyRevision) -> T,
+    ) -> Result<T, PolicyError> {
+        self.publication(actor, None, publish)
+    }
+
+    fn publication<T>(
+        &self,
+        actor: &PolicyActor,
+        requests: Option<&[AccessRequest]>,
+        publish: impl FnOnce(PolicyRevision) -> T,
+    ) -> Result<T, PolicyError> {
         let mut connection = self.connect(OpenFlags::empty())?;
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let (policy, revision) = self.load(&transaction)?;
-        policy.authorize(actor, requests)?;
+        match requests {
+            Some(requests) => policy.authorize(actor, requests)?,
+            None => policy.check_actor(actor)?,
+        }
         let result = publish(revision);
         drop(transaction);
         Ok(result)
@@ -225,6 +263,13 @@ impl PolicyCatalog {
         scope: ScopeId,
     ) -> Result<ScopePolicy, PolicyError> {
         self.read(|policy, revision| policy.scope_policy(actor, scope, revision))
+    }
+
+    pub fn administration_scopes(
+        &self,
+        actor: &PolicyActor,
+    ) -> Result<BTreeMap<ScopeId, ScopeDefinition>, PolicyError> {
+        self.read(|policy, _| policy.administration_scopes(actor))
     }
 
     /// Apply an entire policy save and append its receipt in the same SQLite commit.
@@ -299,6 +344,18 @@ impl PolicyCatalog {
                 serde_json::to_vec(&delegation_checks)?,
             ],
         )?;
+        let scopes: BTreeSet<_> = receipt
+            .changes
+            .iter()
+            .flat_map(|change| change.scopes.iter().copied())
+            .collect();
+        {
+            let mut insert_scope = transaction
+                .prepare("INSERT INTO audit_scopes (scope_id, revision) VALUES (?1, ?2)")?;
+            for scope in scopes {
+                insert_scope.execute(params![scope.as_bytes(), next_revision])?;
+            }
+        }
         transaction.commit()?;
         Ok(receipt)
     }
@@ -324,18 +381,72 @@ impl PolicyCatalog {
             .collect()
     }
 
+    /// Read audit metadata for one current scope grant. Changes in a receipt
+    /// that affected only other scopes are omitted.
+    pub fn audit_for_scope_since(
+        &self,
+        actor: &PolicyActor,
+        scope: ScopeId,
+        after: PolicyRevision,
+        limit: u32,
+    ) -> Result<Vec<AuditReceipt>, PolicyError> {
+        let mut connection = self.connect(OpenFlags::empty())?;
+        let transaction = connection.transaction()?;
+        let (policy, _) = self.load(&transaction)?;
+        policy.authorize(
+            actor,
+            &[AccessRequest::Scope {
+                scope,
+                permission: Permission::ReadAudit,
+            }],
+        )?;
+        let after = i64::try_from(after.0).unwrap_or(i64::MAX);
+        let mut query = transaction.prepare(
+            "SELECT audit.receipt FROM audit_scopes
+             JOIN audit ON audit.revision = audit_scopes.revision
+             WHERE scope_id = ?1 AND audit_scopes.revision > ?2
+             ORDER BY audit_scopes.revision LIMIT ?3",
+        )?;
+        query
+            .query_map(params![scope.as_bytes(), after, limit], |row| {
+                row.get::<_, Vec<u8>>(0)
+            })?
+            .map(|row| {
+                let mut receipt: AuditReceipt = serde_json::from_slice(&row?)?;
+                receipt.changes.retain_mut(|change| {
+                    change.scopes.retain(|id| *id == scope);
+                    !change.scopes.is_empty()
+                });
+                Ok(receipt)
+            })
+            .collect()
+    }
+
     fn connect(&self, flags: OpenFlags) -> Result<Connection, PolicyError> {
+        Self::connect_at(&self.path, flags)
+    }
+
+    fn connect_at(path: &Path, flags: OpenFlags) -> Result<Connection, PolicyError> {
         let connection = Connection::open_with_flags(
-            &self.path,
+            path,
             flags | OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.busy_timeout(Duration::from_secs(5))?;
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.pragma_update(None, "trusted_schema", false)?;
+        connection.pragma_update(None, "foreign_keys", true)?;
         Ok(connection)
     }
 
     fn load(&self, connection: &Connection) -> Result<(Policy, PolicyRevision), PolicyError> {
+        let (policy, revision) = Self::load_state(connection)?;
+        if policy.profile() != self.profile {
+            return Err(PolicyError::WrongProfile);
+        }
+        Ok((policy, revision))
+    }
+
+    fn load_state(connection: &Connection) -> Result<(Policy, PolicyRevision), PolicyError> {
         let application_id: i64 =
             connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
@@ -348,9 +459,6 @@ impl PolicyCatalog {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let policy: Policy = serde_json::from_slice(&state)?;
-        if policy.profile() != self.profile {
-            return Err(PolicyError::WrongProfile);
-        }
         let revision = u64::try_from(revision).map_err(|_| PolicyError::UnsupportedSchema)?;
         Ok((policy, PolicyRevision(revision)))
     }

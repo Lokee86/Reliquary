@@ -143,7 +143,7 @@ fn role(tier: u16, scopes: &[ScopeId], permissions: &[Permission]) -> RoleDefini
     RoleDefinition {
         name: "Fixture role".to_owned(),
         tier,
-        permissions: permissions.iter().copied().collect(),
+        permissions: permissions.iter().cloned().collect(),
         scopes: scopes.iter().copied().collect(),
     }
 }
@@ -269,7 +269,11 @@ fn verified_identity_and_explicit_owner_bindings_survive_reopen() {
         scope: PROJECT,
         permission: Permission::UseSession,
     };
-    assert!(policy.authorize(&teams_only, &[session_access]).is_ok());
+    assert!(
+        policy
+            .authorize(&teams_only, std::slice::from_ref(&session_access))
+            .is_ok()
+    );
     assert!(matches!(
         policy.authorize(&teams_only, &[project_browse()]),
         Err(PolicyError::Denied)
@@ -322,7 +326,7 @@ fn profile_owner_needs_explicit_scoped_operation_grants() {
     })]);
     assert!(policy.authorize(&owner, &[project_browse()]).is_ok());
     assert!(matches!(
-        policy.authorize(&owner, &[export]),
+        policy.authorize(&owner, std::slice::from_ref(&export)),
         Err(PolicyError::Denied)
     ));
     let exporter = RoleId::new();
@@ -346,7 +350,7 @@ fn independent_administration_and_resulting_delegation_survive_retry() {
     let permissions = [Permission::Access, Permission::CreateMemory];
     fixture.seed(
         &[Permission::CreateRoles, Permission::AssignRoles],
-        RoleLimit::Permissions(permissions.into()),
+        RoleLimit::Permissions(permissions.clone().into()),
     );
     let catalog = fixture.reopen();
     let delegate = catalog
@@ -612,6 +616,342 @@ fn stale_and_invalid_saves_leave_policy_and_audit_unchanged() {
 }
 
 const CHILD_FIXTURE_DIRECTORY: &str = "RELIQUARY_TEST_POLICY_CHILD_DIRECTORY";
+
+#[test]
+fn exact_host_ops_delegate_without_expanding_access() {
+    let cancel = Permission::Host(HostAction::new("mercury.cancel_turn").unwrap());
+    let delete = Permission::Host(HostAction::new("mercury.delete_session").unwrap());
+    let encoded = serde_json::to_string(&cancel).unwrap();
+    assert_eq!(encoded, r#"{"host":"mercury.cancel_turn"}"#);
+    assert_eq!(
+        serde_json::from_str::<Permission>(&encoded).unwrap(),
+        cancel
+    );
+    for bad in [
+        "mercury",
+        ".cancel",
+        "mercury..cancel",
+        "Mercury.cancel",
+        "mercury.cancel/*",
+    ] {
+        assert!(HostAction::new(bad).is_err());
+        let value = serde_json::json!({"host": bad});
+        assert!(serde_json::from_value::<Permission>(value).is_err());
+    }
+
+    let fixture = Fixture::new();
+    fixture.seed(
+        &[Permission::CreateRoles, Permission::AssignRoles],
+        RoleLimit::Permissions([cancel.clone()].into()),
+    );
+    fixture.save(vec![PolicyChange::AssignRole(assignment(VIEWER))]);
+    let catalog = fixture.reopen();
+    let delegate = catalog
+        .resolve_identity(&claims("project-admin"), None)
+        .unwrap();
+    let member = catalog.resolve_identity(&claims("member"), None).unwrap();
+    let request = |permission| AccessRequest::Scope {
+        scope: PROJECT,
+        permission,
+    };
+    assert!(
+        catalog
+            .authorize(
+                &member,
+                &[
+                    request(Permission::CreateSession),
+                    request(Permission::ViewSession),
+                    request(Permission::UseSession),
+                ]
+            )
+            .is_ok()
+    );
+    assert!(matches!(
+        catalog.authorize(&member, &[request(cancel.clone())]),
+        Err(PolicyError::Denied)
+    ));
+    assert!(matches!(
+        catalog.apply(
+            &delegate,
+            &fixture.mutation(vec![PolicyChange::CreateRole {
+                role: EDITOR,
+                definition: role(10, &[PROJECT], std::slice::from_ref(&delete)),
+            }])
+        ),
+        Err(PolicyError::Denied)
+    ));
+    catalog
+        .apply(
+            &delegate,
+            &fixture.mutation(vec![
+                PolicyChange::CreateRole {
+                    role: EDITOR,
+                    definition: role(10, &[PROJECT], std::slice::from_ref(&cancel)),
+                },
+                PolicyChange::AssignRole(assignment(EDITOR)),
+            ]),
+        )
+        .unwrap();
+    assert!(
+        fixture
+            .reopen()
+            .authorize(&member, &[request(cancel.clone())])
+            .is_ok()
+    );
+    assert!(matches!(
+        catalog.authorize(&member, &[request(delete)]),
+        Err(PolicyError::Denied)
+    ));
+    assert!(matches!(
+        catalog.authorize(
+            &member,
+            &[AccessRequest::Scope {
+                scope: OTHER_PROJECT,
+                permission: cancel
+            }]
+        ),
+        Err(PolicyError::Denied)
+    ));
+}
+
+#[test]
+fn scoped_enrollment_phy_and_removal_are_independent_and_tier_checked() {
+    let fixture = Fixture::new();
+    fixture.seed(
+        &[Permission::EnrollMembers],
+        RoleLimit::Roles([VIEWER].into()),
+    );
+    let catalog = fixture.reopen();
+    let delegate = catalog
+        .resolve_teams_identity(&claims("project-admin"), None)
+        .unwrap();
+    let new_member = MemberId::new();
+    let new_phy = PhyOwnerId::from_bytes([21; 16]);
+    let mutate = |changes| catalog.apply(&delegate, &fixture.mutation(changes));
+    assert!(matches!(
+        mutate(vec![PolicyChange::EnrollMember {
+            member: new_member,
+            scope: OTHER_PROJECT,
+            identity: claims("new-member"),
+        }]),
+        Err(PolicyError::Denied)
+    ));
+    mutate(vec![PolicyChange::EnrollMember {
+        member: new_member,
+        scope: PROJECT,
+        identity: claims("new-member"),
+    }])
+    .unwrap();
+    let scope_policy = catalog.scope_policy(&delegate, PROJECT).unwrap();
+    assert_eq!(
+        scope_policy.members[&new_member].enrollment_scope,
+        Some(PROJECT)
+    );
+    assert!(scope_policy.members[&new_member].phy.is_none());
+    assert!(matches!(
+        mutate(vec![PolicyChange::RegisterPhy {
+            member: new_member,
+            owner: new_phy
+        }]),
+        Err(PolicyError::Denied)
+    ));
+    assert!(matches!(
+        mutate(vec![PolicyChange::RevokeMember { member: new_member }]),
+        Err(PolicyError::Denied)
+    ));
+
+    let enrolled_grants = [
+        Permission::EnrollMembers,
+        Permission::BindPhy,
+        Permission::RemoveMembers,
+    ];
+    fixture.save(vec![
+        PolicyChange::EditRole {
+            role: ADMIN,
+            definition: role(100, &[PROJECT], &enrolled_grants),
+        },
+        PolicyChange::AssignRole(Assignment {
+            member: MEMBER,
+            role: VIEWER,
+            scope: OTHER_PROJECT,
+        }),
+        PolicyChange::CreateRole {
+            role: EDITOR,
+            definition: role(100, &[PROJECT], &[Permission::Access]),
+        },
+        PolicyChange::AssignRole(Assignment {
+            member: new_member,
+            role: EDITOR,
+            scope: PROJECT,
+        }),
+    ]);
+    for change in [
+        PolicyChange::RegisterPhy {
+            member: DELEGATE,
+            owner: new_phy,
+        },
+        PolicyChange::RegisterPhy {
+            member: OWNER,
+            owner: new_phy,
+        },
+        PolicyChange::WithdrawPhy { member: MEMBER },
+        PolicyChange::RegisterPhy {
+            member: new_member,
+            owner: new_phy,
+        },
+        PolicyChange::RevokeMember { member: DELEGATE },
+        PolicyChange::RevokeMember { member: MEMBER },
+        PolicyChange::RevokeMember { member: new_member },
+        PolicyChange::SetTeamsEnabled(false),
+        PolicyChange::RemoveScope { scope: PROJECT },
+    ] {
+        assert!(matches!(mutate(vec![change]), Err(PolicyError::Denied)));
+    }
+
+    fixture.save(vec![PolicyChange::RevokeAssignment(Assignment {
+        member: new_member,
+        role: EDITOR,
+        scope: PROJECT,
+    })]);
+    mutate(vec![PolicyChange::RegisterPhy {
+        member: new_member,
+        owner: new_phy,
+    }])
+    .unwrap();
+    let enrolled = catalog
+        .resolve_teams_registered_identity(&claims("new-member"))
+        .unwrap();
+    assert_eq!(enrolled.phy(), Some(new_phy));
+    let revoke = fixture.mutation(vec![PolicyChange::RevokeMember { member: new_member }]);
+    let receipt = catalog.apply(&delegate, &revoke).unwrap();
+    assert_eq!(catalog.apply(&delegate, &revoke).unwrap(), receipt);
+    assert!(matches!(
+        catalog.session_revision(&enrolled),
+        Err(PolicyError::Denied)
+    ));
+    fixture.save(vec![PolicyChange::EditRole {
+        role: ADMIN,
+        definition: role(
+            100,
+            &[PROJECT],
+            &[Permission::EnrollMembers, Permission::BindPhy],
+        ),
+    }]);
+    assert!(matches!(
+        catalog.apply(&delegate, &revoke),
+        Err(PolicyError::Denied)
+    ));
+}
+
+#[test]
+fn scope_binding_and_scoped_audit_preserve_registered_authority() {
+    let fixture = Fixture::new();
+    fixture.seed(
+        &[Permission::BindScope, Permission::ReadAudit],
+        RoleLimit::Roles([VIEWER].into()),
+    );
+    let catalog = fixture.reopen();
+    let delegate = catalog
+        .resolve_teams_identity(&claims("project-admin"), None)
+        .unwrap();
+    assert_eq!(
+        PolicyCatalog::profile_at(fixture.directory.join("policy.sqlite")).unwrap(),
+        PROFILE
+    );
+    let binding = || PolicyChange::BindRelScope {
+        scope: PROJECT,
+        owner: OTHER_REL,
+    };
+    let mutate = |change| catalog.apply(&delegate, &fixture.mutation(vec![change]));
+    assert_eq!(
+        catalog
+            .administration_scopes(&delegate)
+            .unwrap()
+            .into_keys()
+            .collect::<Vec<_>>(),
+        [PROJECT]
+    );
+    assert!(matches!(mutate(binding()), Err(PolicyError::Denied)));
+    let other_role = RoleId::new();
+    fixture.save(vec![
+        PolicyChange::CreateRole {
+            role: other_role,
+            definition: role(20, &[OTHER_PROJECT], &[Permission::BindScope]),
+        },
+        PolicyChange::AssignRole(Assignment {
+            member: DELEGATE,
+            role: other_role,
+            scope: OTHER_PROJECT,
+        }),
+    ]);
+    mutate(binding()).unwrap();
+    assert!(
+        catalog
+            .scope_policy(&delegate, PROJECT)
+            .unwrap()
+            .definition
+            .rels
+            .contains(&OTHER_REL)
+    );
+
+    fixture.save(vec![PolicyChange::EditRole {
+        role: ADMIN,
+        definition: role(
+            100,
+            &[PROJECT],
+            &[
+                Permission::BindScope,
+                Permission::ReadAudit,
+                Permission::Access,
+            ],
+        ),
+    }]);
+    assert!(matches!(
+        mutate(PolicyChange::UnbindRelScope {
+            scope: PROJECT,
+            owner: OTHER_REL
+        }),
+        Err(PolicyError::Denied)
+    ));
+    assert!(matches!(
+        catalog.audit_for_scope_since(&delegate, OTHER_PROJECT, PolicyRevision(0), 10),
+        Err(PolicyError::Denied)
+    ));
+    let captured = catalog.session_revision(&delegate).unwrap();
+    let audit = catalog
+        .audit_for_scope_since(&delegate, PROJECT, PolicyRevision(0), 10)
+        .unwrap();
+    assert_eq!(audit.len(), 3);
+    assert!(
+        audit
+            .iter()
+            .flat_map(|receipt| &receipt.changes)
+            .all(|change| change.scopes == [PROJECT].into())
+    );
+    assert_eq!(audit[1].changes[0].kind, ChangeKind::BindRelScope);
+    assert!(matches!(
+        catalog.with_authorized_publication(&delegate, &[], |_| panic!()),
+        Err(PolicyError::Denied)
+    ));
+
+    fixture.save(vec![PolicyChange::EditRole {
+        role: ADMIN,
+        definition: role(
+            100,
+            &[PROJECT],
+            &[Permission::BindScope, Permission::Access],
+        ),
+    }]);
+    assert!(matches!(
+        catalog.audit_for_scope_since(&delegate, PROJECT, PolicyRevision(0), 10),
+        Err(PolicyError::Denied)
+    ));
+    assert!(
+        !catalog
+            .with_admitted_publication(&delegate, |current| current == captured)
+            .unwrap()
+    );
+}
 
 #[test]
 fn publication_fence_serializes_another_process_before_revocation() {

@@ -29,7 +29,26 @@ struct Member {
 }
 
 #[derive(Deserialize, Serialize)]
-pub(crate) struct DelegationCheck {
+pub(crate) enum DelegationCheck {
+    Role(RoleDelegationCheck),
+    EnrollMember {
+        scope: ScopeId,
+        member: MemberId,
+    },
+    Member {
+        action: Permission,
+        member: MemberId,
+        scope_tiers: BTreeMap<ScopeId, u16>,
+    },
+    BindScope {
+        owner: RelOwnerId,
+        scopes: BTreeSet<ScopeId>,
+        linking: bool,
+    },
+}
+
+#[derive(Deserialize, Serialize)]
+pub(crate) struct RoleDelegationCheck {
     action: Permission,
     role: RoleId,
     scopes: BTreeSet<ScopeId>,
@@ -53,12 +72,17 @@ impl From<&RoleDefinition> for RoleAuthority {
 }
 
 impl Member {
-    fn new(source: MembershipSource, identity: IdentityBinding) -> Self {
+    fn new(
+        source: MembershipSource,
+        identity: IdentityBinding,
+        enrollment_scope: Option<ScopeId>,
+    ) -> Self {
         Self {
             registration: MemberRegistration {
                 source,
                 phy: None,
                 revoked: false,
+                enrollment_scope,
             },
             identities: BTreeSet::from([identity]),
             epoch: 0,
@@ -102,7 +126,7 @@ impl Policy {
         policy.check_new_identity(&config.owner_identity.0)?;
         policy.members.insert(
             config.owner,
-            Member::new(MembershipSource::Standalone, config.owner_identity.0),
+            Member::new(MembershipSource::Standalone, config.owner_identity.0, None),
         );
         Ok(policy)
     }
@@ -176,17 +200,13 @@ impl Policy {
         requests: &[AccessRequest],
     ) -> Result<(), PolicyError> {
         self.check_actor(actor)?;
-        if requests.is_empty()
-            || requests
-                .iter()
-                .any(|request| !self.permits(actor, *request))
-        {
+        if requests.is_empty() || requests.iter().any(|request| !self.permits(actor, request)) {
             return Err(PolicyError::Denied);
         }
         Ok(())
     }
 
-    fn permits(&self, actor: &PolicyActor, request: AccessRequest) -> bool {
+    fn permits(&self, actor: &PolicyActor, request: &AccessRequest) -> bool {
         if actor.recovery {
             return false;
         }
@@ -202,20 +222,20 @@ impl Policy {
                 permission,
             } if permission.domain() == PermissionDomain::Rel
                 && actor.phy.is_some()
-                && self.rels.contains(&owner)
+                && self.rels.contains(owner)
                 && self
                     .scopes
-                    .get(&scope)
-                    .is_some_and(|target| target.rels.contains(&owner)) =>
+                    .get(scope)
+                    .is_some_and(|target| target.rels.contains(owner)) =>
             {
                 (scope, permission)
             }
             AccessRequest::Phy { owner, permission } => {
-                return permission.domain() == PermissionDomain::Phy && actor.phy == Some(owner);
+                return permission.domain() == PermissionDomain::Phy && actor.phy == Some(*owner);
             }
             _ => return false,
         };
-        self.scopes.contains_key(&scope) && self.member_grants(actor.member, scope, permission)
+        self.scopes.contains_key(scope) && self.member_grants(actor.member, *scope, permission)
     }
 
     pub(crate) fn authorized_rel_scopes(
@@ -232,10 +252,10 @@ impl Policy {
             .filter(|scope| {
                 self.permits(
                     actor,
-                    AccessRequest::Rel {
+                    &AccessRequest::Rel {
                         scope: *scope,
                         owner,
-                        permission,
+                        permission: permission.clone(),
                     },
                 )
             })
@@ -272,14 +292,7 @@ impl Policy {
             .delegations
             .get(&actor.member)
             .and_then(|scopes| scopes.get(&scope));
-        let admin = [
-            Permission::CreateRoles,
-            Permission::EditRoles,
-            Permission::AssignRoles,
-        ]
-        .into_iter()
-        .any(|permission| self.member_grants(actor.member, scope, permission));
-        if actor.member != self.owner && !(limit.is_some() && admin) {
+        if !self.can_administer_scope(actor.member, scope) {
             return Err(PolicyError::Denied);
         }
         let mut roles: BTreeMap<_, _> = self
@@ -303,8 +316,69 @@ impl Policy {
                 .filter(|assignment| assignment.scope == scope)
                 .copied()
                 .collect(),
+            members: self
+                .members
+                .iter()
+                .filter(|(id, member)| {
+                    member.registration.enrollment_scope == Some(scope)
+                        || self.assignments.iter().any(|assignment| {
+                            assignment.member == **id && assignment.scope == scope
+                        })
+                })
+                .map(|(id, member)| {
+                    let mut registration = member.registration.clone();
+                    if actor.member != self.owner {
+                        registration.enrollment_scope =
+                            registration.enrollment_scope.filter(|id| *id == scope);
+                    }
+                    (*id, registration)
+                })
+                .collect(),
             delegation: limit.cloned(),
         })
+    }
+
+    pub(crate) fn administration_scopes(
+        &self,
+        actor: &PolicyActor,
+    ) -> Result<BTreeMap<ScopeId, ScopeDefinition>, PolicyError> {
+        self.check_actor(actor)?;
+        Ok(self
+            .scopes
+            .iter()
+            .filter(|(scope, _)| {
+                self.can_administer_scope(actor.member, **scope)
+                    || self.member_grants(actor.member, **scope, &Permission::ReadAudit)
+            })
+            .map(|(scope, definition)| (*scope, definition.clone()))
+            .collect())
+    }
+
+    fn can_administer_scope(&self, member: MemberId, scope: ScopeId) -> bool {
+        if member == self.owner {
+            return true;
+        }
+        let administrative = [
+            Permission::EnrollMembers,
+            Permission::RemoveMembers,
+            Permission::BindPhy,
+            Permission::BindScope,
+        ]
+        .iter()
+        .any(|permission| self.member_grants(member, scope, permission));
+        let roles = [
+            Permission::CreateRoles,
+            Permission::EditRoles,
+            Permission::AssignRoles,
+        ]
+        .iter()
+        .any(|permission| self.member_grants(member, scope, permission));
+        administrative
+            || roles
+                && self
+                    .delegations
+                    .get(&member)
+                    .is_some_and(|limits| limits.contains_key(&scope))
     }
 
     fn find_identity(&self, identity: &IdentityBinding) -> Option<(MemberId, &Member)> {
@@ -337,7 +411,7 @@ impl Policy {
             .filter_map(|assignment| self.roles.get(&assignment.role))
     }
 
-    fn member_grants(&self, member: MemberId, scope: ScopeId, permission: Permission) -> bool {
+    fn member_grants(&self, member: MemberId, scope: ScopeId, permission: &Permission) -> bool {
         self.roles_for(member, scope).any(|role| {
             role.permissions
                 .iter()
@@ -354,7 +428,7 @@ impl Policy {
                     scopes
                         .entry(assignment.scope)
                         .or_default()
-                        .extend(&role.permissions);
+                        .extend(role.permissions.iter().cloned());
                 }
                 scopes
             })
@@ -368,6 +442,69 @@ impl Policy {
             .collect()
     }
 
+    fn member_rel_authority(
+        &self,
+        authority: &BTreeMap<ScopeId, BTreeSet<Permission>>,
+    ) -> BTreeMap<ScopeId, BTreeSet<RelOwnerId>> {
+        authority
+            .iter()
+            .filter(|(_, permissions)| {
+                permissions.iter().any(|permission| {
+                    matches!(
+                        permission.domain(),
+                        PermissionDomain::Rel | PermissionDomain::Bundle
+                    )
+                })
+            })
+            .filter_map(|(id, _)| self.scopes.get(id).map(|scope| (*id, scope.rels.clone())))
+            .collect()
+    }
+
+    fn member_scope_tiers(&self, member: MemberId) -> BTreeMap<ScopeId, u16> {
+        let mut scopes = BTreeMap::new();
+        if let Some(scope) = self
+            .members
+            .get(&member)
+            .and_then(|data| data.registration.enrollment_scope)
+        {
+            scopes.insert(scope, 0);
+        }
+        if let Some(limits) = self.delegations.get(&member) {
+            scopes.extend(limits.keys().map(|scope| (*scope, 0)));
+        }
+        for assignment in self
+            .assignments
+            .iter()
+            .filter(|assignment| assignment.member == member)
+        {
+            if let Some(role) = self.roles.get(&assignment.role) {
+                let tier = scopes.entry(assignment.scope).or_default();
+                *tier = (*tier).max(role.tier);
+            }
+        }
+        scopes
+    }
+
+    fn rel_scopes(&self, owner: RelOwnerId) -> BTreeSet<ScopeId> {
+        self.scopes
+            .iter()
+            .filter(|(_, scope)| scope.rels.contains(&owner))
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    fn scoped_permission_tier(
+        &self,
+        actor: &PolicyActor,
+        scope: ScopeId,
+        permission: &Permission,
+    ) -> Option<u16> {
+        self.roles_for(actor.member, scope)
+            .filter(|role| role.permissions.contains(permission))
+            .map(|role| role.tier)
+            .max()
+    }
+
     pub(crate) fn check_delegation(
         &self,
         actor: &PolicyActor,
@@ -376,6 +513,69 @@ impl Policy {
         if actor.member == self.owner {
             return Ok(());
         }
+        match check {
+            DelegationCheck::Role(check) => return self.check_role_delegation(actor, check),
+            DelegationCheck::EnrollMember { scope, member } => {
+                if *member == actor.member
+                    || self
+                        .scoped_permission_tier(actor, *scope, &Permission::EnrollMembers)
+                        .is_none_or(|tier| tier == 0)
+                {
+                    return Err(PolicyError::Denied);
+                }
+            }
+            DelegationCheck::Member {
+                action,
+                member,
+                scope_tiers,
+            } => {
+                if *member == self.owner
+                    || *member == actor.member
+                    || scope_tiers.is_empty()
+                    || self
+                        .members
+                        .get(member)
+                        .is_none_or(|data| data.registration.source != MembershipSource::Teams)
+                {
+                    return Err(PolicyError::Denied);
+                }
+                let current = self.member_scope_tiers(*member);
+                for (scope, target_tier) in scope_tiers.iter().chain(current.iter()) {
+                    if self
+                        .scoped_permission_tier(actor, *scope, action)
+                        .is_none_or(|actor_tier| actor_tier <= *target_tier)
+                    {
+                        return Err(PolicyError::Denied);
+                    }
+                }
+            }
+            DelegationCheck::BindScope {
+                owner,
+                scopes,
+                linking,
+            } => {
+                let current = if *linking {
+                    self.rel_scopes(*owner)
+                } else {
+                    BTreeSet::new()
+                };
+                if *linking && current.is_empty()
+                    || scopes.union(&current).any(|scope| {
+                        !self.member_grants(actor.member, *scope, &Permission::BindScope)
+                    })
+                {
+                    return Err(PolicyError::Denied);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_role_delegation(
+        &self,
+        actor: &PolicyActor,
+        check: &RoleDelegationCheck,
+    ) -> Result<(), PolicyError> {
         if matches!(check.action, Permission::EditRoles)
             && self.assignments.iter().any(|assignment| {
                 assignment.member == actor.member && assignment.role == check.role
@@ -400,10 +600,7 @@ impl Policy {
         for scope in &check.scopes {
             let limit = delegates.get(scope).ok_or(PolicyError::Denied)?;
             let tier = self
-                .roles_for(actor.member, *scope)
-                .filter(|role| role.permissions.contains(&check.action))
-                .map(|role| role.tier)
-                .max()
+                .scoped_permission_tier(actor, *scope, &check.action)
                 .ok_or(PolicyError::Denied)?
                 .min(limit.exclusive_tier);
             if applicable().any(|role| role.tier >= tier) {
@@ -440,6 +637,7 @@ impl Policy {
         let owner = actor.member == self.owner;
         let assignments = self.member_assignments(actor.member);
         let authority = self.member_authority(actor.member);
+        let rel_authority = self.member_rel_authority(&authority);
         let mut audit = Vec::with_capacity(changes.len());
         let mut checks = Vec::new();
         for change in changes {
@@ -452,7 +650,8 @@ impl Policy {
             audit.push(self.apply_change(change)?);
             if !owner
                 && (assignments != self.member_assignments(actor.member)
-                    || authority != self.member_authority(actor.member))
+                    || authority != self.member_authority(actor.member)
+                    || rel_authority != self.member_rel_authority(&authority))
             {
                 return Err(PolicyError::Denied);
             }
@@ -467,7 +666,7 @@ impl Policy {
         change: &PolicyChange,
     ) -> Result<Option<DelegationCheck>, PolicyError> {
         let check = match change {
-            PolicyChange::CreateRole { role, definition } => DelegationCheck {
+            PolicyChange::CreateRole { role, definition } => RoleDelegationCheck {
                 action: Permission::CreateRoles,
                 role: *role,
                 scopes: definition.scopes.clone(),
@@ -476,7 +675,7 @@ impl Policy {
             },
             PolicyChange::EditRole { role, definition } => {
                 let before = self.role(role)?;
-                DelegationCheck {
+                RoleDelegationCheck {
                     action: Permission::EditRoles,
                     role: *role,
                     scopes: before.scopes.union(&definition.scopes).copied().collect(),
@@ -486,7 +685,7 @@ impl Policy {
             }
             PolicyChange::RetireRole { role } => {
                 let before = self.role(role)?;
-                DelegationCheck {
+                RoleDelegationCheck {
                     action: Permission::EditRoles,
                     role: *role,
                     scopes: before.scopes.clone(),
@@ -498,7 +697,7 @@ impl Policy {
                 if actor.member != self.owner && assignment.member == actor.member {
                     return Err(PolicyError::Denied);
                 }
-                DelegationCheck {
+                RoleDelegationCheck {
                     action: Permission::AssignRoles,
                     role: assignment.role,
                     scopes: BTreeSet::from([assignment.scope]),
@@ -506,9 +705,41 @@ impl Policy {
                     after: None,
                 }
             }
+            PolicyChange::EnrollMember { scope, member, .. } => {
+                return Ok(Some(DelegationCheck::EnrollMember {
+                    scope: *scope,
+                    member: *member,
+                }));
+            }
+            PolicyChange::RevokeMember { member }
+            | PolicyChange::RegisterPhy { member, .. }
+            | PolicyChange::WithdrawPhy { member } => {
+                let action = match change {
+                    PolicyChange::RevokeMember { .. } => Permission::RemoveMembers,
+                    _ => Permission::BindPhy,
+                };
+                return Ok(Some(DelegationCheck::Member {
+                    action,
+                    member: *member,
+                    scope_tiers: self.member_scope_tiers(*member),
+                }));
+            }
+            PolicyChange::BindRelScope { scope, owner }
+            | PolicyChange::UnbindRelScope { scope, owner } => {
+                let linking = matches!(change, PolicyChange::BindRelScope { .. });
+                let mut scopes = BTreeSet::from([*scope]);
+                if linking {
+                    scopes.extend(self.rel_scopes(*owner));
+                }
+                return Ok(Some(DelegationCheck::BindScope {
+                    owner: *owner,
+                    scopes,
+                    linking,
+                }));
+            }
             _ => return Ok(None),
         };
-        Ok(Some(check))
+        Ok(Some(DelegationCheck::Role(check)))
     }
 
     fn role(&self, id: &RoleId) -> Result<&RoleDefinition, PolicyError> {
@@ -521,6 +752,24 @@ impl Policy {
         self.members
             .get_mut(id)
             .ok_or(PolicyError::Invalid("unknown member"))
+    }
+
+    fn add_member(
+        &mut self,
+        member: MemberId,
+        source: MembershipSource,
+        identity: &VerifiedIdentity,
+        enrollment_scope: Option<ScopeId>,
+    ) -> Result<(), PolicyError> {
+        if self.members.contains_key(&member) {
+            return Err(PolicyError::Invalid("member ID is already in use"));
+        }
+        self.check_new_identity(&identity.0)?;
+        self.members.insert(
+            member,
+            Member::new(source, identity.0.clone(), enrollment_scope),
+        );
+        Ok(())
     }
 
     fn apply_change(&mut self, change: &PolicyChange) -> Result<AuditedChange, PolicyError> {
@@ -538,14 +787,22 @@ impl Policy {
                 source,
                 identity,
             } => {
-                if self.members.contains_key(member) {
-                    return Err(PolicyError::Invalid("member ID is already in use"));
-                }
-                self.check_new_identity(&identity.0)?;
-                self.members
-                    .insert(*member, Member::new(*source, identity.0.clone()));
+                self.add_member(*member, *source, identity, None)?;
                 audit.member = Some(*member);
                 ChangeKind::AddMember
+            }
+            PolicyChange::EnrollMember {
+                member,
+                scope,
+                identity,
+            } => {
+                if !self.scopes.contains_key(scope) {
+                    return Err(PolicyError::Invalid("unknown scope"));
+                }
+                self.add_member(*member, MembershipSource::Teams, identity, Some(*scope))?;
+                audit.member = Some(*member);
+                audit.scopes.insert(*scope);
+                ChangeKind::EnrollMember
             }
             PolicyChange::LinkIdentity { member, identity } => {
                 self.check_new_identity(&identity.0)?;
@@ -561,23 +818,22 @@ impl Policy {
                 if *member == self.owner {
                     return Err(PolicyError::Invalid("profile owner cannot be revoked"));
                 }
+                audit
+                    .scopes
+                    .extend(self.member_scope_tiers(*member).into_keys());
                 let data = self.member_mut(member)?;
                 data.registration.revoked = true;
                 data.advance_epoch()?;
-                audit.scopes.extend(
-                    self.member_assignments(*member)
-                        .iter()
-                        .map(|assignment| assignment.scope),
-                );
-                if let Some(delegations) = self.delegations.remove(member) {
-                    audit.scopes.extend(delegations.keys());
-                }
+                self.delegations.remove(member);
                 self.assignments
                     .retain(|assignment| assignment.member != *member);
                 audit.member = Some(*member);
                 ChangeKind::RevokeMember
             }
             PolicyChange::RegisterPhy { member, owner } => {
+                audit
+                    .scopes
+                    .extend(self.member_scope_tiers(*member).into_keys());
                 if self
                     .members
                     .iter()
@@ -600,6 +856,9 @@ impl Policy {
                 ChangeKind::RegisterPhy
             }
             PolicyChange::WithdrawPhy { member } => {
+                audit
+                    .scopes
+                    .extend(self.member_scope_tiers(*member).into_keys());
                 let data = self.member_mut(member)?;
                 audit.phy = data.registration.phy.take();
                 if audit.phy.is_some() {
@@ -639,9 +898,38 @@ impl Policy {
                 if self.scopes.remove(scope).is_none() {
                     return Err(PolicyError::Invalid("unknown scope"));
                 }
+                for member in self.members.values_mut() {
+                    if member.registration.enrollment_scope == Some(*scope) {
+                        member.registration.enrollment_scope = None;
+                    }
+                }
                 self.retired_scopes.insert(*scope);
                 audit.scopes.insert(*scope);
                 ChangeKind::RemoveScope
+            }
+            PolicyChange::BindRelScope { scope, owner }
+            | PolicyChange::UnbindRelScope { scope, owner } => {
+                if !self.rels.contains(owner) {
+                    return Err(PolicyError::Invalid("REL is not registered"));
+                }
+                let definition = self
+                    .scopes
+                    .get_mut(scope)
+                    .ok_or(PolicyError::Invalid("unknown scope"))?;
+                let kind = if matches!(change, PolicyChange::BindRelScope { .. }) {
+                    if !definition.rels.insert(*owner) {
+                        return Err(PolicyError::Invalid("REL is already bound to scope"));
+                    }
+                    ChangeKind::BindRelScope
+                } else {
+                    if !definition.rels.remove(owner) {
+                        return Err(PolicyError::Invalid("REL is not bound to scope"));
+                    }
+                    ChangeKind::UnbindRelScope
+                };
+                audit.scopes.insert(*scope);
+                audit.rel = Some(*owner);
+                kind
             }
             PolicyChange::CreateRole { role, definition } => {
                 if self.roles.contains_key(role) || self.retired_roles.contains(role) {
