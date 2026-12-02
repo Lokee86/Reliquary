@@ -3373,6 +3373,9 @@ name = "reliquary-memory"
 version = "0.2.3"
 dependencies = [
  "blake3",
+ "chacha20poly1305",
+ "getrandom 0.4.3",
+ "hex",
  "reliquary-application",
  "reliquary-archive",
  "reliquary-chronos",
@@ -3394,9 +3397,12 @@ dependencies = [
  "reliquary-switchboard",
  "reliquary-vector-store",
  "reliquary-vectors",
+ "rusqlite",
  "serde",
  "serde_json",
+ "tempfile",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

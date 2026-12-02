@@ -10,6 +10,8 @@ This guide describes the supported Rust consumer surface exported by the `reliqu
 
 Root exports opaque owner handles, product workflows, immutable read values and trusted-host interfaces. It does not export mutable Container or store handles. The executable CLI is a separate crate and depends on Root, rather than reaching into implementation crates.
 
+Protected REL admission uses service-held keys. An owner ID and the readable protection descriptor identify the registration. The service verifies authorization and the registered identity before releasing an owner-scoped result. [Protected REL key custody](architecture/storage.md#protected-rel-key-custody)
+
 The current owner formats are REL 2.1 and PHY 2.1. `Rel` and `Phylactery` expose identity, path and `OwnerInfo` for current owners. `OwnerId` is a 16-byte identity displayed as 32 hexadecimal characters.
 
 `Rel::create(path)` requires a new path and allocates a fresh owner ID. The new header uses `Unspecified`. Opening or verifying an existing 2.1 REL reports its stored `Unspecified`, `Organization`, `Project`, or `Connection` value and original owner ID. Hosted authority comes from the authenticated principal's owner grants.
