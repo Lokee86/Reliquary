@@ -46,6 +46,13 @@ impl GovernedRelTarget {
     }
 }
 
+/// Frozen namespace of a copied conversation from a trusted host binding.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct GovernedSourceIdentity {
+    pub profile: String,
+    pub principal: String,
+}
+
 /// Operations mediated by the service. Each variant fixes its required grants.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -64,6 +71,7 @@ pub enum GovernedRelOperation {
         limit: usize,
     },
     Capture {
+        source_identity: Option<GovernedSourceIdentity>,
         conversation: String,
         source_revision: Option<String>,
         previous: Option<[u8; 32]>,
@@ -72,6 +80,7 @@ pub enum GovernedRelOperation {
         verified_user_message: Option<String>,
     },
     ChangeSource {
+        source_identity: Option<GovernedSourceIdentity>,
         conversation: String,
         preceding_head: [u8; 32],
         event_id: String,
@@ -79,6 +88,7 @@ pub enum GovernedRelOperation {
         delete: bool,
     },
     ReadCopiedSource {
+        source_identity: Option<GovernedSourceIdentity>,
         conversation: String,
         source_head: [u8; 32],
         start_message: String,
@@ -113,6 +123,21 @@ pub enum GovernedRelOperation {
 }
 
 impl GovernedRelOperation {
+    fn source_identity(&self) -> Option<Option<&GovernedSourceIdentity>> {
+        match self {
+            Self::Capture {
+                source_identity, ..
+            }
+            | Self::ChangeSource {
+                source_identity, ..
+            }
+            | Self::ReadCopiedSource {
+                source_identity, ..
+            } => Some(source_identity.as_ref()),
+            _ => None,
+        }
+    }
+
     fn permissions(&self) -> Vec<Permission> {
         use InspectionQuery::*;
         match self {
@@ -152,12 +177,13 @@ impl GovernedRelOperation {
         self,
         instance: &Instance,
         owner: OwnerId,
-        profile: ProfileId,
+        profile: &str,
         phy: [u8; 16],
     ) -> Result<Value, ProductError> {
         match self {
             Self::Recall { .. } => unreachable!("recall has its own scoped preparation"),
             Self::Capture {
+                source_identity: _,
                 conversation,
                 source_revision,
                 previous,
@@ -183,6 +209,7 @@ impl GovernedRelOperation {
                 encode(instance.stage_native_import(owner, plan)?)
             }
             Self::ChangeSource {
+                source_identity: _,
                 conversation,
                 preceding_head,
                 event_id,
@@ -205,6 +232,7 @@ impl GovernedRelOperation {
                 )?)
             }
             Self::ReadCopiedSource {
+                source_identity: _,
                 conversation,
                 source_head,
                 start_message,
@@ -388,12 +416,18 @@ impl GovernedService {
             return self.recall(session, target, &query, &turn, limit, publish);
         }
         use GovernedRelOperation::*;
-        let source = matches!(
-            operation,
-            Capture { .. } | ChangeSource { .. } | ReadCopiedSource { .. }
-        );
+        let source = operation.source_identity();
+        let legacy = source.flatten();
+        let source_profile = legacy
+            .map(|id| id.profile.clone())
+            .unwrap_or_else(|| self.profile().to_string());
+        let source_principal = source.map(|identity| {
+            identity
+                .map(|id| id.principal.clone())
+                .unwrap_or_else(|| format!("governed:{source_profile}"))
+        });
         let host_write = matches!(operation, Capture { .. } | ChangeSource { .. });
-        if host_write && session.host_login.is_none() {
+        if (host_write || legacy.is_some()) && session.host_login.is_none() {
             return Err(denied());
         }
         let write = host_write
@@ -433,12 +467,12 @@ impl GovernedService {
         } else {
             OwnerGrant::ViewRel(target.owner)
         });
-        let instance = self.instance(session, grants, source)?;
+        let instance = self.instance(session, grants, source_principal.as_deref())?;
         let run = || {
             operation.run(
                 &instance,
                 target.owner,
-                self.profile(),
+                &source_profile,
                 session.phy().as_bytes(),
             )
         };
@@ -472,18 +506,16 @@ impl GovernedService {
         &self,
         session: &GovernedPhySession,
         grants: impl IntoIterator<Item = OwnerGrant>,
-        source: bool,
+        source_principal: Option<&str>,
     ) -> Result<Instance, ProductError> {
         let token = Uuid::new_v4().to_string();
         let binding = HostCredentialBinding::new(
-            format!(
-                "governed:{}",
-                if source {
-                    self.profile().to_string()
-                } else {
-                    Uuid::from_bytes(session.actor.member().as_bytes()).to_string()
-                }
-            ),
+            source_principal.map(str::to_owned).unwrap_or_else(|| {
+                format!(
+                    "governed:{}",
+                    Uuid::from_bytes(session.actor.member().as_bytes())
+                )
+            }),
             &token,
             grants,
         );
@@ -507,8 +539,8 @@ impl GovernedService {
     }
 }
 
-fn copied_scope(profile: ProfileId, conversation: String) -> Result<HermesCopyScope, ProductError> {
-    Ok(HermesCopyScope::new(profile.to_string(), conversation)?)
+fn copied_scope(profile: &str, conversation: String) -> Result<HermesCopyScope, ProductError> {
+    Ok(HermesCopyScope::new(profile.into(), conversation)?)
 }
 
 fn phy_request(session: &GovernedPhySession, permission: Permission) -> AccessRequest {

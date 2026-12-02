@@ -157,6 +157,41 @@ pub(super) fn run(args: &[String]) -> Result<Value, ProductError> {
             service.recover_keys(&recovery_secret("Owner recovery secret: ")?)?;
             Ok(json!({"ok":true}))
         }
+        ("rotate-keys", []) => {
+            let pending = config
+                .service()?
+                .rotate_keys(&recovery_secret("Owner recovery secret: ")?)?;
+            Ok(json!({"ok":true,"retirement_pending":pending}))
+        }
+        ("backup", [destination]) => {
+            config.service()?.backup_profile(destination)?;
+            Ok(json!({"ok":true}))
+        }
+        ("restore", [backup]) => {
+            if config.policy != config.directory.join("policy.sqlite3") {
+                return Err(invalid(
+                    "restore configuration requires policy.sqlite3 inside the new profile directory",
+                ));
+            }
+            GovernedService::restore_profile(
+                backup,
+                &config.directory,
+                config.profile_id,
+                &recovery_secret("Owner recovery secret: ")?,
+            )?;
+            Ok(json!({"ok":true,"recovery_review_required":true}))
+        }
+        ("review-restored", []) => {
+            let policy = config.service()?.restored_profile_policy()?;
+            serde_json::to_value(policy).map_err(|_| invalid("invalid restored policy snapshot"))
+        }
+        ("approve-restored", [revision]) => {
+            let revision = revision
+                .parse()
+                .map_err(|_| invalid("invalid expected policy revision"))?;
+            config.service()?.review_restored_profile(revision)?;
+            Ok(json!({"ok":true}))
+        }
         ("convert", [source]) => {
             let owner = config.service()?.convert_rel_in_custody(source)?;
             Ok(json!({"ok":true,"owner_id":owner}))

@@ -22,6 +22,19 @@ impl GovernedService {
             .map_err(custody_error)
     }
 
+    /// Rewrap the existing owner keys under a new service credential.
+    /// A pending secure-store retirement can be retried by the operator.
+    pub fn rotate_keys(&self, secret: &str) -> Result<bool, ProductError> {
+        let _writes = self.writes.lock().map_err(|_| unavailable())?;
+        let secret = RecoverySecret::from_hex(secret).map_err(custody_error)?;
+        let old = self.keys.recovery_bundle().map_err(custody_error)?;
+        let outcome = self
+            .keys
+            .rotate_wrapping_key(old.wrapping_id(), &secret)
+            .map_err(custody_error)?;
+        Ok(outcome.retirement_pending)
+    }
+
     /// Generate a recovery secret for immediate delivery on a local terminal
     /// or to an owner-controlled credential store.
     pub fn generate_recovery_secret<T>(deliver: impl FnOnce(&str) -> T) -> Result<T, ProductError> {

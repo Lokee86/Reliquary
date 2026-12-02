@@ -77,6 +77,8 @@ The service holds one governance profile, serves its registered PHYs, and opens 
 
 The JSON configuration names `profile_id`, `directory` and `policy`. Use a service-account-only directory. Paths are resolved relative to the configuration file. Optional `handoff_key_file` refers to the separate profile key shared with a trusted host for login assertions. Configure `google_client_id` and, if required, `google_client_secret_file` for standalone sign-in. `phys` maps registered PHY owner IDs to their existing files. `runtime_config` selects the service's configured retrieval routes. On Windows, the CLI and service use the same user and login session for the local pipe.
 
+Use `governance <CONFIG> backup <DEST>` for a verified encrypted profile backup. Restore into a new directory with `governance <CONFIG> restore <BACKUP>` and a `policy` path of `policy.sqlite3` inside that directory. Use `review-restored` to inspect the recovered policy and `approve-restored <REVISION>` to reopen admission for the reviewed revision. `rotate-keys` rewraps the profile's existing keys. Recovery uses the separately stored owner secret at the local terminal.
+
 The normal `rel info` command can read the protected header and report its profile, owner and locked status. Owner data and authenticated status require a service request. [Profile governance](../architecture/governance.md)
 
 

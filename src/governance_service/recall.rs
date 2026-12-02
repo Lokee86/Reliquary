@@ -33,7 +33,7 @@ impl GovernedService {
             self.ensure_mounted(owner)?;
             let grant = OwnerGrant::ViewRel(owner);
             grants.push(grant);
-            let instance = self.instance(session, [grant], false)?;
+            let instance = self.instance(session, [grant], None)?;
             let dependencies = instance.workspace_management(owner)?.rel_dependencies()?;
             for parent in dependencies.dependencies {
                 if !visited.insert(parent) {
@@ -59,7 +59,7 @@ impl GovernedService {
                 }
             }
         }
-        let instance = self.instance(session, grants, false)?;
+        let instance = self.instance(session, grants, None)?;
         let retrieval = instance.begin_scoped_retrieval_with_dependencies(
             active.owner,
             ActivePhyRecall::new(session.phy()),
