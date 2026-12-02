@@ -193,7 +193,7 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
     let fixture = Fixture::new();
     let (owner, phy, actor, reader, rel_only) = fixture.mount();
     let source = NativeImportPlan::from_hermes_copy(HermesCopiedSnapshot {
-        scope: HermesCopyScope::new("profile", "source").unwrap(),
+        scope: HermesCopyScope::new("profile".into(), "source".into()).unwrap(),
         branch_id: None,
         source_revision: None,
         messages: vec![HermesCopiedMessage {
