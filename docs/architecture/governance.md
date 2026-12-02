@@ -38,6 +38,8 @@ An attested model host starts a Context turn for the target scope and active reg
 
 The host offers the exact checked projections for delivery and confirms their content-bound receipt after model consumption. The service checks the receiving turn and its pending operation before unlocking exact follow-ups. It rechecks the same source grants before publishing any result. A primary REL with a source-bound turn grant can record the existing Freshness receipt upon confirmed consumption. Internal lookup and parent results do not write Freshness.
 
+When a host resumes a turn, it can reconcile an operation from its durable confirmed delivery history. The Context controller checks the operation's original conversation, turn, REL and content digest against the new admitted turn and its current source grants.
+
 ### Restored policy review
 
 An owner-local restore preserves the role catalog and audit history. The restored catalog gets a fresh session incarnation and records a pending review in a policy revision before publication. It refuses existing sessions and new member sign-ins from both OAuth paths. A trusted local recovery operator can inspect and edit the restored policy and then approve the exact reviewed revision. Stale approval fails. Restored members sign in again after approval.

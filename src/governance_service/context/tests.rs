@@ -134,6 +134,16 @@ fn context_requires_host_confirmation_and_current_source_grants() {
             .resolve(&service, &unprepared, |_| unreachable!())
             .is_err()
     );
+    let invalid_retained = MemoryDeliveryOperation {
+        stable_id: unprepared.stable_id.clone(),
+        payload_digest: unprepared.payload_digest,
+        payload: vec![],
+    };
+    assert!(
+        context
+            .restore_confirmed(&service, &invalid_retained, &unprepared, |_| unreachable!())
+            .is_err()
+    );
 
     save(vec![PolicyChange::SetFineGrainedReads(true)]);
     assert!(

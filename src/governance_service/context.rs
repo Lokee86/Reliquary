@@ -220,24 +220,18 @@ impl GovernedContextTurn {
         publish: impl FnOnce(MemoryContextDeliveryOutcome) -> T,
     ) -> Result<T, ProductError> {
         self.authorize(service)?;
-        let mut requests = self.requests.clone();
-        if receipt.confirmed_consumption
-            && let Some(capture) = &self.capture
-        {
-            requests.push(capture.clone());
-        }
         if let Some((previous, outcome)) = &self.last_resolution
             && previous.stable_id == receipt.stable_id
         {
             if previous != receipt {
                 return Err(invalid_delivery());
             }
-            return service.publish(&self.session, &requests, || publish(*outcome));
+            return service.publish(&self.session, &self.receipt_requests(receipt), || {
+                publish(*outcome)
+            });
         }
         let pending = self.pending.as_ref().ok_or_else(invalid_delivery)?;
-        if pending.stable_id != receipt.stable_id
-            || pending.payload_digest != receipt.payload_digest
-        {
+        if !matches_receipt(pending, receipt) {
             return Err(invalid_delivery());
         }
         let status = if receipt.confirmed_consumption {
@@ -245,6 +239,51 @@ impl GovernedContextTurn {
         } else {
             MemoryDeliveryStatus::Rejected
         };
+        self.resolve_status(service, receipt, status, publish)
+    }
+
+    /// Reconcile a host's durable confirmed operation after rebuilding this
+    /// exact turn. The Root proof still validates the receiving turn and scope.
+    pub(super) fn restore_confirmed<T>(
+        &mut self,
+        service: &GovernedService,
+        operation: &MemoryDeliveryOperation,
+        receipt: &MemoryDeliveryReceipt,
+        publish: impl FnOnce(MemoryContextDeliveryOutcome) -> T,
+    ) -> Result<T, ProductError> {
+        self.authorize(service)?;
+        if self.pending.is_some()
+            || !receipt.confirmed_consumption
+            || !matches_receipt(operation, receipt)
+        {
+            return Err(invalid_delivery());
+        }
+        self.resolve_status(
+            service,
+            receipt,
+            MemoryDeliveryStatus::Confirmed(operation.clone()),
+            publish,
+        )
+    }
+
+    fn receipt_requests(&self, receipt: &MemoryDeliveryReceipt) -> Vec<AccessRequest> {
+        let mut requests = self.requests.clone();
+        if receipt.confirmed_consumption
+            && let Some(capture) = &self.capture
+        {
+            requests.push(capture.clone());
+        }
+        requests
+    }
+
+    fn resolve_status<T>(
+        &mut self,
+        service: &GovernedService,
+        receipt: &MemoryDeliveryReceipt,
+        status: MemoryDeliveryStatus,
+        publish: impl FnOnce(MemoryContextDeliveryOutcome) -> T,
+    ) -> Result<T, ProductError> {
+        let requests = self.receipt_requests(receipt);
         let _write = if receipt.confirmed_consumption && self.capture.is_some() {
             Some(service.writes.lock().map_err(|_| unavailable())?)
         } else {
@@ -310,4 +349,8 @@ fn runtime(service: &GovernedService) -> Result<&ConfiguredRuntime, ProductError
 
 fn invalid_delivery() -> ProductError {
     ProductError::invalid("Context receipt does not match the prepared delivery")
+}
+
+fn matches_receipt(operation: &MemoryDeliveryOperation, receipt: &MemoryDeliveryReceipt) -> bool {
+    operation.stable_id == receipt.stable_id && operation.payload_digest == receipt.payload_digest
 }
