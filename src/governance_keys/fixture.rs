@@ -8,7 +8,7 @@ use std::{
 };
 #[derive(Default)]
 pub(crate) struct TestKeyStore {
-    keys: Mutex<BTreeMap<(Id, Id), SecretKey>>,
+    pub(super) keys: Mutex<BTreeMap<(Id, Id), SecretKey>>,
     pub(super) unavailable: AtomicBool,
     pub(super) reject_delete: AtomicBool,
 }
