@@ -170,6 +170,14 @@ impl Instance {
         owner: OwnerId,
         operation: impl FnOnce(&mut RelWriter) -> T,
     ) -> Result<T, GatewayError> {
+        self.with_processing_publication(|| self.with_rel_writer_unfenced(owner, operation))?
+    }
+
+    fn with_rel_writer_unfenced<T>(
+        &self,
+        owner: OwnerId,
+        operation: impl FnOnce(&mut RelWriter) -> T,
+    ) -> Result<T, GatewayError> {
         self.ensure_credential_active()?;
         if !self.rel_grants.contains(&owner) {
             return Err(GatewayError::UnauthorizedRel {
@@ -200,6 +208,28 @@ impl Instance {
         let result = operation(&mut writer);
         writer.refresh_checkpoint_if_due();
         Ok(result)
+    }
+
+    /// Bind subsequent worker effects to a scoped service publication fence.
+    pub fn bind_processing_publication(&mut self, fence: ProcessingPublicationFence) {
+        self.processing_publication = Some(fence);
+    }
+
+    pub(super) fn with_processing_publication<T>(
+        &self,
+        operation: impl FnOnce() -> T,
+    ) -> Result<T, GatewayError> {
+        let Some(fence) = &self.processing_publication else {
+            return Ok(operation());
+        };
+        let mut operation = Some(operation);
+        let mut result = None;
+        fence(&mut || {
+            if let Some(operation) = operation.take() {
+                result = Some(operation());
+            }
+        })?;
+        result.ok_or(GatewayError::CredentialRevoked)
     }
 
     pub fn claim_next_insomnia_input(

@@ -21,12 +21,13 @@ use serde_json::Value;
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
 mod backup;
 mod context;
+mod processing;
 mod protocol;
 mod recall;
 mod storage;
@@ -86,6 +87,10 @@ pub enum GovernedRelOperation {
         messages: Vec<HermesCopiedMessage>,
         echo: Vec<HermesCopiedEcho>,
         verified_user_message: Option<String>,
+    },
+    ResumeCapture {
+        import_id: String,
+        source_identity: Option<GovernedSourceIdentity>,
     },
     ChangeSource {
         source_identity: Option<GovernedSourceIdentity>,
@@ -188,6 +193,7 @@ impl GovernedRelOperation {
 
             Self::Recall { .. } => vec![Permission::Recall],
             Self::Capture { .. } => vec![Permission::CaptureTurn],
+            Self::ResumeCapture { .. } => vec![Permission::AdmitWork],
             Self::ChangeSource { delete: true, .. } => vec![Permission::WithdrawSource],
             Self::ChangeSource { .. } => vec![Permission::RewindSource],
             Self::ReadCopiedSource { .. } => vec![Permission::ReadArchive, Permission::ReadEcho],
@@ -226,6 +232,9 @@ impl GovernedRelOperation {
     ) -> Result<Value, ProductError> {
         match self {
             Self::Recall { .. } => unreachable!("recall has its own scoped preparation"),
+            Self::ResumeCapture { .. } => {
+                unreachable!("receipt processing is routed before owner operations")
+            }
             Self::Capture {
                 source_identity: _,
                 conversation,
@@ -418,7 +427,8 @@ pub struct GovernedService {
     keys: ProfileKeys,
     gateway: Gateway,
     directory: PathBuf,
-    writes: Mutex<()>,
+    writes: Arc<Mutex<()>>,
+    processing: processing::ProcessingJobs,
     runtime: Option<ConfiguredRuntime>,
     _lease: fs::File,
 }
@@ -476,7 +486,8 @@ impl GovernedService {
             keys,
             gateway: Gateway::new(),
             directory,
-            writes: Mutex::new(()),
+            writes: Arc::new(Mutex::new(())),
+            processing: processing::ProcessingJobs::default(),
             runtime: None,
             _lease: lease,
         })
@@ -547,6 +558,19 @@ impl GovernedService {
         if let GovernedRelOperation::Recall { query, turn, limit } = operation {
             return self.recall(session, target, &query, &turn, limit, publish);
         }
+        if let GovernedRelOperation::ResumeCapture {
+            import_id,
+            source_identity,
+        } = operation
+        {
+            return self.resume_capture(
+                session,
+                target,
+                &import_id,
+                source_identity.as_ref(),
+                publish,
+            );
+        }
         if matches!(operation, GovernedRelOperation::Verify) {
             return self.verify_registered(session, target, publish);
         }
@@ -564,7 +588,8 @@ impl GovernedService {
                 .map(|id| id.principal.clone())
                 .unwrap_or_else(|| format!("governed:{source_profile}"))
         });
-        let host_write = matches!(operation, Capture { .. } | ChangeSource { .. });
+        let capture = matches!(operation, Capture { .. });
+        let host_write = capture || matches!(operation, ChangeSource { .. });
         if (host_write || legacy.is_some()) && session.host_login.is_none() {
             return Err(denied());
         }
@@ -633,8 +658,28 @@ impl GovernedService {
         let instance = self.instance(session, grants, source_principal.as_deref())?;
         let run = || operation.run(&instance, target.owner, &source_profile, session.phy());
         if write {
-            let _writes = self.writes.lock().map_err(|_| unavailable())?;
-            self.publish(session, &requests, || run().map(publish))?
+            let mut accepted = None;
+            let result = {
+                let _writes = self.writes.lock().map_err(|_| unavailable())?;
+                self.publish(session, &requests, || {
+                    run().map(|value| {
+                        if capture && value["already_completed"].as_bool() == Some(false) {
+                            accepted = value["import_id"].as_str().map(str::to_owned);
+                        }
+                        publish(value)
+                    })
+                })??
+            };
+            if let (Some(import_id), Some(principal)) = (accepted, source_principal.as_deref()) {
+                self.process_accepted_capture(
+                    session,
+                    target,
+                    &import_id,
+                    &source_profile,
+                    principal,
+                );
+            }
+            Ok(result)
         } else {
             let value = run()?;
             self.publish(session, &requests, || publish(value))
@@ -664,17 +709,22 @@ impl GovernedService {
         grants: impl IntoIterator<Item = OwnerGrant>,
         source_principal: Option<&str>,
     ) -> Result<Instance, ProductError> {
+        let principal = source_principal.map(str::to_owned).unwrap_or_else(|| {
+            format!(
+                "governed:{}",
+                Uuid::from_bytes(session.actor.member().as_bytes())
+            )
+        });
+        self.instance_with_principal(&principal, grants)
+    }
+
+    fn instance_with_principal(
+        &self,
+        principal: &str,
+        grants: impl IntoIterator<Item = OwnerGrant>,
+    ) -> Result<Instance, ProductError> {
         let token = Uuid::new_v4().to_string();
-        let binding = HostCredentialBinding::new(
-            source_principal.map(str::to_owned).unwrap_or_else(|| {
-                format!(
-                    "governed:{}",
-                    Uuid::from_bytes(session.actor.member().as_bytes())
-                )
-            }),
-            &token,
-            grants,
-        );
+        let binding = HostCredentialBinding::new(principal, &token, grants);
         let (adapter, _) = TrustedHostAdmission::new([binding]).install(&self.gateway)?;
         adapter.authenticate_request(&token)
     }

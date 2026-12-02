@@ -273,6 +273,25 @@ impl PolicyCatalog {
         self.publication(actor, None, publish)
     }
 
+    /// The trusted local service can continue an already accepted source receipt.
+    /// Its caller binds the exact source namespace and destination before using
+    /// this fence, and acquires its owner lock before entering the callback.
+    pub fn with_registered_processing<T>(
+        &self,
+        recovery: &PolicyActor,
+        owner: RelOwnerId,
+        destination: Option<PhyOwnerId>,
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, PolicyError> {
+        let mut connection = self.connect(OpenFlags::empty())?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let (policy, _) = self.load(&transaction)?;
+        policy.check_registered_processing(recovery, owner, destination)?;
+        let result = publish();
+        drop(transaction);
+        Ok(result)
+    }
+
     fn publication<T>(
         &self,
         actor: &PolicyActor,

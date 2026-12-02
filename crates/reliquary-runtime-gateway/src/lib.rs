@@ -437,7 +437,12 @@ pub struct Instance {
     rel_grants: Arc<BTreeSet<OwnerId>>,
     phy_grants: Arc<BTreeSet<OwnerId>>,
     credential_active: Option<Arc<AtomicBool>>,
+    processing_publication: Option<ProcessingPublicationFence>,
 }
+
+/// Authorize and execute a trusted processing write under its publication fence.
+pub type ProcessingPublicationFence =
+    Arc<dyn Fn(&mut dyn FnMut()) -> Result<(), GatewayError> + Send + Sync>;
 #[cfg(test)]
 mod g4_completed_maintenance;
 #[cfg(test)]

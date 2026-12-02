@@ -46,6 +46,12 @@ The service seals the delivery payload before giving it to the host for durable 
 
 An owner-local restore preserves the role catalog and audit history. The restored catalog gets a fresh session incarnation and records a pending review in a policy revision before publication. It refuses existing sessions and new member sign-ins from both OAuth paths. A trusted local recovery operator can inspect and edit the restored policy and then approve the exact reviewed revision. Stale approval fails. Restored members sign in again after approval.
 
+### Copied-source processing
+
+An attested capture first stages its native import receipt under the current source and PHY grants. After the staging fence is released, the service starts the existing owner processing worker for that import ID. The worker uses the receipt's verified namespace and destination, and rechecks the initiating grants at durable writes. The service retains one job per active REL. Provider work runs outside the policy fence.
+
+At daemon startup, the service can resume an open receipt in the profile's canonical source namespace. The REL must still be bound to a scope and the exact recorded PHY must still be registered and mounted when present. The service uses its owner-local authority for these already accepted receipts and rechecks registration at publication. A prior host-specific namespace is resumed explicitly by its attested host with the original source identity, exact import ID and the Admit Work grant. Unavailable routes or destinations leave the accepted import available for a later resume.
+
 ## Roles and scopes
 
 A role defines a tier, permissions and its available scopes. An assignment grants that role to a member in exactly one of those scopes. Assignments compose across explicit scopes. The profile owner's scoped actions also require assignments. Teams evaluates scope operations without a PHY. A REL request additionally requires the active registered PHY and an explicit link between the requested scope and the registered REL ID. A private PHY request must match the session's registered PHY. The caller applies existing source, owner-session and workflow checks to the authorized operation.

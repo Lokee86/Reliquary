@@ -306,6 +306,7 @@ impl Gateway {
             rel_grants: Arc::new(rel_grants),
             phy_grants: Arc::new(phy_grants),
             credential_active,
+            processing_publication: None,
         })
     }
 

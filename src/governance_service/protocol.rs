@@ -207,6 +207,7 @@ impl GovernedDaemon {
         let (pending, receiver) = mpsc::sync_channel::<GovernanceIpcConnection>(MAX_WORKERS);
         let queue = Mutex::new(receiver);
         thread::scope(|workers| {
+            workers.spawn(|| self.service.resume_registered_imports());
             for _ in 0..MAX_WORKERS {
                 let receiver = &queue;
                 workers.spawn(move || {

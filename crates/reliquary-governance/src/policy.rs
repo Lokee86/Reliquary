@@ -153,6 +153,34 @@ impl Policy {
         self.recovery_review_required
     }
 
+    pub(crate) fn check_registered_processing(
+        &self,
+        actor: &PolicyActor,
+        owner: RelOwnerId,
+        destination: Option<PhyOwnerId>,
+    ) -> Result<(), PolicyError> {
+        self.check_actor(actor)?;
+        if !actor.recovery
+            || self.recovery_review_required
+            || !self.rels.contains(&owner)
+            || !self
+                .scopes
+                .values()
+                .any(|scope| scope.rels.contains(&owner))
+            || destination.is_some_and(|phy| {
+                !self.members.values().any(|member| {
+                    !member.registration.revoked
+                        && member.registration.phy == Some(phy)
+                        && (self.teams_enabled
+                            || member.registration.source == MembershipSource::Standalone)
+                })
+            })
+        {
+            return Err(PolicyError::Denied);
+        }
+        Ok(())
+    }
+
     pub(crate) fn resolve(
         &self,
         identity: &VerifiedIdentity,

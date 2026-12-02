@@ -22,6 +22,58 @@ const ISSUER: &str = "https://login.test";
 const OTHER_ISSUER: &str = "https://standalone.test";
 
 #[test]
+fn service_processing_requires_a_current_rel_scope_and_exact_registered_phy() {
+    let fixture = Fixture::new();
+    fixture.seed(&[], RoleLimit::Permissions(BTreeSet::new()));
+    let recovery = fixture.catalog.trusted_recovery_actor().unwrap();
+    assert!(
+        fixture
+            .catalog
+            .with_registered_processing(&recovery, PROJECT_REL, Some(MEMBER_PHY), || true)
+            .unwrap()
+    );
+    assert!(
+        fixture
+            .catalog
+            .with_registered_processing(
+                &recovery,
+                PROJECT_REL,
+                Some(PhyOwnerId::from_bytes([45; 16])),
+                || unreachable!(),
+            )
+            .is_err()
+    );
+    assert!(
+        fixture
+            .catalog
+            .with_registered_processing(
+                &fixture.owner,
+                PROJECT_REL,
+                Some(MEMBER_PHY),
+                || unreachable!(),
+            )
+            .is_err()
+    );
+    fixture.save(vec![PolicyChange::SetTeamsEnabled(false)]);
+    assert!(fixture.catalog.with_registered_processing(
+        &recovery, PROJECT_REL, Some(MEMBER_PHY), || unreachable!(),
+    ).is_err());
+    assert!(
+        fixture
+            .catalog
+            .with_registered_processing(&recovery, PROJECT_REL, None, || true,)
+            .unwrap()
+    );
+    fixture.save(vec![PolicyChange::WithdrawRel { owner: PROJECT_REL }]);
+    assert!(
+        fixture
+            .catalog
+            .with_registered_processing(&recovery, PROJECT_REL, None, || unreachable!(),)
+            .is_err()
+    );
+}
+
+#[test]
 fn copied_catalog_gates_admission_until_a_new_incarnation_is_reviewed() {
     let fixture = Fixture::new();
     let backup_path = fixture.directory.join("backup.sqlite");
