@@ -34,7 +34,7 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
     let profile = ProfileId::new();
     let owner = MemberId::new();
     let member = MemberId::new();
-    let phy = PhyOwnerId::new();
+    let phy = PhyOwnerId::from_bytes([23; 16]);
     let allowed = ScopeId::new();
     let denied_scope = ScopeId::new();
     let role = RoleId::new();
