@@ -238,6 +238,50 @@ impl GovernedService {
         self.publish(session, &requests, || publish(value))
     }
 
+    pub(super) fn repair_registered<T>(
+        &self,
+        session: &GovernedPhySession,
+        target: GovernedRelTarget,
+        publish: impl FnOnce(Value) -> T,
+    ) -> Result<T, ProductError> {
+        let requests = [target.request(Permission::RepairOwner)];
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        let _writes = self.writes.lock().map_err(|_| unavailable())?;
+        let owner = target.owner;
+        let registration = self
+            .keys
+            .owner_file(owner.as_bytes())
+            .map_err(custody_error)?
+            .filter(|registration| registration.installed)
+            .ok_or_else(locked)?;
+        let key = self
+            .keys
+            .owner_key(registration.header)
+            .map_err(custody_error)?;
+        let mounted = self
+            .gateway
+            .record(owner)
+            .is_ok_and(|(_, kind, mounted)| kind == OwnerKind::Rel && mounted);
+        if mounted {
+            self.gateway.quiesce(owner)?;
+        }
+        let plan = RelWriter::prepare_protected_tail_repair(
+            self.owner_path(owner),
+            registration.header,
+            &key,
+        )?;
+        let changed = plan.is_some();
+        if let Some(plan) = plan {
+            self.publish(session, &requests, || plan.apply())??;
+        }
+        if mounted {
+            self.open_registered(&registration, &key)?;
+        }
+        self.publish(session, &requests, || publish(Value::Bool(changed)))
+    }
+
     fn open_registered(
         &self,
         registration: &OwnerFile,

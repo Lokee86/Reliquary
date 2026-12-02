@@ -203,6 +203,9 @@ pub(super) fn run(args: &[String]) -> Result<Value, ProductError> {
         }
         ("info", [file, scope]) => inspect(&config, file, scope, GovernedRelOperation::Info),
         ("verify", [file, scope]) => inspect(&config, file, scope, GovernedRelOperation::Verify),
+        ("repair-tail", [file, scope]) => {
+            inspect(&config, file, scope, GovernedRelOperation::RepairTail)
+        }
         ("operate", [file, scope, request]) => {
             let request =
                 serde_json::from_str(request).map_err(|_| invalid("invalid governed operation"))?;

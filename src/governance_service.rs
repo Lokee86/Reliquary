@@ -65,6 +65,7 @@ pub struct GovernedSourceIdentity {
 pub enum GovernedRelOperation {
     Info,
     Verify,
+    RepairTail,
     Inspect {
         query: InspectionQuery,
         cursor: Option<InspectionCursor>,
@@ -168,6 +169,7 @@ impl GovernedRelOperation {
         match self {
             Self::Info => vec![Permission::Browse],
             Self::Verify => vec![Permission::VerifyOwner],
+            Self::RepairTail => vec![Permission::RepairOwner],
             Self::Inspect { query, .. } => match query {
                 Memory { .. } | MemoryHistory { .. } => vec![Permission::ReadMemory],
                 Provenance { .. } => {
@@ -385,7 +387,9 @@ impl GovernedRelOperation {
             Self::LiveStatus => encode(instance.live_status(owner, OwnerKind::Rel)?),
 
             Self::Info => encode(instance.rel_info(owner)?),
-            Self::Verify => unreachable!("verification manages the protected file lease"),
+            Self::Verify | Self::RepairTail => {
+                unreachable!("verification manages the protected file lease")
+            }
             Self::Inspect {
                 query,
                 cursor,
@@ -545,6 +549,9 @@ impl GovernedService {
         }
         if matches!(operation, GovernedRelOperation::Verify) {
             return self.verify_registered(session, target, publish);
+        }
+        if matches!(operation, GovernedRelOperation::RepairTail) {
+            return self.repair_registered(session, target, publish);
         }
         use GovernedRelOperation::*;
         let source = operation.source_identity();

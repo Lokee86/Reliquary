@@ -9,6 +9,18 @@ pub struct ProtectedCopyWitness {
     pub digest: [u8; 32],
 }
 
+/// Lease-bound plan for repairing one protected owner tail.
+pub struct PreparedProtectedTailRepair {
+    container: Container,
+    plan: reliquary_container::TailRepairPlan,
+}
+
+impl PreparedProtectedTailRepair {
+    pub fn apply(mut self) -> Result<(), OwnerSessionError> {
+        Ok(self.container.repair_incomplete_tail(self.plan)?)
+    }
+}
+
 impl Drop for RelWriter {
     fn drop(&mut self) {
         if let Some(checkpoint) = &mut self.checkpoint {
@@ -161,6 +173,18 @@ impl RelWriter {
             checkpoint,
             verified_dream_import: None,
         })
+    }
+
+    /// Authenticate the protected stream and plan truncation of a torn append.
+    pub fn prepare_protected_tail_repair(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Option<PreparedProtectedTailRepair>, OwnerSessionError> {
+        let mut container = Container::open_protected_for_repair(path, owner, key)?;
+        Ok(container
+            .plan_tail_repair()?
+            .map(|plan| PreparedProtectedTailRepair { container, plan }))
     }
 
     /// Capture the current logical stream witness under the existing writer lease.
