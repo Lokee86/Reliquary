@@ -56,6 +56,8 @@ For a protected REL, `Rel::protected_info` reads the owner, governing profile an
 
 `GovernanceIpcEndpoint::for_profile` derives the native control address from an existing trusted profile directory and its expected profile ID. Desktop clients bind a `CompanionOAuthLoopback` before requesting sign-in. The listener receives the provider's code and state for completion by the service. [Profile governance](architecture/governance.md)
 
+The local service operator uses `GovernedService::backup_profile` and `GovernedService::restore_profile` for create-only profile recovery. Inspect the pending policy with `restored_profile_policy` and approve its revision with `review_restored_profile`. [Protected profile backup](architecture/storage.md#protected-profile-backup)
+
 ## API families
 
 | Family | Root entry points | Contract |

@@ -21,6 +21,50 @@ const EDITOR: RoleId = RoleId::from_bytes([13; 16]);
 const ISSUER: &str = "https://login.test";
 const OTHER_ISSUER: &str = "https://standalone.test";
 
+#[test]
+fn copied_catalog_gates_admission_until_a_new_incarnation_is_reviewed() {
+    let fixture = Fixture::new();
+    let backup_path = fixture.directory.join("backup.sqlite");
+    let revision = fixture.catalog.backup_to(&backup_path).unwrap();
+    assert!(fixture.catalog.backup_to(&backup_path).is_err());
+    let restored = PolicyCatalog::open(&backup_path, PROFILE).unwrap();
+    let recovery = restored.trusted_recovery_actor().unwrap();
+    let gate = PolicyMutation {
+        request_id: RequestId::new(),
+        expected_revision: revision,
+        changes: vec![PolicyChange::SetRecoveryReview(true)],
+    };
+    assert!(matches!(
+        restored.apply(&fixture.owner, &gate),
+        Err(PolicyError::Denied)
+    ));
+    let pending = restored.apply(&recovery, &gate).unwrap().revision;
+    assert!(matches!(
+        restored.resolve_identity(&claims("owner"), None),
+        Err(PolicyError::Denied)
+    ));
+    assert!(matches!(
+        restored.resolve_teams_identity(&claims("owner"), None),
+        Err(PolicyError::Denied)
+    ));
+    let recovery = restored.trusted_recovery_actor().unwrap();
+    assert!(
+        restored
+            .snapshot(&recovery)
+            .unwrap()
+            .recovery_review_required
+    );
+    let approve = PolicyMutation {
+        request_id: RequestId::new(),
+        expected_revision: pending,
+        changes: vec![PolicyChange::SetRecoveryReview(false)],
+    };
+    restored.apply(&recovery, &approve).unwrap();
+    assert!(restored.session_revision(&fixture.owner).is_err());
+    assert!(restored.resolve_identity(&claims("owner"), None).is_ok());
+    assert!(fixture.catalog.session_revision(&fixture.owner).is_ok());
+}
+
 struct Fixture {
     directory: PathBuf,
     catalog: PolicyCatalog,

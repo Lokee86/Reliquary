@@ -19,6 +19,7 @@ use std::{
 use zeroize::Zeroizing;
 
 mod owner_files;
+mod profile_backup;
 pub(crate) use owner_files::OwnerFile;
 
 pub(crate) const CATALOG_NAME: &str = "protected-keys.sqlite3";

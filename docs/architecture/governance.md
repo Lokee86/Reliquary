@@ -32,6 +32,10 @@ The profile service listens on a local Windows named pipe or a Unix socket deriv
 
 Each connection exchanges one length-prefixed JSON request and response, with a 1 MiB limit per frame. The service checks login and operation grants independently of the operating-system peer check.
 
+### Restored policy review
+
+An owner-local restore preserves the role catalog and audit history. The restored catalog gets a fresh session incarnation and records a pending review in a policy revision before publication. It refuses existing sessions and new member sign-ins from both OAuth paths. A trusted local recovery operator can inspect and edit the restored policy and then approve the exact reviewed revision. Stale approval fails. Restored members sign in again after approval.
+
 ## Roles and scopes
 
 A role defines a tier, permissions and its available scopes. An assignment grants that role to a member in exactly one of those scopes. Assignments compose across explicit scopes. The profile owner's scoped actions also require assignments. Teams evaluates scope operations without a PHY. A REL request additionally requires the active registered PHY and an explicit link between the requested scope and the registered REL ID. A private PHY request must match the session's registered PHY. The caller applies existing source, owner-session and workflow checks to the authorized operation.

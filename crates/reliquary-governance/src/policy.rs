@@ -6,6 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Policy {
     profile: ProfileId,
+    #[serde(default)]
+    incarnation: [u8; 16],
+    #[serde(default)]
+    recovery_review_required: bool,
     owner: MemberId,
     trusted_issuers: BTreeSet<String>,
     teams_enabled: bool,
@@ -109,6 +113,8 @@ impl Policy {
         }
         let mut policy = Self {
             profile: config.id,
+            incarnation: uuid::Uuid::new_v4().into_bytes(),
+            recovery_review_required: false,
             owner: config.owner,
             trusted_issuers: config.trusted_issuers,
             teams_enabled: config.teams_enabled,
@@ -139,6 +145,14 @@ impl Policy {
         self.owner
     }
 
+    pub(crate) fn incarnation(&self) -> [u8; 16] {
+        self.incarnation
+    }
+
+    pub(crate) fn recovery_review_required(&self) -> bool {
+        self.recovery_review_required
+    }
+
     pub(crate) fn resolve(
         &self,
         identity: &VerifiedIdentity,
@@ -155,6 +169,7 @@ impl Policy {
         };
         let actor = PolicyActor {
             profile: self.profile,
+            incarnation: self.incarnation,
             member,
             phy,
             epoch: data.epoch,
@@ -167,11 +182,14 @@ impl Policy {
     }
 
     pub(crate) fn check_actor(&self, actor: &PolicyActor) -> Result<(), PolicyError> {
-        if actor.profile != self.profile {
+        if actor.profile != self.profile || actor.incarnation != self.incarnation {
             return Err(PolicyError::Denied);
         }
         if actor.recovery {
             return self.require_owner(actor);
+        }
+        if self.recovery_review_required {
+            return Err(PolicyError::Denied);
         }
         let data = self.members.get(&actor.member).ok_or(PolicyError::Denied)?;
         let registration = &data.registration;
@@ -268,6 +286,7 @@ impl Policy {
             owner: self.owner,
             teams_enabled: self.teams_enabled,
             fine_grained_reads: self.fine_grained_reads,
+            recovery_review_required: self.recovery_review_required,
             members: self
                 .members
                 .iter()
@@ -641,6 +660,9 @@ impl Policy {
         let mut audit = Vec::with_capacity(changes.len());
         let mut checks = Vec::new();
         for change in changes {
+            if !actor.recovery && matches!(change, PolicyChange::SetRecoveryReview(_)) {
+                return Err(PolicyError::Denied);
+            }
             if let Some(check) = self.delegation_check(actor, change)? {
                 self.check_delegation(actor, &check)?;
                 checks.push(check);
@@ -1042,6 +1064,17 @@ impl Policy {
                 self.fine_grained_reads = *enabled;
                 audit.scopes.extend(self.scopes.keys());
                 ChangeKind::SetFineGrainedReads
+            }
+            PolicyChange::SetRecoveryReview(required) => {
+                if !required && !self.recovery_review_required {
+                    return Err(PolicyError::Invalid("no restored policy needs review"));
+                }
+                if *required {
+                    self.incarnation = uuid::Uuid::new_v4().into_bytes();
+                }
+                self.recovery_review_required = *required;
+                audit.scopes.extend(self.scopes.keys());
+                ChangeKind::SetRecoveryReview
             }
         };
         Ok(audit)

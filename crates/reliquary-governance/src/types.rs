@@ -106,6 +106,7 @@ pub struct ProfileConfig {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PolicyActor {
     pub(crate) profile: ProfileId,
+    pub(crate) incarnation: [u8; 16],
     pub(crate) member: MemberId,
     pub(crate) phy: Option<PhyOwnerId>,
     pub(crate) epoch: u64,
@@ -371,6 +372,7 @@ pub enum PolicyChange {
     },
     SetTeamsEnabled(bool),
     SetFineGrainedReads(bool),
+    SetRecoveryReview(bool),
 }
 
 /// An ordered, atomic policy save. Retries carry the original revision and arguments.
@@ -404,6 +406,7 @@ pub enum ChangeKind {
     SetDelegation,
     SetTeamsEnabled,
     SetFineGrainedReads,
+    SetRecoveryReview,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -426,12 +429,13 @@ pub struct AuditReceipt {
     pub changes: Vec<AuditedChange>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct PolicySnapshot {
     pub revision: PolicyRevision,
     pub owner: MemberId,
     pub teams_enabled: bool,
     pub fine_grained_reads: bool,
+    pub recovery_review_required: bool,
     pub members: BTreeMap<MemberId, MemberRegistration>,
     pub rels: BTreeSet<RelOwnerId>,
     pub scopes: BTreeMap<ScopeId, ScopeDefinition>,

@@ -23,6 +23,7 @@ use std::{
 };
 use uuid::Uuid;
 
+mod backup;
 mod protocol;
 mod recall;
 mod storage;

@@ -12,7 +12,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const APPLICATION_ID: i64 = i64::from_be_bytes(*b"\0\0\0\0RLGP");
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
+const PREVIOUS_SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
@@ -39,6 +40,8 @@ pub enum PolicyError {
     Store(#[from] rusqlite::Error),
     #[error("could not encode or decode the policy record")]
     Record(#[from] serde_json::Error),
+    #[error("could not write the policy backup")]
+    BackupIo(#[from] std::io::Error),
 }
 
 /// An opaque catalog handle for a trusted process. All handles for a profile
@@ -125,6 +128,44 @@ impl PolicyCatalog {
         self.read(|_, revision| Ok(revision))
     }
 
+    /// Write and verify a consistent SQLite snapshot at a new local path.
+    /// The caller must keep the destination in trusted custody.
+    pub fn backup_to(&self, destination: &Path) -> Result<PolicyRevision, PolicyError> {
+        let connection = self.connect(OpenFlags::empty())?;
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(destination)?;
+        let result = (|| {
+            let path = destination
+                .to_str()
+                .ok_or(PolicyError::Invalid("invalid backup path"))?;
+            connection.execute("VACUUM INTO ?1", [path])?;
+            file.sync_all()?;
+            self.verify_backup(destination)
+        })();
+        if result.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(destination);
+        }
+        result
+    }
+
+    /// Verify an independently selected policy backup and its expected profile.
+    pub fn verify_backup(&self, candidate: &Path) -> Result<PolicyRevision, PolicyError> {
+        let connection = Connection::open_with_flags(candidate, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        connection.pragma_update(None, "trusted_schema", false)?;
+        let (_, revision) = self.load(&connection)?;
+        let integrity: String =
+            connection.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        if integrity != "ok" {
+            return Err(PolicyError::Invalid(
+                "policy backup failed integrity verification",
+            ));
+        }
+        Ok(revision)
+    }
+
     /// Admit a verified member for Teams operations or bind that member to the
     /// explicitly selected registered PHY.
     pub fn resolve_identity(
@@ -166,6 +207,7 @@ impl PolicyCatalog {
         self.read(|policy, _| {
             Ok(PolicyActor {
                 profile: self.profile,
+                incarnation: policy.incarnation(),
                 member: policy.owner(),
                 phy: None,
                 epoch: 0,
@@ -321,6 +363,9 @@ impl PolicyCatalog {
             .and_then(|value| value.checked_add(1))
             .ok_or(PolicyError::RevisionExhausted)?;
         let (changes, delegation_checks) = policy.apply_changes(actor, &mutation.changes)?;
+        if policy.recovery_review_required() {
+            transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         let receipt = AuditReceipt {
             request_id: mutation.request_id,
             profile: self.profile,
@@ -450,7 +495,9 @@ impl PolicyCatalog {
         let application_id: i64 =
             connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if application_id != APPLICATION_ID || version != SCHEMA_VERSION {
+        if application_id != APPLICATION_ID
+            || !matches!(version, PREVIOUS_SCHEMA_VERSION | SCHEMA_VERSION)
+        {
             return Err(PolicyError::UnsupportedSchema);
         }
         let (revision, state): (i64, Vec<u8>) = connection.query_row(
@@ -459,6 +506,9 @@ impl PolicyCatalog {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
         let policy: Policy = serde_json::from_slice(&state)?;
+        if version == PREVIOUS_SCHEMA_VERSION && policy.recovery_review_required() {
+            return Err(PolicyError::UnsupportedSchema);
+        }
         let revision = u64::try_from(revision).map_err(|_| PolicyError::UnsupportedSchema)?;
         Ok((policy, PolicyRevision(revision)))
     }
