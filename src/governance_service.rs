@@ -26,16 +26,15 @@ use std::{
 use uuid::Uuid;
 
 mod backup;
-#[allow(
-    dead_code,
-    reason = "local transport integration follows the scoped Context controller"
-)]
 mod context;
 mod protocol;
 mod recall;
 mod storage;
 
-pub use protocol::{GovernedClient, GovernedClientSession, GovernedDaemon};
+pub use protocol::{
+    GovernedClient, GovernedClientSession, GovernedContextId, GovernedContextOperation,
+    GovernedDaemon,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct GovernedRelTarget {

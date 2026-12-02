@@ -289,6 +289,8 @@ A trusted launcher opens a `GovernedService` with the profile catalog and servic
 
 Direct inspection, Memory and Pin edits, ranked recall, and copied-source operations use the current exact grant. Ranked recall uses the active PHY and authorized parents in the active REL's topology. Ordinary retrieval preview has no delivery credit. A host submits a turn's copied source through verified hosted admission. The saved host binding preserves source namespace and receipts when the REL was converted. [Profile governance](architecture/governance.md)
 
+Hosted chat uses `GovernedClient::begin_memory_context` and the typed Context operations on a service-issued turn. The service applies the registered PHY, scoped sources, and exact follow-up access. Freshness can be awarded when the trusted host confirms consumption of the exact prepared operation. [Profile governance](architecture/governance.md)
+
 ## Related docs
 
 - [Operator workflow](operator-workflow.md)

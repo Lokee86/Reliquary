@@ -11,6 +11,10 @@ use serde::de::DeserializeOwned;
 use std::{collections::HashMap, sync::mpsc, thread};
 use zeroize::Zeroizing;
 
+mod context;
+use context::ContextSlot;
+pub use context::{GovernedContextId, GovernedContextOperation};
+
 const MAX_SESSIONS: usize = 4096;
 const MAX_WORKERS: usize = 8;
 
@@ -28,6 +32,17 @@ enum Request {
     },
     Check {
         token: String,
+    },
+    BeginContext {
+        token: String,
+        target: GovernedRelTarget,
+        conversation: String,
+        turn: String,
+    },
+    Context {
+        token: String,
+        id: GovernedContextId,
+        operation: GovernedContextOperation,
     },
     Operate {
         token: String,
@@ -65,6 +80,7 @@ pub struct GovernedDaemon {
     service: GovernedService,
     oauth: Option<CompanionOAuth>,
     sessions: Mutex<HashMap<[u8; 32], GovernedPhySession>>,
+    turns: Mutex<HashMap<GovernedContextId, ContextSlot>>,
 }
 
 impl GovernedService {
@@ -177,6 +193,7 @@ impl GovernedDaemon {
             service,
             oauth: None,
             sessions: Mutex::new(HashMap::new()),
+            turns: Mutex::new(HashMap::new()),
         }
     }
 
@@ -248,18 +265,29 @@ impl GovernedDaemon {
                 self.register(self.service.admit_standalone(&identity)?)
             }
             Request::Check { token } => {
-                let session = self.session(Zeroizing::new(token))?;
+                let session = self.session(&Zeroizing::new(token))?;
                 self.service
                     .catalog
                     .with_admitted_publication(&session.actor, |revision| encode(revision.0))
                     .map_err(policy_error)?
             }
+            Request::BeginContext {
+                token,
+                target,
+                conversation,
+                turn,
+            } => self.begin_memory_context(&Zeroizing::new(token), target, &conversation, &turn),
+            Request::Context {
+                token,
+                id,
+                operation,
+            } => self.memory_context(&Zeroizing::new(token), id, operation),
             Request::Operate {
                 token,
                 target,
                 operation,
             } => {
-                let session = self.session(Zeroizing::new(token))?;
+                let session = self.session(&Zeroizing::new(token))?;
                 // The operation places the response in this request's outbox
                 // as part of its final authorization.
                 let mut reply = None;
@@ -298,7 +326,7 @@ impl GovernedDaemon {
             .map_err(policy_error)?
     }
 
-    fn session(&self, token: Zeroizing<String>) -> Result<GovernedPhySession, ProductError> {
+    fn session(&self, token: &str) -> Result<GovernedPhySession, ProductError> {
         if token.len() != 64 {
             return Err(denied());
         }

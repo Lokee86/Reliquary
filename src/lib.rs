@@ -43,8 +43,9 @@ pub use governance_oauth::{
     CompanionOAuthCallback, CompanionOAuthError, CompanionOAuthLoopback, CompanionOAuthStart,
 };
 pub use governance_service::{
-    GovernedClient, GovernedClientSession, GovernedDaemon, GovernedRelOperation, GovernedRelTarget,
-    GovernedService, GovernedSourceIdentity,
+    GovernedClient, GovernedClientSession, GovernedContextId, GovernedContextOperation,
+    GovernedDaemon, GovernedRelOperation, GovernedRelTarget, GovernedService,
+    GovernedSourceIdentity,
 };
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
