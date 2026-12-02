@@ -118,6 +118,8 @@ Scoped ordinary recall ranks settled PHY Memories, current verified PHY Observat
 
 Governed turns use the same Context controller through their profile service. The service binds the controller to the attested host session, active PHY and individually permitted REL owners. It rechecks policy before releasing a projection or accepting a delivery receipt. [Governed memory context](architecture/governance.md#governed-memory-context)
 
+A governed delivery operation retains its `stable_id` and `payload_digest`. The profile service seals its payload for host storage. Keep that payload opaque and return the operation unchanged when reconciling a confirmed delivery. [Governed memory context](architecture/governance.md#governed-memory-context)
+
 ## Checked user-origin Memory mutations
 
 These mutations require a mounted REL `Instance` with `ManageRel`. The caller first obtains an `InspectionCut`; a cut binds the owner and history generation plus the current Archive, Memory, Perception, Relationship, Graph, and Community versions. A new request must match the current cut at publication. Request identity is derived from the operation, authenticated principal, and caller request ID; its receipt is recorded in the specific owner history. Exact retries replay where the operation supports replay. Reusing an ID with changed evidence or a stale cut is rejected according to that operation's contract.

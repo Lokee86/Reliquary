@@ -40,6 +40,8 @@ The host offers the exact checked projections for delivery and confirms their co
 
 When a host resumes a turn, it can reconcile an operation from its durable confirmed delivery history. The Context controller checks the operation's original conversation, turn, REL and content digest against the new admitted turn and its current source grants.
 
+The service seals the delivery payload before giving it to the host for durable status tracking. The sealed payload authenticates the governing profile, primary REL, scope, data key ID and the existing operation identifier and digest. Identical preparations for the same proof produce the same opaque bytes. The service opens retained proofs under its current authorization before recovering their evidence.
+
 ### Restored policy review
 
 An owner-local restore preserves the role catalog and audit history. The restored catalog gets a fresh session incarnation and records a pending review in a policy revision before publication. It refuses existing sessions and new member sign-ins from both OAuth paths. A trusted local recovery operator can inspect and edit the restored policy and then approve the exact reviewed revision. Stale approval fails. Restored members sign in again after approval.

@@ -145,7 +145,41 @@ fn context_requires_host_confirmation_and_current_source_grants() {
             .is_err()
     );
 
+    let source = b"protected Context source text";
+    let operation = MemoryDeliveryOperation {
+        stable_id: format!("agentic-use-{}", "e".repeat(64)),
+        payload_digest: ring::digest::digest(&ring::digest::SHA256, source)
+            .as_ref()
+            .try_into()
+            .unwrap(),
+        payload: source.to_vec(),
+    };
+    let sealed = context.seal_delivery(&service, operation.clone()).unwrap();
+    assert_eq!(sealed.stable_id, operation.stable_id);
+    assert_eq!(sealed.payload_digest, operation.payload_digest);
+    assert_eq!(
+        context.seal_delivery(&service, operation.clone()).unwrap(),
+        sealed
+    );
+    assert!(
+        !sealed
+            .payload
+            .windows(source.len())
+            .any(|part| part == source)
+    );
+    assert_eq!(
+        context.open_delivery(&service, sealed.clone()).unwrap(),
+        operation
+    );
+    let mut foreign_digest = sealed.clone();
+    foreign_digest.payload_digest[0] ^= 1;
+    assert!(context.open_delivery(&service, foreign_digest).is_err());
+    let mut tampered = sealed.clone();
+    *tampered.payload.last_mut().unwrap() ^= 1;
+    assert!(context.open_delivery(&service, tampered).is_err());
+
     save(vec![PolicyChange::SetFineGrainedReads(true)]);
+    assert!(context.open_delivery(&service, sealed).is_err());
     assert!(
         context
             .has_exact_tools(&service, |_| unreachable!())

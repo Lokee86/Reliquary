@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod seal;
 #[cfg(test)]
 mod tests;
 
@@ -28,6 +29,7 @@ type HostStatuses = BTreeMap<String, MemoryDeliveryStatus>;
 
 pub(super) struct GovernedContextTurn {
     session: GovernedPhySession,
+    active: GovernedRelTarget,
     requests: Vec<AccessRequest>,
     capture: Option<AccessRequest>,
     core: MemoryContextTurn,
@@ -104,6 +106,7 @@ impl GovernedService {
         )?;
         self.publish(session, &scope.requests, || GovernedContextTurn {
             session: session.clone(),
+            active,
             requests: scope.requests.clone(),
             capture,
             core,
@@ -146,7 +149,8 @@ impl GovernedContextTurn {
             if locator.delivery_id != operation.stable_id {
                 return Err(invalid_delivery());
             }
-            let status = MemoryDeliveryStatus::Confirmed(operation.clone());
+            let status =
+                MemoryDeliveryStatus::Confirmed(self.open_delivery(service, operation.clone())?);
             if statuses
                 .insert(locator.delivery_id.clone(), status.clone())
                 .is_some_and(|old| old != status)
@@ -207,9 +211,10 @@ impl GovernedContextTurn {
             .core
             .prepare_delivery(projections, &self.router)?
             .operation;
+        let sealed = self.seal_delivery(service, delivery.clone())?;
         service.publish(&self.session, &self.requests, || {
-            self.pending = Some(delivery.clone());
-            publish(delivery)
+            self.pending = Some(delivery);
+            publish(sealed)
         })
     }
 
@@ -258,10 +263,11 @@ impl GovernedContextTurn {
         {
             return Err(invalid_delivery());
         }
+        let opened = self.open_delivery(service, operation.clone())?;
         self.resolve_status(
             service,
             receipt,
-            MemoryDeliveryStatus::Confirmed(operation.clone()),
+            MemoryDeliveryStatus::Confirmed(opened),
             publish,
         )
     }

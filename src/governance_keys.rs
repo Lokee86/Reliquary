@@ -284,6 +284,22 @@ impl ProfileKeys {
         &self,
         owner: ProtectedOwner,
     ) -> Result<ProtectionKey, KeyCustodyError> {
+        self.owner_data_key(owner)
+            .map(|key| ProtectionKey::from_bytes(*key))
+    }
+
+    pub(crate) fn context_delivery_key(
+        &self,
+        owner: ProtectedOwner,
+    ) -> Result<SecretKey, KeyCustodyError> {
+        let owner_key = self.owner_data_key(owner)?;
+        Ok(Zeroizing::new(blake3::derive_key(
+            "Reliquary protected REL Context delivery version 1",
+            owner_key.as_ref(),
+        )))
+    }
+
+    fn owner_data_key(&self, owner: ProtectedOwner) -> Result<SecretKey, KeyCustodyError> {
         if owner.profile_id != self.profile {
             return Err(KeyCustodyError::ProfileMismatch);
         }
@@ -299,12 +315,11 @@ impl ProfileKeys {
             .optional()?
             .ok_or(KeyCustodyError::OwnerKeyMissing)?;
         let wrapping = self.wrapping_key(active)?;
-        let key = unseal(
+        unseal(
             &wrapping,
             &owner_binding(owner, active.bundle.wrapping_id),
             &wrapped,
-        )?;
-        Ok(ProtectionKey::from_bytes(*key))
+        )
     }
 
     pub(crate) fn recovery_bundle(&self) -> Result<RecoveryBundle, KeyCustodyError> {
