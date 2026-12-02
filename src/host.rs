@@ -232,6 +232,43 @@ impl Gateway {
         Ok(id)
     }
 
+    pub(crate) fn mount_protected_rel(
+        &self,
+        path: &Path,
+        owner: reliquary_owner_session::ProtectedOwner,
+        key: &reliquary_owner_session::ProtectionKey,
+    ) -> Result<OwnerId, ProductError> {
+        let mut mounted = self.mounted.lock().map_err(|_| {
+            ProductError::new(
+                ProductErrorKind::Unavailable,
+                "mounted owner registry is unavailable",
+            )
+        })?;
+        let id: OwnerId = OwnerId::from_bytes(owner.owner_id);
+        if let Some(record) = mounted.get(&id).filter(|record| record.mounted) {
+            if record.path != path || record.kind != OwnerKind::Rel {
+                return Err(ProductError::new(
+                    ProductErrorKind::Conflict,
+                    "owner has a different active mount",
+                ));
+            }
+            return Ok(id);
+        }
+        let prepared = runtime::Gateway::prepare_protected_rel_mount(path, owner, key)?;
+        self.inner.install_owner_mount(prepared)?;
+        mounted.insert(
+            id,
+            MountedOwnerRecord {
+                path: path.to_path_buf(),
+                kind: OwnerKind::Rel,
+                writable: true,
+                shared_phy: false,
+                mounted: true,
+            },
+        );
+        Ok(id)
+    }
+
     pub(crate) fn quiesce(&self, owner: OwnerId) -> Result<(), ProductError> {
         self.quiesce_mount(owner, None)
     }

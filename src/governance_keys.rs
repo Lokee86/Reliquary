@@ -18,6 +18,9 @@ use std::{
 };
 use zeroize::Zeroizing;
 
+mod owner_files;
+pub(crate) use owner_files::OwnerFile;
+
 pub(crate) const CATALOG_NAME: &str = "protected-keys.sqlite3";
 const APPLICATION_ID: i32 = 0x524c_4b31;
 const FORMAT_VERSION: i32 = 1;
@@ -48,6 +51,13 @@ const SCHEMA: &str = "
         key_id BLOB PRIMARY KEY CHECK (length(key_id) = 16),
         owner_id BLOB NOT NULL CHECK (length(owner_id) = 16),
         wrapped BLOB NOT NULL CHECK (length(wrapped) = 72)
+    ) STRICT;
+    CREATE TABLE owner_file (
+        owner_id BLOB PRIMARY KEY CHECK (length(owner_id) = 16),
+        key_id BLOB UNIQUE NOT NULL REFERENCES owner_key (key_id),
+        witness BLOB,
+        installed INTEGER NOT NULL CHECK (installed IN (0, 1)),
+        CHECK (installed = 0 OR witness IS NOT NULL)
     ) STRICT;
 ";
 
@@ -729,4 +739,4 @@ fn unseal(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

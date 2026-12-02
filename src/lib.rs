@@ -6,8 +6,9 @@
 mod configuration;
 mod configured_runtime;
 mod error;
-#[allow(dead_code, reason = "service integration lands after key custody")]
+mod governance_handoff;
 mod governance_keys;
+mod governance_service;
 mod host;
 mod maintenance;
 mod management;
@@ -31,6 +32,11 @@ pub use configured_runtime::{
     SwitchboardEmbeddingMode, VectorNormalization,
 };
 pub use error::{ProductError, ProductErrorKind};
+pub use governance_handoff::{
+    GovernedHostAdmission, GovernedPhySession, HostHandoffChallenge, HostHandoffKey,
+    SignedHostHandoff,
+};
+pub use governance_service::{GovernedRelOperation, GovernedRelTarget, GovernedService};
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
     HostAdmissionControl, HostCredentialBinding, Instance, OwnerGrant, PhyPerceptionWorker,
@@ -53,6 +59,7 @@ pub use processing_control::{
     SourceProcessingControls, SourceProcessingDisposition, SourceProcessingOutcome,
     SourceProcessingProgress, SourceProcessingReceipt, SourceProcessingRequest,
 };
+pub use reliquary_governance::{ProfileId as GovernanceProfileId, ScopeId as GovernanceScopeId};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use reliquary_switchboard::test_support;

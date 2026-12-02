@@ -243,6 +243,7 @@
       "id": "reliquary-memory",
       "layer": "public-product",
       "depends_on": [
+        "reliquary-governance",
         "reliquary-application",
         "reliquary-runtime-gateway",
         "reliquary-owner-session",

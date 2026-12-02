@@ -10,7 +10,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct TestKeyStore {
+pub(crate) struct TestKeyStore {
     keys: Mutex<BTreeMap<(Id, Id), SecretKey>>,
     unavailable: AtomicBool,
     reject_delete: AtomicBool,

@@ -41,6 +41,7 @@ profile-diagnostics = ["reliquary-runtime-gateway/profile-diagnostics"]
 test-support = ["reliquary-switchboard/test-support"]
 
 [dependencies]
+reliquary-governance = { path = "crates/reliquary-governance" }
 reliquary-application = { path = "crates/reliquary-application" }
 reliquary-runtime-gateway = { path = "crates/reliquary-runtime-gateway" }
 reliquary-owner-session = { path = "crates/reliquary-owner-session" }

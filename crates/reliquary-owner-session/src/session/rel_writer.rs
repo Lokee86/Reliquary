@@ -163,6 +163,17 @@ impl RelWriter {
         })
     }
 
+    /// Capture the current logical stream witness under the existing writer lease.
+    pub fn protected_source_witness(&self) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        self.session.ensure_write_certain()?;
+        let (source, _) = self.container.capture_checkpoint(None)?;
+        Ok(ProtectedCopyWitness {
+            owner_id: source.owner_id,
+            logical_extent: source.covered_end,
+            digest: source.digest,
+        })
+    }
+
     /// Seal an exact logical copy while the current owner is write leased.
     /// The service selects the destination only after verifying this witness.
     pub fn write_protected_copy(
@@ -171,15 +182,11 @@ impl RelWriter {
         owner: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
-        self.session.ensure_write_certain()?;
-        let (source, _) = self.container.capture_checkpoint(None)?;
+        let source = self.protected_source_witness()?;
         self.container
             .copy_to_protected(destination.as_ref(), owner, key)?;
         let witness = Self::verify_protected_copy(destination, owner, key)?;
-        if witness.owner_id != source.owner_id
-            || witness.logical_extent != source.covered_end
-            || witness.digest != source.digest
-        {
+        if witness != source {
             return Err(OwnerSessionError::Record(
                 "protected conversion changed the logical owner stream".into(),
             ));

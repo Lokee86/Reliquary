@@ -3399,6 +3399,7 @@ dependencies = [
  "reliquary-entity-resolution",
  "reliquary-freshness",
  "reliquary-freshness-store",
+ "reliquary-governance",
  "reliquary-graph",
  "reliquary-insomnia",
  "reliquary-insomnia-store",

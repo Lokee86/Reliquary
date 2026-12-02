@@ -3339,6 +3339,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "reliquary-governance"
+version = "0.2.3"
+dependencies = [
+ "blake3",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "reliquary-graph"
 version = "0.1.0"
 dependencies = [
@@ -3385,6 +3397,7 @@ dependencies = [
  "reliquary-entity-resolution",
  "reliquary-freshness",
  "reliquary-freshness-store",
+ "reliquary-governance",
  "reliquary-graph",
  "reliquary-insomnia",
  "reliquary-insomnia-store",
@@ -4592,6 +4605,7 @@ checksum = "97277d36b9c3ace13e58fa6e753f8b0bbbf302a18dd193240d70f9e29681059a"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
+ "serde_core",
  "wasm-bindgen",
  "zerocopy",
 ]

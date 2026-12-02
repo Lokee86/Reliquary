@@ -38,6 +38,12 @@ Use `PolicyCatalog::apply` with the actor, expected revision, request ID and typ
 
 Admission uses `authorize` to check all required resources against one revision. `with_authorized_publication` rechecks the complete request while holding the same SQLite immediate transaction reservation used by policy saves, including across local processes. Its synchronous callback receives the current revision and performs the final durable write or queues the authorized disclosure before releasing the fence. Compare the captured admission revision in the callback when a capability requires an exact revision. For a liveness notice or a previously authorized collection, `with_admitted_publication` checks the actor under the same fence. A collection callback must compare the current revision with the revision used to authorize its contents before queueing the response. Acquire owner or outbox locks before the profile fence. Complete model calls, network work and preparation before entering it. Callbacks must avoid catalog reentry and deferred publication. A busy or unreadable catalog prevents authorization.
 
+## Service admission and protected owners
+
+The governing service accepts a signed one-use handoff from a configured host and confirms the current actor, Teams state and PHY registration in the shared policy catalog. Protected owner operations use the service that issued the session. Each operation binds its scope and exact permission before opening the owner. The service rechecks policy at the write and response boundary.
+
+The profile directory contains protected RELs, a wrapped-key and owner registration catalog, and a private custody directory. To convert an existing REL, the operator quiesces it and stages its plaintext file in custody. Enrollment records the source witness before writing a verified encrypted copy. A restart can finish enrollment from the staged ciphertext when it matches the recorded witness. Normal service requests use the registered protected copy only. A file with missing or invalid registration stays locked. Running services hold an exclusive profile directory lease.
+
 ## Related docs
 
 - [Gateway and host lifecycle](gateway.md)

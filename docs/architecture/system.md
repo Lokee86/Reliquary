@@ -63,6 +63,8 @@ The native Freshness store uses SHA-256 to bind retained authority bytes. The of
 
 Add persistent record behavior to the owning store and expose it through a narrow owner-session operation. Add a new product workflow in Application when it combines owners or defines publication policy. Add semantic capabilities as proposal/decision owners; keep provider selection in Switchboard and external host lifecycle in Gateway. Update the DAG and focused owner page whenever package ownership or call direction changes.
 
+Governed RELs use an authorized service that owns the protected mounts and checks the shared governance profile. [Profile governance](governance.md)
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)
