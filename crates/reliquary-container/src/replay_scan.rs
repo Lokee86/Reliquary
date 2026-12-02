@@ -5,6 +5,9 @@ use super::{Container, ContainerError, FrameScan, ObjectRef, PhysicalClock, Phys
 // Covers the physical publication header and a nested owner's record marker.
 pub(super) const REPLAY_PREFIX_BYTES: usize = 64;
 const MAX_DIRECTORY_ENTRIES: u64 = 32 * 1024;
+// Bound the full index on replay. Larger histories retain the existing
+// sparse directory for costly skips.
+const MAX_COMPLETE_DIRECTORY_ENTRIES: usize = 16 * 1024 * 1024 / size_of::<ReplayEntry>();
 
 pub(super) struct ReplayEntry {
     pub(super) object: ObjectRef,
@@ -15,6 +18,7 @@ pub(super) struct ReplayEntry {
 pub(super) struct ReplayDirectory {
     extent: u64,
     complete: bool,
+    index_all: bool,
     max_length: u64,
     min_length: u64,
     entries: Vec<ReplayEntry>,
@@ -25,6 +29,7 @@ impl ReplayDirectory {
         Self {
             extent,
             complete,
+            index_all: complete,
             max_length: 0,
             // Index the expensive skips. Small adjacent records share a read
             // buffer. The byte threshold bounds the directory on any input.
@@ -35,11 +40,25 @@ impl ReplayDirectory {
 
     pub(super) fn record(&mut self, object: ObjectRef, bytes: &[u8]) {
         self.max_length = self.max_length.max(object.length);
-        if object.length >= self.min_length {
-            self.entries.push(ReplayEntry {
-                object,
-                prefix: bytes[..REPLAY_PREFIX_BYTES].try_into().unwrap(),
-            });
+        if self.index_all && self.entries.len() == MAX_COMPLETE_DIRECTORY_ENTRIES {
+            self.index_all = false;
+            self.entries
+                .retain(|entry| entry.object.length >= self.min_length);
+            self.entries.shrink_to_fit();
+        }
+        if self.index_all || object.length >= self.min_length {
+            // The final growth must stay within the complete index budget.
+            let len = self.entries.len();
+            if self.index_all
+                && len == self.entries.capacity()
+                && len > MAX_COMPLETE_DIRECTORY_ENTRIES / 2
+            {
+                self.entries
+                    .reserve_exact(MAX_COMPLETE_DIRECTORY_ENTRIES - len);
+            }
+            let mut prefix = [0; REPLAY_PREFIX_BYTES];
+            prefix[..bytes.len()].copy_from_slice(bytes);
+            self.entries.push(ReplayEntry { object, prefix });
         }
     }
 }
