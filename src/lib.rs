@@ -7,6 +7,7 @@ mod configuration;
 mod configured_runtime;
 mod error;
 mod governance_handoff;
+mod governance_ipc;
 mod governance_keys;
 mod governance_oauth;
 mod governance_service;
@@ -37,6 +38,7 @@ pub use governance_handoff::{
     GovernedHostAdmission, GovernedPhySession, HostHandoffChallenge, HostHandoffKey,
     SignedHostHandoff,
 };
+pub use governance_ipc::{GovernanceIpcEndpoint, GovernanceIpcError};
 pub use governance_oauth::{
     CompanionOAuthCallback, CompanionOAuthError, CompanionOAuthLoopback, CompanionOAuthStart,
 };

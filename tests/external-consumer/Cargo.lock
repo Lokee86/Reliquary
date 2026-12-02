@@ -3387,6 +3387,7 @@ dependencies = [
  "chacha20poly1305",
  "getrandom 0.4.3",
  "hex",
+ "libc",
  "reliquary-application",
  "reliquary-archive",
  "reliquary-chronos",
@@ -3416,7 +3417,9 @@ dependencies = [
  "serde_json",
  "subtle",
  "tempfile",
+ "tokio",
  "uuid",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

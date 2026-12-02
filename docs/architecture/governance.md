@@ -26,6 +26,12 @@ The profile service uses a configured Google OAuth Desktop client. The desktop c
 
 The service exchanges the code at the fixed Google token endpoint and verifies the signed identity token using Google's HTTPS signing keys. It requires the configured Desktop client audience, the canonical issuer `https://accounts.google.com`, a valid token lifetime, and the original nonce. Only this verified issuer and subject reach the catalog. The same issuer and subject resolve to the same member and PHY through the hosted and standalone paths.
 
+### Local service transport
+
+The profile service listens on a local Windows named pipe or a Unix socket derived from a configured profile directory and ID. Windows restricts the pipe to the owning account and rejects network clients. Both ends check the peer's account, elevation and Windows session. Unix requires a private profile directory and checks both peers' effective user ID.
+
+Each connection exchanges one length-prefixed JSON request and response, with a 1 MiB limit per frame. The service checks login and operation grants independently of the operating-system peer check.
+
 ## Roles and scopes
 
 A role defines a tier, permissions and its available scopes. An assignment grants that role to a member in exactly one of those scopes. Assignments compose across explicit scopes. The profile owner's scoped actions also require assignments. Teams evaluates scope operations without a PHY. A REL request additionally requires the active registered PHY and an explicit link between the requested scope and the registered REL ID. A private PHY request must match the session's registered PHY. The caller applies existing source, owner-session and workflow checks to the authorized operation.
