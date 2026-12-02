@@ -77,6 +77,12 @@ If a specific held import Episode needs retry, include its `--episode` ID. Resum
 
 `rel work stop` cannot signal a different process. It returns an Unsupported error because the one-shot invocation has no control channel to an already-running job. An embedding host can stop its `OwnerProcessingJob` and join it. For an active CLI job, stop its owning process through the host's process-control mechanism, then inspect durable status before resuming.
 
+## See live work
+
+Open **Sources → Live status** in the Hermes plugin or **Persistent memory** in the Mercury Desktop settings. Select an authorized owner or check the selected REL and active PHY. A reported wait names its dependency. A retry with a countdown is scheduled by the worker, and **Last commit** comes from committed work. An unavailable view can mean that the host or owner is offline or that the producer is unavailable on that mount.
+
+Add `--live-status` to `rel process` or `rel work resume` for the job started by that command. Use the existing `rel work status` and stage status commands to inspect retained progress after a restart. Look up the operation reference in the diagnostic file for failures that need investigation. [CLI reference](reference/cli.md) · [Live work API](public-product-api.md#live-work)
+
 ## Read runtime diagnostics
 
 Use the operation reference from a structured failure to find the corresponding `operation_ref` in the native service log. The Hermes plugin writes `reliquary/diagnostics.jsonl` in the active Hermes profile. Mercury writes `reliquary-diagnostics/diagnostics.jsonl` in the native gateway profile. The current and previous logs each have a 4 MiB limit.

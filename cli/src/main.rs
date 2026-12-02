@@ -34,8 +34,9 @@ REL COMMANDS:
     info <PATH>
     verify <PATH>
     import <PATH> --source <FILE> --format <chatgpt|normalized> [--start <TIME> --end <TIME>]
-    process <PATH> --config <FILE> --until <idle|ready> [--import <ID>] [--phy <PHY>]
-    work <status|resume|stop> <PATH> [--import <ID>]
+    process <PATH> --config <FILE> --until <idle|ready> [--import <ID>] [--phy <PHY>] [--live-status]
+    work <status|stop> <PATH> [--import <ID>]
+    work resume <PATH> [--import <ID>] [--live-status] ...
     vectors <status|build> <PATH> ...
     <insomnia|dream|entity-resolution|freshness> <status|run> <PATH> ...
     search <PATH> --query <TEXT> --mode <lexical|hybrid|semantic> [--scope <memory|archive>] [--config <FILE>] [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]

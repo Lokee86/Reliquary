@@ -69,6 +69,7 @@ pub(crate) fn run_live_stages(
     selection: LiveProcessingSelection,
     limit: usize,
     stop: &AtomicBool,
+    live: &crate::instance_processing::ProcessingLive,
     mut report: impl FnMut(LiveStageProgress),
 ) -> Result<ProcessingState, GatewayError> {
     let stopped = || stop.load(Ordering::Acquire);
@@ -86,11 +87,11 @@ pub(crate) fn run_live_stages(
         let result = (|| -> Result<(), GatewayError> {
             match stage {
                 ImportStage::Entity => {
+                    live.rel.running(crate::LiveStage::EntityResolution);
                     let (status, work) = instance.live_entity_work(owner, phy, limit)?;
                     progress = status;
                     if !work.is_empty() {
-                        let Some(endpoint) = routes.entity.as_ref().cloned().map(SharedEndpoint)
-                        else {
+                        let Some(endpoint) = routes.entity.as_ref() else {
                             progress.state = StageState::NotConfigured;
                             return Ok(());
                         };
@@ -99,6 +100,15 @@ pub(crate) fn run_live_stages(
                                 break;
                             }
                             let id = input.work_id();
+                            let local = input.mention.owner_id == owner.as_bytes();
+                            let status = live.owner(local, crate::LiveStage::EntityResolution);
+                            let endpoint = SharedEndpoint(
+                                crate::instance_processing::ProcessingLive::general(
+                                    status,
+                                    crate::LiveStage::EntityResolution,
+                                    endpoint.clone(),
+                                ),
+                            );
                             if instance.process_live_mention(
                                 owner,
                                 input,
@@ -108,24 +118,21 @@ pub(crate) fn run_live_stages(
                                 progress.pending -= 1;
                                 progress.completed += 1;
                                 progress.work_ids.retain(|work| work != &id);
+                                status.committed(crate::LiveStage::EntityResolution, None);
                             }
                         }
                         progress.finish_status();
                     }
                 }
                 ImportStage::Vectors => {
+                    live.rel.running(crate::LiveStage::Vectors);
                     (dream_status, dream_work) = instance.live_dream_work(owner, phy, limit)?;
                     if !dream_work.is_empty() {
                         progress.pending = dream_work
                             .iter()
                             .filter(|(state, _, _)| *state == LiveDreamState::Pending)
                             .count();
-                        let Some(endpoint) = routes
-                            .embedding
-                            .as_ref()
-                            .cloned()
-                            .map(SwitchboardEmbeddingEndpoint::new)
-                        else {
+                        let Some(endpoint) = routes.embedding.as_ref() else {
                             progress.state = StageState::NotConfigured;
                             return Ok(());
                         };
@@ -135,7 +142,13 @@ pub(crate) fn run_live_stages(
                             return Ok(());
                         }
                         instance.validate_live_processing(owner)?;
-                        let id = instance.live_dream_profile(owner, routed, &endpoint)?;
+                        let rel_endpoint = SwitchboardEmbeddingEndpoint::new(
+                            crate::instance_processing::ProcessingLive::embedding(
+                                &live.rel,
+                                endpoint.clone(),
+                            ),
+                        );
+                        let id = instance.live_dream_profile(owner, routed, &rel_endpoint)?;
                         profile = Some(id);
                         for &(state, target, memory) in &dream_work {
                             if stopped() {
@@ -144,6 +157,13 @@ pub(crate) fn run_live_stages(
                             if state == LiveDreamState::Started {
                                 continue;
                             }
+                            let status = live.owner(target == owner, crate::LiveStage::Vectors);
+                            let endpoint = SwitchboardEmbeddingEndpoint::new(
+                                crate::instance_processing::ProcessingLive::embedding(
+                                    status,
+                                    endpoint.clone(),
+                                ),
+                            );
                             instance.validate_live_processing(owner)?;
                             let vectors = instance.prepare_owner_memory_vectors(
                                 target,
@@ -164,6 +184,7 @@ pub(crate) fn run_live_stages(
                             }
                             progress.pending -= 1;
                             progress.completed += 1;
+                            status.committed(crate::LiveStage::Vectors, None);
                         }
                     }
                     progress.finish_status();
@@ -171,8 +192,7 @@ pub(crate) fn run_live_stages(
                 ImportStage::Dream => {
                     progress = dream_status.clone();
                     if let Some(profile) = profile {
-                        let Some(endpoint) = routes.dream.as_ref().cloned().map(SharedEndpoint)
-                        else {
+                        let Some(endpoint) = routes.dream.as_ref() else {
                             progress.state = StageState::NotConfigured;
                             return Ok(());
                         };
@@ -180,6 +200,14 @@ pub(crate) fn run_live_stages(
                             if stopped() {
                                 break;
                             }
+                            let status = live.owner(target == owner, crate::LiveStage::Dream);
+                            let endpoint = SharedEndpoint(
+                                crate::instance_processing::ProcessingLive::general(
+                                    status,
+                                    crate::LiveStage::Dream,
+                                    endpoint.clone(),
+                                ),
+                            );
                             if instance.process_live_dream(
                                 owner,
                                 target,
@@ -191,6 +219,7 @@ pub(crate) fn run_live_stages(
                             )? {
                                 progress.pending -= 1;
                                 progress.completed += 1;
+                                status.committed(crate::LiveStage::Dream, None);
                                 let id = format!(
                                     "{}:{}",
                                     crate::hex(&target.as_bytes()),

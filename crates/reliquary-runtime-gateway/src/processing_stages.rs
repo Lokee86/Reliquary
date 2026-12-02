@@ -1,7 +1,8 @@
 //! Execute Application-declared stages against authenticated mounted owners.
 use crate::{
-    GatewayError, Instance, OwnerId, OwnerSessionError, ProcessingState,
+    GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError, ProcessingState,
     insomnia_worker::{SharedEndpoint, now_ns},
+    instance_processing::ProcessingLive,
 };
 use reliquary_application::{
     DreamClassifier, DreamOwnerWriter, DreamVerificationPolicy, DreamVerifier, DreamWorkflowError,
@@ -44,6 +45,7 @@ pub(crate) fn run_import_stages(
     import_id: &str,
     routes: ImportProcessingRoutes,
     stop: &AtomicBool,
+    live: &ProcessingLive,
     mut report: impl FnMut(ImportStage, StageState, usize),
 ) -> Result<ProcessingState, GatewayError> {
     let stopped = || stop.load(Ordering::Acquire);
@@ -60,12 +62,14 @@ pub(crate) fn run_import_stages(
         return Ok(ProcessingState::Incomplete);
     };
     if recovering_seal {
+        live.rel.running(LiveStage::Publication);
         return verify_import_seal(instance, owner, phy, import_id, embedding, report);
     }
     let mut plan = NativeImportPostprocessingPlan::default();
-    let dream = routes.dream.map(SharedEndpoint);
-    let entity = routes.entity.map(SharedEndpoint);
-    let embedding = SwitchboardEmbeddingEndpoint::new(embedding);
+    let dream = routes.dream;
+    let entity = routes.entity;
+    let rel_embedding =
+        SwitchboardEmbeddingEndpoint::new(ProcessingLive::embedding(&live.rel, embedding.clone()));
     let mut routed = BTreeSet::<MemoryId>::new();
     let mut profile = None;
     let result = coordinate_import_stages(
@@ -106,6 +110,12 @@ pub(crate) fn run_import_stages(
                                 entity.as_ref().ok_or(GatewayError::RetrievalUnavailable(
                                     "Entity processing requires a configured route",
                                 ))?;
+                            let status = live.owner(local, LiveStage::EntityResolution);
+                            let endpoint = SharedEndpoint(ProcessingLive::general(
+                                status,
+                                LiveStage::EntityResolution,
+                                endpoint.clone(),
+                            ));
                             let result = if local {
                                 instance.resolve_native_import_entity_mention(
                                     import_id,
@@ -123,6 +133,7 @@ pub(crate) fn run_import_stages(
                             if local {
                                 plan.entity_mentions.push(result.key);
                             }
+                            status.committed(LiveStage::EntityResolution, None);
                             count += 1;
                         }
                     }
@@ -133,8 +144,12 @@ pub(crate) fn run_import_stages(
                     return Ok(ImportStageOutcome::NotConfigured);
                 }
                 ImportStage::Vectors => (|| {
-                    let id = instance
-                        .publish_native_import_embedding_profile(owner, import_id, &embedding)?;
+                    live.rel.running(LiveStage::Vectors);
+                    let id = instance.publish_native_import_embedding_profile(
+                        owner,
+                        import_id,
+                        &rel_embedding,
+                    )?;
                     let missing =
                         instance.native_import_missing_memory_vectors(owner, import_id, id)?;
                     for ids in missing.chunks(VECTOR_BATCH) {
@@ -142,12 +157,21 @@ pub(crate) fn run_import_stages(
                             break;
                         }
                         instance.publish_native_import_memory_vectors(
-                            owner, import_id, id, ids, &embedding,
+                            owner,
+                            import_id,
+                            id,
+                            ids,
+                            &rel_embedding,
                         )?;
+                        live.rel.committed(LiveStage::Vectors, None);
                     }
                     profile = Some(id);
                     plan.memory_vector_profiles.push(id);
                     if let Some(phy) = phy.filter(|_| !routed.is_empty() && !stopped()) {
+                        let status = live.owner(false, LiveStage::Vectors);
+                        let phy_embedding = SwitchboardEmbeddingEndpoint::new(
+                            ProcessingLive::embedding(status, embedding.clone()),
+                        );
                         instance.authorize_routed_owners(owner, phy)?;
                         let accepted = instance
                             .with_writable_reliquary(owner, |rel| {
@@ -168,9 +192,10 @@ pub(crate) fn run_import_stages(
                                 phy,
                                 phy_profile,
                                 ids,
-                                &embedding,
+                                &phy_embedding,
                             )?;
                             instance.publish_owner_memory_vectors(&prepared)?;
+                            status.committed(LiveStage::Vectors, None);
                         }
                     }
                     Ok(missing.len() + routed.len())
@@ -189,12 +214,18 @@ pub(crate) fn run_import_stages(
                     let endpoint = dream.as_ref().ok_or(GatewayError::RetrievalUnavailable(
                         "Dream processing requires a configured route",
                     ))?;
-                    let classifier = DreamClassifier::new(endpoint.clone());
-                    let verifier = DreamVerifier::new(endpoint.clone());
+                    let rel_endpoint = SharedEndpoint(ProcessingLive::general(
+                        &live.rel,
+                        LiveStage::Dream,
+                        endpoint.clone(),
+                    ));
+                    let classifier = DreamClassifier::new(rel_endpoint.clone());
+                    let verifier = DreamVerifier::new(rel_endpoint);
                     for &source in &memories {
                         if stopped() {
                             break;
                         }
+                        live.rel.running(LiveStage::Dream);
                         let complete = instance.process_native_import_dream(
                             owner,
                             import_id,
@@ -211,9 +242,16 @@ pub(crate) fn run_import_stages(
                         if !complete {
                             return Ok(None);
                         }
+                        live.rel.committed(LiveStage::Dream, None);
                     }
                     let mut count = memories.len();
                     if let Some(destination) = destination {
+                        let status = live.owner(false, LiveStage::Dream);
+                        let phy_endpoint = SharedEndpoint(ProcessingLive::general(
+                            status,
+                            LiveStage::Dream,
+                            endpoint.clone(),
+                        ));
                         for &source in &routed {
                             if stopped() {
                                 break;
@@ -225,20 +263,27 @@ pub(crate) fn run_import_stages(
                                 source,
                                 profile,
                                 routes.dream_policy,
-                                endpoint,
+                                &phy_endpoint,
                                 stop,
                             )? {
                                 return Ok(None);
                             }
                             count += 1;
+                            status.committed(LiveStage::Dream, None);
                         }
                     }
                     Ok(Some(count))
                 })()
                 .and_then(|result| result.ok_or(GatewayError::HostStatusUnknown)),
-                ImportStage::HistoricalFreshness => instance
-                    .finish_native_import_postprocessing(owner, import_id, &plan, now_ns())
-                    .map(|_| 1),
+                ImportStage::HistoricalFreshness => {
+                    live.rel.running(LiveStage::Publication);
+                    instance
+                        .finish_native_import_postprocessing(owner, import_id, &plan, now_ns())
+                        .map(|_| {
+                            live.rel.committed(LiveStage::Publication, None);
+                            1
+                        })
+                }
             };
             match result {
                 Ok(count) => Ok(ImportStageOutcome::Complete(count)),

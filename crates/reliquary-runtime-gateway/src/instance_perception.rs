@@ -223,6 +223,7 @@ struct WorkerState {
     malformed_contribution: Option<[u8; 32]>,
     malformed_creation: Option<([u8; 32], u32)>,
     ego_retry: Option<(([u8; 32], u32), Instant)>,
+    audit_retry_status: Option<LiveWork>,
     contribution_vectors: reliquary_application::perception_workflow::ContributionEmbeddingCache,
     probed_profiles: BTreeSet<CompatibilityProfileId>,
     memory_profile: Option<CompatibilityProfileId>,
@@ -233,6 +234,7 @@ struct WorkerState {
     mount: Option<RelMount>,
     instance: Weak<Instance>,
     status: Arc<LiveWork>,
+    audit: Arc<LiveWork>,
 }
 
 fn run(control: &Arc<Control>) {
@@ -277,8 +279,22 @@ fn run(control: &Arc<Control>) {
                 if !state.instance.ptr_eq(&Arc::downgrade(&instance)) {
                     state.instance = Arc::downgrade(&instance);
                     state.status = Arc::new(watch_rel_perception(
-                        control, &instance, id, &mount, &routes,
+                        control,
+                        &instance,
+                        id,
+                        &mount,
+                        &routes,
+                        LiveWorkflow::Perception,
                     ));
+                    state.audit = Arc::new(watch_rel_perception(
+                        control,
+                        &instance,
+                        id,
+                        &mount,
+                        &routes,
+                        LiveWorkflow::Audit,
+                    ));
+                    state.audit_retry_status = None;
                 }
                 if state.retry_at.is_some_and(|retry| Instant::now() < retry) {
                     continue;
@@ -288,6 +304,7 @@ fn run(control: &Arc<Control>) {
                     continue;
                 };
                 let status = state.status.clone();
+                let audit = state.audit.clone();
                 let owner = OwnerWork {
                     instance: &instance,
                     control,
@@ -295,6 +312,8 @@ fn run(control: &Arc<Control>) {
                     mount,
                     routes: &routes,
                     status: &status,
+                    audit: &audit,
+                    audit_active: std::cell::Cell::new(false),
                 };
                 let reference = OperationReference::new();
                 with_operation_reference(reference, || {
@@ -321,6 +340,9 @@ fn run(control: &Arc<Control>) {
                             state.retry_at = Some(retry_at);
                             let (phase, detail) =
                                 report_retry("perception", "poll", &error, started, delay);
+                            if owner.audit_active.get() {
+                                audit.retry(LiveStage::Audit, detail.clone(), retry_at);
+                            }
                             status.retry(perception_stage(phase), detail, retry_at);
                         }
                     }
@@ -339,12 +361,13 @@ fn watch_rel_perception(
     owner: OwnerId,
     mount: &RelMount,
     routes: &Arc<PerceptionRoutes>,
+    workflow: LiveWorkflow,
 ) -> LiveWork {
     let origin = Arc::downgrade(instance);
     let control = Arc::downgrade(control);
     let routes = Arc::downgrade(routes);
     let mount = mount.clone();
-    instance.watch_work(owner, true, LiveWorkflow::Perception, move || {
+    instance.watch_work(owner, true, workflow, move || {
         let (Some(control), Some(instance)) = (control.upgrade(), origin.upgrade()) else {
             return false;
         };
@@ -487,11 +510,13 @@ impl Drop for WorkLease<'_> {
 
 struct OwnerWork<'a> {
     instance: &'a Instance,
-    control: &'a Control,
+    control: &'a Arc<Control>,
     id: OwnerId,
     mount: RelMount,
     routes: &'a Arc<PerceptionRoutes>,
     status: &'a LiveWork,
+    audit: &'a LiveWork,
+    audit_active: std::cell::Cell<bool>,
 }
 
 impl OwnerWork<'_> {

@@ -244,7 +244,10 @@ fn worker_loop(
             continue;
         }
         let result = driver.poll();
-        if result.is_err() && !failed && kind != OwnerWorkerKind::Perception {
+        if result.is_err()
+            && !failed
+            && !matches!(kind, OwnerWorkerKind::Perception | OwnerWorkerKind::Ego)
+        {
             use crate::diagnostics::{self, DiagnosticCode, DiagnosticDetail};
             diagnostics::report_failure(
                 kind.operation(),

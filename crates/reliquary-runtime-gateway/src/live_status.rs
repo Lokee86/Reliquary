@@ -1,11 +1,13 @@
-use crate::diagnostics::OperationReference;
+use crate::diagnostics::{DiagnosticCode, OperationReference};
 use crate::{GatewayError, Instance, OwnerId, diagnostics::DiagnosticDetail};
 use reliquary_switchboard::{
-    DecisionEndpoint, DecisionEndpointError, GeneralEndpoint, GeneralEndpointError, GeneralTool,
+    DecisionEndpoint, DecisionEndpointError, EmbeddingEndpoint, EmbeddingEndpointError,
+    EmbeddingMode, EmbeddingNormalization, GeneralEndpoint, GeneralEndpointError, GeneralTool,
 };
 use serde::Serialize;
 use serde_json::Value;
 use std::{
+    borrow::Borrow,
     collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -74,6 +76,7 @@ pub enum LiveRoute {
 pub enum LiveWaitReason {
     Provider,
     Delivery,
+    Audit,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -127,6 +130,7 @@ type Binding = Arc<dyn Fn() -> bool + Send + Sync>;
 
 #[derive(Clone)]
 struct Entry {
+    id: Uuid,
     binding: Binding,
     item: LiveStatusItem,
     observed: bool,
@@ -192,20 +196,72 @@ struct Rows {
 pub(crate) struct LiveOwner(Mutex<Rows>);
 
 impl LiveOwner {
-    fn observe(&self, owner: OwnerId, rel: bool) -> LiveStatusSnapshot {
+    fn track(self: &Arc<Self>, workflow: LiveWorkflow, binding: Binding) -> LiveWork {
+        let id = Uuid::new_v4();
+        lock(&self.0).active.insert(
+            id,
+            Entry {
+                id,
+                binding,
+                observed: false,
+                since: None,
+                retry_at: None,
+                item: LiveStatusItem {
+                    workflow,
+                    state: LiveState::Idle,
+                    stage: None,
+                    operation_ref: None,
+                    attempt: None,
+                    route: None,
+                    waiting_on: None,
+                    queued_for_ms: None,
+                    stage_elapsed_ms: None,
+                    last_progress_at_ms: None,
+                    counts: None,
+                    diagnostic: None,
+                    retry_in_ms: None,
+                },
+            },
+        );
+        LiveWork {
+            registration: Some((Arc::downgrade(self), id)),
+        }
+    }
+
+    fn observe(&self, owner: OwnerId, rel: bool, only: Option<Uuid>) -> LiveStatusSnapshot {
         // Binding checks can inspect scheduler state. They run after releasing the projection lock.
-        let entries = {
+        let (entries, mut truncated) = {
             let rows = lock(&self.0);
-            rows.active
-                .values()
-                .chain(rows.recent.values())
-                .cloned()
-                .collect::<Vec<_>>()
+            if let Some(id) = only {
+                (
+                    rows.active
+                        .get(&id)
+                        .cloned()
+                        .into_iter()
+                        .collect::<Vec<_>>(),
+                    false,
+                )
+            } else {
+                let recent = rows.recent.values().filter(|outcome| {
+                    rows.active.get(&outcome.id).is_none_or(|active| {
+                        !active.observed
+                            || active.item.state != outcome.item.state
+                            || active.item.operation_ref != outcome.item.operation_ref
+                    })
+                });
+                let entries = rows
+                    .active
+                    .values()
+                    .take(MAX_ITEMS)
+                    .chain(recent)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                (entries, rows.active.len() > MAX_ITEMS)
+            }
         };
         let now = Instant::now();
         let mut workflows = BTreeSet::new();
         let mut items = Vec::new();
-        let mut truncated = false;
         for entry in entries.into_iter().filter(|entry| (entry.binding)()) {
             workflows.insert(entry.item.workflow);
             if entry.observed {
@@ -262,7 +318,7 @@ impl Instance {
         rel: bool,
     ) -> Result<LiveStatusSnapshot, GatewayError> {
         let mounted = self.live_owner(owner, rel)?;
-        let snapshot = mounted.observe(owner, rel);
+        let snapshot = mounted.observe(owner, rel, None);
         if !Arc::ptr_eq(&mounted, &self.live_owner(owner, rel)?) {
             return Err(GatewayError::StaleRelContext);
         }
@@ -276,44 +332,20 @@ impl Instance {
         workflow: LiveWorkflow,
         is_current: impl Fn() -> bool + Send + Sync + 'static,
     ) -> LiveWork {
-        let mut work = LiveWork::default();
-        if let Ok(mount) = self.live_owner(owner, rel) {
-            let credential = self.credential_active.as_ref().map(Arc::downgrade);
-            let binding = Arc::new(move || {
+        let Ok(mount) = self.live_owner(owner, rel) else {
+            return LiveWork::default();
+        };
+        let credential = self.credential_active.as_ref().map(Arc::downgrade);
+        mount.track(
+            workflow,
+            Arc::new(move || {
                 credential.as_ref().is_none_or(|active| {
                     active
                         .upgrade()
                         .is_some_and(|active| active.load(std::sync::atomic::Ordering::Acquire))
                 }) && is_current()
-            });
-            let id = Uuid::new_v4();
-            lock(&mount.0).active.insert(
-                id,
-                Entry {
-                    binding,
-                    observed: false,
-                    since: None,
-                    retry_at: None,
-                    item: LiveStatusItem {
-                        workflow,
-                        state: LiveState::Idle,
-                        stage: None,
-                        operation_ref: None,
-                        attempt: None,
-                        route: None,
-                        waiting_on: None,
-                        queued_for_ms: None,
-                        stage_elapsed_ms: None,
-                        last_progress_at_ms: None,
-                        counts: None,
-                        diagnostic: None,
-                        retry_in_ms: None,
-                    },
-                },
-            );
-            work.registration = Some((Arc::downgrade(&mount), id));
-        }
-        work
+            }),
+        )
     }
 }
 
@@ -323,6 +355,27 @@ pub(crate) struct LiveWork {
 }
 
 impl LiveWork {
+    pub(crate) fn snapshot(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+        rel: bool,
+    ) -> Result<LiveStatusSnapshot, GatewayError> {
+        let mounted = instance.live_owner(owner, rel)?;
+        let (tracked, id) = self
+            .registration
+            .as_ref()
+            .ok_or(GatewayError::StaleRelContext)?;
+        if !tracked.ptr_eq(&Arc::downgrade(&mounted)) {
+            return Err(GatewayError::StaleRelContext);
+        }
+        let snapshot = mounted.observe(owner, rel, Some(*id));
+        if !tracked.ptr_eq(&Arc::downgrade(&instance.live_owner(owner, rel)?)) {
+            return Err(GatewayError::StaleRelContext);
+        }
+        Ok(snapshot)
+    }
+
     fn update(&self, f: impl FnOnce(&mut Entry)) {
         if let Some((mount, id)) = &self.registration
             && let Some(mount) = mount.upgrade()
@@ -330,6 +383,19 @@ impl LiveWork {
         {
             f(entry);
         }
+    }
+
+    pub(crate) fn unobserved(&self) {
+        self.update(|entry| entry.observed = false);
+    }
+
+    pub(crate) fn stage(&self) -> Option<LiveStage> {
+        let (mount, id) = self.registration.as_ref()?;
+        let mount = mount.upgrade()?;
+        lock(&mount.0)
+            .active
+            .get(id)
+            .and_then(|entry| entry.item.stage)
     }
 
     pub(crate) fn begin(
@@ -353,6 +419,13 @@ impl LiveWork {
         });
     }
 
+    pub(crate) fn queued(&self, reference: OperationReference) {
+        self.update(|entry| {
+            entry.transition(LiveState::Queued, None);
+            entry.item.operation_ref = Some(reference);
+        });
+    }
+
     pub(crate) fn running(&self, stage: LiveStage) {
         self.update(|entry| entry.transition(LiveState::Running, Some(stage)));
     }
@@ -370,12 +443,53 @@ impl LiveWork {
         });
     }
 
+    fn awaiting_delivery(&self, diagnostic: Option<DiagnosticDetail>) {
+        self.update(|entry| {
+            entry.transition(LiveState::Waiting, Some(LiveStage::Delivery));
+            entry.item.waiting_on = Some(LiveWaitReason::Delivery);
+            entry.item.diagnostic = diagnostic;
+        });
+    }
+
+    pub(crate) fn waiting_for_audit(&self) {
+        self.update(|entry| {
+            entry.transition(LiveState::Waiting, Some(LiveStage::Audit));
+            entry.item.waiting_on = Some(LiveWaitReason::Audit);
+        });
+    }
+
     pub(crate) fn retry(&self, stage: LiveStage, detail: DiagnosticDetail, at: Instant) {
         self.update(|entry| {
             entry.transition(LiveState::Retrying, Some(stage));
             entry.item.diagnostic = Some(detail);
             entry.retry_at = Some(at);
         });
+    }
+
+    pub(crate) fn held(&self, detail: DiagnosticDetail) {
+        self.finish(LiveState::Held, Some(detail));
+    }
+
+    pub(crate) fn failed(&self, detail: DiagnosticDetail) {
+        self.finish(LiveState::Failed, Some(detail));
+    }
+
+    pub(crate) fn complete(&self) {
+        self.finish(LiveState::Complete, None);
+    }
+
+    fn finish(&self, state: LiveState, detail: Option<DiagnosticDetail>) {
+        if let Some((mount, id)) = &self.registration
+            && let Some(mount) = mount.upgrade()
+        {
+            let mut rows = lock(&mount.0);
+            if let Some(entry) = rows.active.get_mut(id) {
+                entry.transition(state, entry.item.stage);
+                entry.item.diagnostic = detail;
+                let outcome = entry.clone();
+                rows.recent.insert(outcome.item.workflow, outcome);
+            }
+        }
     }
 
     /// Call only after the workflow receives a committed result.
@@ -392,6 +506,77 @@ impl LiveWork {
                 rows.recent.insert(outcome.item.workflow, outcome);
             }
         }
+    }
+}
+
+/// Status for one retrieval controller. This work is separate from owner-wide rows.
+pub struct TurnStatus {
+    scope: Arc<LiveOwner>,
+    work: Arc<LiveWork>,
+}
+
+impl TurnStatus {
+    pub fn new(workflow: LiveWorkflow) -> Self {
+        let scope = Arc::new(LiveOwner::default());
+        let work = Arc::new(scope.track(workflow, Arc::new(|| true)));
+        Self { scope, work }
+    }
+
+    pub fn snapshot(&self, owner: OwnerId, rel: bool) -> LiveStatusSnapshot {
+        self.scope.observe(
+            owner,
+            rel,
+            self.work.registration.as_ref().map(|(_, id)| *id),
+        )
+    }
+
+    pub fn begin(&self, stage: LiveStage, reference: OperationReference) {
+        self.work.begin(stage, reference, None);
+    }
+
+    pub fn awaiting_delivery(&self, diagnostic: Option<DiagnosticDetail>) {
+        self.work.awaiting_delivery(diagnostic);
+    }
+
+    pub fn complete(&self) {
+        self.work.complete();
+    }
+
+    pub fn failed(&self, diagnostic: DiagnosticDetail) {
+        self.work.failed(diagnostic);
+    }
+
+    pub fn context_endpoint(&self, endpoint: Arc<dyn GeneralEndpoint>) -> impl GeneralEndpoint {
+        ObservedEndpoint {
+            endpoint,
+            work: self.work.clone(),
+            stage: LiveStage::MemoryContext,
+            route: LiveRoute::MemoryContext,
+        }
+    }
+
+    pub fn decision_endpoint(
+        &self,
+        endpoint: Arc<dyn DecisionEndpoint>,
+    ) -> Arc<dyn DecisionEndpoint> {
+        Arc::new(ObservedEndpoint {
+            endpoint,
+            work: self.work.clone(),
+            stage: LiveStage::Recall,
+            route: LiveRoute::Decision,
+        })
+    }
+
+    pub fn embedding_endpoint(
+        &self,
+        endpoint: Arc<dyn EmbeddingEndpoint>,
+    ) -> Arc<dyn EmbeddingEndpoint> {
+        Arc::new(ObservedEndpoint {
+            endpoint,
+            work: self.work.clone(),
+            stage: LiveStage::Recall,
+            route: LiveRoute::Embedding,
+        })
     }
 }
 
@@ -417,16 +602,20 @@ impl Drop for ProviderWait<'_> {
 }
 
 /// Report the wait at the endpoint call, including consumers inside Application.
-pub(crate) struct ObservedEndpoint<'a, E: ?Sized> {
-    pub(crate) endpoint: &'a E,
-    pub(crate) work: &'a LiveWork,
+pub(crate) struct ObservedEndpoint<E, W> {
+    pub(crate) endpoint: E,
+    pub(crate) work: W,
     pub(crate) stage: LiveStage,
     pub(crate) route: LiveRoute,
 }
 
-impl GeneralEndpoint for ObservedEndpoint<'_, dyn GeneralEndpoint + '_> {
+impl<E, W> GeneralEndpoint for ObservedEndpoint<E, W>
+where
+    E: Borrow<dyn GeneralEndpoint> + Send + Sync,
+    W: Borrow<LiveWork> + Send + Sync,
+{
     fn model(&self) -> &str {
-        self.endpoint.model()
+        self.endpoint.borrow().model()
     }
 
     fn complete_json(
@@ -436,8 +625,10 @@ impl GeneralEndpoint for ObservedEndpoint<'_, dyn GeneralEndpoint + '_> {
         name: &str,
         schema: &Value,
     ) -> Result<Value, GeneralEndpointError> {
-        let _wait = self.work.provider(self.stage, self.route);
-        self.endpoint.complete_json(prompt, payload, name, schema)
+        let _wait = self.work.borrow().provider(self.stage, self.route);
+        self.endpoint
+            .borrow()
+            .complete_json(prompt, payload, name, schema)
     }
 
     fn complete_json_with_tool(
@@ -449,25 +640,36 @@ impl GeneralEndpoint for ObservedEndpoint<'_, dyn GeneralEndpoint + '_> {
         tool: GeneralTool<'_>,
         run: &mut dyn FnMut(Value) -> Result<Value, GeneralEndpointError>,
     ) -> Result<Value, GeneralEndpointError> {
-        let _wait = self.work.provider(self.stage, self.route);
-        self.endpoint
-            .complete_json_with_tool(prompt, payload, name, schema, tool, &mut |request| {
-                self.work.running(self.stage);
+        let work = self.work.borrow();
+        let _wait = work.provider(self.stage, self.route);
+        self.endpoint.borrow().complete_json_with_tool(
+            prompt,
+            payload,
+            name,
+            schema,
+            tool,
+            &mut |request| {
+                work.running(self.stage);
                 let result = run(request);
-                self.work.waiting(self.stage, self.route);
+                work.waiting(self.stage, self.route);
                 result
-            })
+            },
+        )
     }
 }
 
-impl DecisionEndpoint for ObservedEndpoint<'_, dyn DecisionEndpoint + '_> {
+impl<E, W> DecisionEndpoint for ObservedEndpoint<E, W>
+where
+    E: Borrow<dyn DecisionEndpoint> + Send + Sync,
+    W: Borrow<LiveWork> + Send + Sync,
+{
     fn model(&self) -> &str {
-        self.endpoint.model()
+        self.endpoint.borrow().model()
     }
 
     fn evaluate(&self, state: &Value, questions: &Value) -> Result<Value, DecisionEndpointError> {
-        let _wait = self.work.provider(self.stage, self.route);
-        self.endpoint.evaluate(state, questions)
+        let _wait = self.work.borrow().provider(self.stage, self.route);
+        self.endpoint.borrow().evaluate(state, questions)
     }
 
     fn evaluate_bounded(
@@ -476,9 +678,53 @@ impl DecisionEndpoint for ObservedEndpoint<'_, dyn DecisionEndpoint + '_> {
         questions: &Value,
         max_response_bytes: usize,
     ) -> Result<Value, DecisionEndpointError> {
-        let _wait = self.work.provider(self.stage, self.route);
+        let _wait = self.work.borrow().provider(self.stage, self.route);
         self.endpoint
+            .borrow()
             .evaluate_bounded(state, questions, max_response_bytes)
+    }
+}
+
+impl<E, W> EmbeddingEndpoint for ObservedEndpoint<E, W>
+where
+    E: Borrow<dyn EmbeddingEndpoint> + Send + Sync,
+    W: Borrow<LiveWork> + Send + Sync,
+{
+    fn model(&self) -> Option<&str> {
+        self.endpoint.borrow().model()
+    }
+
+    fn dimensions(&self) -> u32 {
+        self.endpoint.borrow().dimensions()
+    }
+
+    fn normalization(&self) -> EmbeddingNormalization {
+        self.endpoint.borrow().normalization()
+    }
+
+    fn supports_bounded_embedding(&self) -> bool {
+        self.endpoint.borrow().supports_bounded_embedding()
+    }
+
+    fn embed(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        let _wait = self.work.borrow().provider(self.stage, self.route);
+        self.endpoint.borrow().embed(mode, inputs)
+    }
+
+    fn embed_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        let _wait = self.work.borrow().provider(self.stage, self.route);
+        self.endpoint
+            .borrow()
+            .embed_bounded(mode, inputs, max_response_bytes)
     }
 }
 
@@ -498,4 +744,54 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
+    DiagnosticDetail::new(match error {
+        GatewayError::CredentialRevoked => DiagnosticCode::AuthorizationRevoked,
+        GatewayError::NativeImportConflict => DiagnosticCode::Conflict,
+        GatewayError::StaleRelContext | GatewayError::StaleRetrieval => DiagnosticCode::StaleCut,
+        GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
+        GatewayError::PerceptionInference { failure, .. } => {
+            return DiagnosticDetail::inference(*failure);
+        }
+        _ => DiagnosticCode::HostUnavailable,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn owner_snapshot_bounds_active_rows_and_reports_a_terminal_outcome_once() {
+        let scope = Arc::new(LiveOwner::default());
+        let owner = OwnerId::from_bytes([1; 16]);
+        let work = scope.track(LiveWorkflow::Processing, Arc::new(|| true));
+        work.begin(LiveStage::Publication, OperationReference::new(), None);
+        work.committed(LiveStage::Publication, None);
+        work.complete();
+        let terminal = scope.observe(owner, true, None);
+        assert_eq!(terminal.items.len(), 1);
+        assert_eq!(terminal.items[0].state, LiveState::Complete);
+        drop(work);
+        assert_eq!(scope.observe(owner, true, None).items.len(), 1);
+
+        let _active: Vec<_> = (0..MAX_ITEMS + 1)
+            .map(|_| {
+                let work = scope.track(LiveWorkflow::Import, Arc::new(|| true));
+                work.queued(OperationReference::new());
+                work
+            })
+            .collect();
+        let current = scope.observe(owner, true, None);
+        assert!(current.truncated);
+        assert_eq!(current.items.len(), MAX_ITEMS);
+        assert!(
+            current
+                .items
+                .iter()
+                .all(|item| item.state == LiveState::Queued)
+        );
+    }
 }

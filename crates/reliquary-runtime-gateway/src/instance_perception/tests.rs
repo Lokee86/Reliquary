@@ -923,6 +923,100 @@ fn mounted_worker_records_rate_limit_then_commits_once_and_reopens_checkpoint() 
     fs::remove_dir_all(log_dir).unwrap();
 }
 
+#[cfg(feature = "profile-diagnostics")]
+#[test]
+fn route_replacement_retires_an_in_flight_perception_and_audit_attempt() {
+    let fixture = Fixture::new();
+    fixture.append(&[("atlas-policy".into(), BASE)], 1050);
+    let (gateway, owner, instance) = fixture.mount();
+    let gated_routes = || {
+        let (entered_tx, entered) = std::sync::mpsc::channel();
+        let (proceed, proceed_rx) = std::sync::mpsc::channel();
+        let script = Arc::new(Script {
+            phase: 1,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        });
+        let general = Arc::new(GatedDiscovery {
+            script: script.clone(),
+            entered: entered_tx,
+            proceed: Mutex::new(proceed_rx),
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        });
+        (fixture_routes(general, script), entered, proceed)
+    };
+    let (routes, entered, proceed) = gated_routes();
+    let (mut replacement, new_entered, new_proceed) = gated_routes();
+    replacement.identity[0] ^= 1;
+    let lifecycle = gateway.perception_lifecycle();
+    lifecycle.set_routes(Some(routes)).unwrap();
+    lifecycle.admit(&instance, vec![owner]).unwrap();
+
+    let waiting = || {
+        instance
+            .live_status(owner, true)
+            .unwrap()
+            .items
+            .into_iter()
+            .filter(|item| {
+                item.state == LiveState::Waiting && item.stage == Some(LiveStage::Discovery)
+            })
+            .collect::<Vec<_>>()
+    };
+    entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    let initial = waiting();
+    let old_reference = initial
+        .iter()
+        .find(|item| item.workflow == LiveWorkflow::Perception)
+        .unwrap()
+        .operation_ref
+        .unwrap();
+    assert!(
+        initial
+            .iter()
+            .any(|item| item.workflow == LiveWorkflow::Audit
+                && item.operation_ref == Some(old_reference))
+    );
+
+    lifecycle.set_routes(Some(replacement)).unwrap();
+    assert!(instance.live_status(owner, true).unwrap().items.is_empty());
+    proceed.send(()).unwrap();
+    new_entered.recv_timeout(Duration::from_secs(10)).unwrap();
+    let new = waiting();
+    assert!(
+        new.iter()
+            .all(|item| item.operation_ref != Some(old_reference))
+    );
+    assert!(
+        new.iter()
+            .any(|item| item.workflow == LiveWorkflow::Perception)
+    );
+    assert!(new.iter().any(|item| item.workflow == LiveWorkflow::Audit));
+    assert!(
+        instance
+            .list_observations(owner, None, 16)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    new_proceed.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while instance
+        .list_observations(owner, None, 16)
+        .unwrap()
+        .items
+        .is_empty()
+    {
+        assert!(
+            Instant::now() < deadline,
+            "replacement route did not commit"
+        );
+        thread::yield_now();
+    }
+    drop(lifecycle);
+    gateway.quiesce_owner(owner).unwrap();
+}
+
 fn window(name: &str, first: Option<&'static str>) -> Vec<(String, &'static str)> {
     let mut rows = Vec::new();
     if let Some(content) = first {

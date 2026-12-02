@@ -53,7 +53,8 @@ pub(crate) fn optional_runtime(args: &[String]) -> Result<Option<ConfiguredRunti
 }
 
 pub(crate) fn process(args: &[String]) -> Result<Value, ProductError> {
-    validate_options(args, 1, PROCESS_OPTIONS)?;
+    let options = [PROCESS_OPTIONS, &[("--live-status", false)]].concat();
+    validate_options(args, 1, &options)?;
     process_from_args(&args[0], args, None, None)
 }
 
@@ -70,7 +71,11 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
             )
         }
         Some("resume") => {
-            let options = [PROCESS_OPTIONS, &[("--episode", false)]].concat();
+            let options = [
+                PROCESS_OPTIONS,
+                &[("--episode", false), ("--live-status", false)],
+            ]
+            .concat();
             validate_options(args, 2, &options)?;
             let target = if option(args, "--import").is_some() {
                 "ready"
@@ -206,6 +211,7 @@ fn process_from_args(
         target,
         selection,
         episode,
+        args.iter().any(|arg| arg == "--live-status"),
     )
 }
 
@@ -224,6 +230,7 @@ pub(crate) fn run_processing(
         target,
         None,
         None,
+        false,
     )
 }
 
@@ -235,6 +242,7 @@ fn run_selected_processing(
     target: &str,
     selection: Option<LiveProcessingSelection>,
     retry_episode: Option<reliquary_memory::EpisodeId>,
+    live_status: bool,
 ) -> Result<Value, ProductError> {
     use std::time::{Duration, Instant};
     let interrupt = crate::interruption::InterruptGuard::install()?;
@@ -263,6 +271,11 @@ fn run_selected_processing(
             ));
         }
     };
+    let emit_live_status = || {
+        if live_status && let Ok(status) = job.live_status() {
+            eprintln!("{}", json!({"operation":"live_status","status":status}));
+        }
+    };
     let mut last_report = None;
     let mut next_report = Instant::now();
     while !job.is_finished() {
@@ -270,6 +283,7 @@ fn run_selected_processing(
             job.request_stop();
         }
         if Instant::now() >= next_report {
+            emit_live_status();
             let progress = json!({"operation":"processing_progress","report":job.poll()?});
             if last_report.as_ref() != Some(&progress) {
                 eprintln!("{progress}");
@@ -279,6 +293,7 @@ fn run_selected_processing(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    emit_live_status();
     let report = job.join()?;
     let ok = report.state == ProcessingState::Ready
         || target == "idle" && report.state == ProcessingState::Idle;
