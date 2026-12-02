@@ -685,6 +685,11 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
     let mut turn = instance
         .begin_memory_context_turn(Some(owner), Some(active.clone()), "conversation", "first")
         .unwrap();
+    let live = turn.live_status_reader();
+    let other_turn = instance
+        .begin_memory_context_turn(Some(owner), Some(active.clone()), "conversation", "second")
+        .unwrap();
+    let other_live = other_turn.live_status_reader();
     let before = fs::metadata(&rel_path).unwrap().len();
     let score = |id| {
         instance
@@ -716,6 +721,25 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
     let operation = first_delivery.operation;
     assert!(first_delivery.opens_exact_tools);
     let diagnostic_reference = OperationReference::new();
+    let waiting = live.snapshot().unwrap();
+    assert_eq!(waiting.items[0].state, crate::LiveState::Waiting);
+    assert_eq!(
+        waiting.items[0].waiting_on,
+        Some(crate::LiveWaitReason::Delivery)
+    );
+    assert!(other_live.snapshot().unwrap().items.is_empty());
+    assert!(
+        instance
+            .live_status(owner, OwnerKind::Rel)
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    drop(other_turn);
+    assert_eq!(
+        other_live.snapshot().unwrap_err().kind(),
+        ProductErrorKind::Stale
+    );
     assert_eq!(
         with_operation_reference(diagnostic_reference, || {
             turn.resolve_delivery(&operation.stable_id, &router)
@@ -724,6 +748,13 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         Delivery::Pending
     );
     assert!(!turn.has_exact_tools());
+    let pending = &live.snapshot().unwrap().items[0];
+    assert_eq!(pending.state, crate::LiveState::Waiting);
+    assert_eq!(pending.operation_ref, Some(diagnostic_reference));
+    assert_eq!(
+        pending.diagnostic.unwrap().code(),
+        crate::diagnostics::DiagnosticCode::DeliveryUnconfirmed
+    );
     assert_eq!(score(first), 99);
     assert_eq!(fs::metadata(&rel_path).unwrap().len(), before);
     status.lock().unwrap().insert(
@@ -740,6 +771,10 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         }
     );
     assert!(turn.has_exact_tools());
+    assert_eq!(
+        live.snapshot().unwrap().items[0].state,
+        crate::LiveState::Complete
+    );
     assert_eq!(score(first), 100);
     assert_eq!(score(link), 99);
     let exact = turn

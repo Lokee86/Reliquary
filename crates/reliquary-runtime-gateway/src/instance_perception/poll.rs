@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) mod claim_vectors;
 use crate::ego_audit_handoff::shared_ego_run;
+use crate::live_status::ObservedEndpoint;
 use reliquary_application::ego_pending::EgoBatchKey;
 use reliquary_application::observation_drafts::{
     ObservationDraftRoutes, ObservationWorkflowError, PreparedObservation, ProposalEvaluation,
@@ -21,6 +22,8 @@ use reliquary_owner_session::observation::{
 use reliquary_owner_session::{
     PerceptionAuditAdvance, PerceptionAuditProgress, PerceptionSourceCut,
 };
+use reliquary_switchboard::{GeneralEndpoint, GeneralEndpointError, GeneralTool};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const REVIEW_SCAN_LIMIT: usize = 16;
@@ -59,6 +62,7 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
     })??;
     match input {
         TickInput::Initialize(progress) => {
+            begin_audit(owner, state);
             publish(
                 owner,
                 source_removal,
@@ -75,8 +79,12 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
             progress,
             advance,
         } => match advance {
-            PerceptionAuditAdvance::Idle => Ok(false),
+            PerceptionAuditAdvance::Idle => {
+                owner.audit.idle();
+                Ok(false)
+            }
             PerceptionAuditAdvance::Updated => {
+                begin_audit(owner, state);
                 publish(
                     owner,
                     source_removal,
@@ -89,6 +97,7 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
                 Ok(true)
             }
             PerceptionAuditAdvance::Ready => {
+                begin_audit(owner, state);
                 audit_page(owner, state, source_removal, previous, progress)
             }
             PerceptionAuditAdvance::LiveContributionReady => {
@@ -99,8 +108,14 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
             let started = Instant::now();
             let result = (|| {
                 let profile = resolve_memory_profile(owner, state)?;
-                let review = match evaluate_review(owner, &draft_routes(owner.routes, profile), id)
-                {
+                let general = synthesis_endpoint(owner);
+                let verification = verification_endpoint(owner);
+                let routes = ObservationDraftRoutes {
+                    general: &general,
+                    verification: &verification,
+                    ..draft_routes(owner.routes, profile)
+                };
+                let review = match evaluate_review(owner, &routes, id) {
                     Err(error) if error.malformed_native_reply() => {
                         report_malformed("perception", "verification");
                         if let Some(cut) = state.review_cut {
@@ -136,6 +151,20 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
         }
         TickInput::Sweep => Ok(true),
     }
+    .inspect(|_| {
+        if owner.audit_active.get() {
+            owner.audit.unobserved();
+        }
+    })
+}
+
+fn begin_audit(owner: &OwnerWork<'_>, state: &WorkerState) {
+    owner.audit_active.set(true);
+    owner.audit.begin(
+        LiveStage::Audit,
+        OperationReference::current_or_new(),
+        Some(state.failures.saturating_add(1)),
+    );
 }
 
 fn prepare(rel: &RelSession, state: &mut WorkerState) -> Result<TickInput, OwnerSessionError> {
@@ -295,6 +324,10 @@ fn audit_page(
         changed |= !page.perception_accepted;
         page.perception_accepted = true;
     }
+    if state.ego_retry.is_some_and(|(key, _)| key != batch_key) {
+        state.ego_retry = None;
+        state.audit_retry_status = None;
+    }
     let held_ego = state
         .ego_retry
         .is_some_and(|(key, after)| key == batch_key && Instant::now() < after);
@@ -320,10 +353,22 @@ fn audit_page(
             .map_err(|_| LookupError::Invalidated)?
             .map_err(|_| LookupError::Unavailable)
     };
+    let discovery_started = Instant::now();
+    if due_ego {
+        state.audit_retry_status = None;
+    }
     let discovery = discover(
         &capture,
         page.batch as usize,
-        owner.routes.general.as_ref(),
+        &AuditEndpoint {
+            endpoint: ObservedEndpoint {
+                endpoint: owner.routes.general.as_ref(),
+                work: owner.status,
+                stage: LiveStage::Discovery,
+                route: LiveRoute::General,
+            },
+            audit: owner.audit,
+        },
         request,
         &mut lookup,
     )
@@ -335,6 +380,7 @@ fn audit_page(
         )
     })?;
 
+    let incomplete_ego = matches!(&discovery.ego, ListResult::Incomplete(_));
     let ego = cached.or_else(|| match discovery.ego {
         ListResult::Accepted { candidates, .. } => Some(candidates),
         ListResult::Incomplete(_) | ListResult::Inactive => None,
@@ -360,7 +406,36 @@ fn audit_page(
             changed = true;
             state.ego_retry = None;
         } else {
-            state.ego_retry = Some((batch_key, Instant::now() + RETRY_INTERVALS[1]));
+            let delay = RETRY_INTERVALS[1];
+            let retry_at = Instant::now() + delay;
+            state.ego_retry = Some((batch_key, retry_at));
+            if let Some(instance) = state.instance.upgrade() {
+                // This retry belongs to the shared batch, independently of the outer Perception poll.
+                let status = watch_rel_perception(
+                    owner.control,
+                    &instance,
+                    owner.id,
+                    &owner.mount,
+                    owner.routes,
+                    LiveWorkflow::Audit,
+                );
+                let reference = OperationReference::current_or_new();
+                status.begin(LiveStage::Discovery, reference, None);
+                let detail = DiagnosticDetail::new(if incomplete_ego {
+                    DiagnosticCode::InferenceInvalidResponse
+                } else {
+                    DiagnosticCode::HostUnavailable
+                });
+                diagnostics::report_deferred(
+                    "perception",
+                    "discovery",
+                    &detail,
+                    discovery_started.elapsed(),
+                    Some(delay),
+                );
+                status.retry(LiveStage::Discovery, detail, retry_at);
+                state.audit_retry_status = Some(status);
+            }
         }
     }
     let mut drafts = Vec::new();
@@ -473,7 +548,13 @@ fn proposals(
     memory_profile: Option<CompatibilityProfileId>,
     candidates: Vec<ObservationProposal>,
 ) -> Result<(Vec<PreparedObservation>, Vec<ObservationOperation>), GatewayError> {
-    let routes = draft_routes(owner.routes, memory_profile);
+    let general = synthesis_endpoint(owner);
+    let verification = verification_endpoint(owner);
+    let routes = ObservationDraftRoutes {
+        general: &general,
+        verification: &verification,
+        ..draft_routes(owner.routes, memory_profile)
+    };
     let (drafts, duplicate_targets) =
         prepare_candidates(owner, &routes, audit_owner_cut(cut), candidates)
             .map_err(draft_error)?;
@@ -587,6 +668,77 @@ pub(super) fn draft_routes(
     }
 }
 
+struct AuditEndpoint<'a> {
+    endpoint: ObservedEndpoint<&'a (dyn GeneralEndpoint + 'static), &'a LiveWork>,
+    audit: &'a LiveWork,
+}
+
+impl GeneralEndpoint for AuditEndpoint<'_> {
+    fn model(&self) -> &str {
+        self.endpoint.model()
+    }
+
+    fn complete_json(
+        &self,
+        prompt: &str,
+        payload: &str,
+        name: &str,
+        schema: &Value,
+    ) -> Result<Value, GeneralEndpointError> {
+        let _wait = self
+            .audit
+            .provider(LiveStage::Discovery, LiveRoute::General);
+        self.endpoint.complete_json(prompt, payload, name, schema)
+    }
+
+    fn complete_json_with_tool(
+        &self,
+        prompt: &str,
+        payload: &str,
+        name: &str,
+        schema: &Value,
+        tool: GeneralTool<'_>,
+        run: &mut dyn FnMut(Value) -> Result<Value, GeneralEndpointError>,
+    ) -> Result<Value, GeneralEndpointError> {
+        let mut wait = Some(
+            self.audit
+                .provider(LiveStage::Discovery, LiveRoute::General),
+        );
+        self.endpoint
+            .complete_json_with_tool(prompt, payload, name, schema, tool, &mut |request| {
+                drop(wait.take());
+                let result = run(request);
+                wait = Some(
+                    self.audit
+                        .provider(LiveStage::Discovery, LiveRoute::General),
+                );
+                result
+            })
+    }
+}
+
+fn synthesis_endpoint<'a>(
+    owner: &'a OwnerWork<'_>,
+) -> ObservedEndpoint<&'a (dyn reliquary_switchboard::GeneralEndpoint + 'static), &'a LiveWork> {
+    ObservedEndpoint {
+        endpoint: owner.routes.general.as_ref(),
+        work: owner.status,
+        stage: LiveStage::Synthesis,
+        route: LiveRoute::General,
+    }
+}
+
+fn verification_endpoint<'a>(
+    owner: &'a OwnerWork<'_>,
+) -> ObservedEndpoint<&'a (dyn reliquary_switchboard::DecisionEndpoint + 'static), &'a LiveWork> {
+    ObservedEndpoint {
+        endpoint: owner.routes.verification.as_ref(),
+        work: owner.status,
+        stage: LiveStage::Verification,
+        route: LiveRoute::Decision,
+    }
+}
+
 /// Reuse only existing owner vectors whose recorded probe profile the
 /// configured route has verified. The cache lives with the route and mount.
 fn resolve_memory_profile(
@@ -641,6 +793,7 @@ fn publish(
         })
         .transpose()?;
     let started = Instant::now();
+    owner.status.running(LiveStage::Publication);
     owner.with_writer(|writer| {
         let rel = writer.read_session();
         if rel.archive_source_removal_version() != source_removal
@@ -685,6 +838,10 @@ fn publish(
         })?;
         Ok(())
     })?;
+    owner.status.committed(LiveStage::Publication, None);
+    if owner.audit_active.get() {
+        owner.audit.committed(LiveStage::Audit, None);
+    }
     diagnostics::report_completed("perception", "publication", started.elapsed());
     Ok(())
 }

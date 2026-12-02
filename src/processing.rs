@@ -40,6 +40,12 @@ impl OwnerProcessingJob {
         self.inner.is_finished()
     }
 
+    /// Read live progress for this job's REL. The retained report is available through poll.
+    pub fn live_status(&self) -> Result<crate::LiveStatusSnapshot, ProductError> {
+        self.instance.require(OwnerGrant::OperateRel(self.owner))?;
+        Ok(self.inner.live_status()?)
+    }
+
     pub fn poll(&self) -> Result<ProcessingReport, ProductError> {
         self.instance.require(OwnerGrant::OperateRel(self.owner))?;
         let mut report = self.inner.poll()?;

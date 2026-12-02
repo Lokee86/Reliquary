@@ -52,7 +52,7 @@ pub(super) fn validate_options(
         }
         if matches!(
             flag,
-            "--apply" | "--dry-run" | "--online" | "--process" | "--stdin"
+            "--apply" | "--dry-run" | "--online" | "--process" | "--stdin" | "--live-status"
         ) {
             index += 1;
         } else {

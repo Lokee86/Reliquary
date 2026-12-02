@@ -85,6 +85,12 @@ An interrupted enabled stream resumes from existing receipts. A deliberate pause
 
 To restore, flush volatile capture into the durable outbox, stop the host and its capture writers, and copy the REL and PHY with the matching profile state. Keep owner assignments, source and removal receipts, embedding identity records and `source-processing-controls-v1/`. Verify both owners and compare their IDs, history generations and source receipt digests against the saved profile before starting a controls-capable host. Recover CVCFG access through the configured key store for its path. Use the normal host admission to reconcile pending source changes and review the controls before resuming. [Protected credentials](configured-runtime.md#failure-and-recovery) · [Recovery specification](planning/live-recovery-and-controls-spec-2026-12-01.md)
 
+## See live work
+
+Open **Sources → Live status** in the Hermes plugin or **Persistent memory** in the Mercury Desktop settings. Select an authorized owner or check the selected REL and active PHY. A reported wait names its dependency. A retry with a countdown is scheduled by the worker, and **Last commit** comes from committed work. An unavailable view can mean that the host or owner is offline or that the producer is unavailable on that mount.
+
+Add `--live-status` to `rel process` or `rel work resume` for the job started by that command. Use the existing `rel work status` and stage status commands to inspect retained progress after a restart. Look up the operation reference in the diagnostic file for failures that need investigation. [CLI reference](reference/cli.md) · [Live work API](public-product-api.md#live-work)
+
 ## Read runtime diagnostics
 
 Use the operation reference from a structured failure to find the corresponding `operation_ref` in the native service log. The Hermes plugin writes `reliquary/diagnostics.jsonl` in the active Hermes profile. Mercury writes `reliquary-diagnostics/diagnostics.jsonl` in the native gateway profile. The current and previous logs each have a 4 MiB limit.

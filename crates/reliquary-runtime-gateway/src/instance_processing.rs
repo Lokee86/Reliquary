@@ -1,7 +1,12 @@
 use crate::{
-    Gateway, GatewayError, Instance, OwnerId,
+    Gateway, GatewayError, Instance, LiveCounts, LiveRoute, LiveStage, LiveStatusSnapshot,
+    LiveWorkflow, OwnerId,
+    diagnostics::{
+        self, DiagnosticCode, DiagnosticDetail, OperationReference, with_operation_reference,
+    },
     insomnia_worker::{SharedEndpoint, now_ns, processing::process_claim},
     live_processing::run_live_stages,
+    live_status::{LiveWork, ObservedEndpoint, work_failure},
     processing_stages::{ImportProcessingRoutes, run_import_stages},
 };
 use reliquary_application::live_processing::{LiveProcessingSelection, LiveStageProgress};
@@ -52,6 +57,9 @@ pub struct ProcessingJob {
     stop: Arc<AtomicBool>,
     report: Arc<Mutex<ProcessingReport>>,
     worker: Option<JoinHandle<Result<ProcessingReport, GatewayError>>>,
+    live: Arc<ProcessingLive>,
+    instance: Arc<Instance>,
+    owner: OwnerId,
 }
 
 impl ProcessingJob {
@@ -66,6 +74,10 @@ impl ProcessingJob {
             .map_err(|_| GatewayError::RegistryPoisoned)
     }
 
+    pub fn live_status(&self) -> Result<LiveStatusSnapshot, GatewayError> {
+        self.live.rel.snapshot(&self.instance, self.owner, true)
+    }
+
     pub fn request_stop(&self) {
         self.stop.store(true, Ordering::Release);
     }
@@ -76,6 +88,104 @@ impl ProcessingJob {
             .expect("live processing handle")
             .join()
             .map_err(|_| GatewayError::HostAdapter("owner processing worker panicked".into()))?
+    }
+}
+
+pub(crate) struct ProcessingLive {
+    pub(crate) rel: Arc<LiveWork>,
+    pub(crate) phy: Arc<LiveWork>,
+    reference: OperationReference,
+}
+
+impl ProcessingLive {
+    pub(crate) fn owner(&self, is_source_rel: bool, stage: LiveStage) -> &Arc<LiveWork> {
+        if is_source_rel {
+            self.phy.unobserved();
+            self.rel.running(stage);
+            &self.rel
+        } else {
+            self.phy.begin(stage, self.reference, None);
+            &self.phy
+        }
+    }
+
+    pub(crate) fn general(
+        work: &Arc<LiveWork>,
+        stage: LiveStage,
+        endpoint: Arc<dyn GeneralEndpoint>,
+    ) -> Arc<dyn GeneralEndpoint> {
+        Arc::new(ObservedEndpoint {
+            endpoint,
+            work: work.clone(),
+            stage,
+            route: LiveRoute::General,
+        })
+    }
+
+    pub(crate) fn embedding(
+        work: &Arc<LiveWork>,
+        endpoint: Arc<dyn EmbeddingEndpoint>,
+    ) -> Arc<dyn EmbeddingEndpoint> {
+        Arc::new(ObservedEndpoint {
+            endpoint,
+            work: work.clone(),
+            stage: LiveStage::Vectors,
+            route: LiveRoute::Embedding,
+        })
+    }
+
+    fn observe(
+        &self,
+        previously_completed: usize,
+        run: impl FnOnce() -> Result<ProcessingReport, GatewayError>,
+    ) -> Result<ProcessingReport, GatewayError> {
+        with_operation_reference(self.reference, || {
+            let started = std::time::Instant::now();
+            self.rel.begin(LiveStage::Check, self.reference, None);
+            let result = run();
+            self.phy.unobserved();
+            match &result {
+                Ok(report) => match report.state {
+                    ProcessingState::Ready => self.rel.complete(),
+                    ProcessingState::Idle => {
+                        if report.insomnia.complete > previously_completed {
+                            self.rel.complete();
+                        } else {
+                            self.rel.idle();
+                        }
+                    }
+                    ProcessingState::Held => {
+                        let detail = DiagnosticDetail::new(DiagnosticCode::ProcessingHeld);
+                        self.rel.held(detail);
+                        diagnostics::report_deferred(
+                            "owner_processing",
+                            "run",
+                            &detail,
+                            started.elapsed(),
+                            None,
+                        );
+                    }
+                    ProcessingState::Failed => {
+                        let detail = DiagnosticDetail::new(DiagnosticCode::HostUnavailable);
+                        self.rel.failed(detail);
+                        diagnostics::report_failed_attempt(
+                            "owner_processing",
+                            "run",
+                            &detail,
+                            started.elapsed(),
+                        );
+                    }
+                    ProcessingState::Stopped | ProcessingState::Incomplete => self.rel.unobserved(),
+                    ProcessingState::Running => {}
+                },
+                Err(error) => {
+                    let detail = work_failure(error);
+                    self.rel.failed(detail);
+                    diagnostics::report_failure("owner_processing", "run", &detail);
+                }
+            }
+            result
+        })
     }
 }
 
@@ -194,10 +304,24 @@ impl Gateway {
             instance.retry_held_live_episode(owner, episode)?;
         }
         let initial = instance.insomnia_progress(owner, options.import_id.as_deref())?;
+        let live = Arc::new(ProcessingLive {
+            rel: Arc::new(instance.watch_work(owner, true, LiveWorkflow::Processing, || true)),
+            phy: Arc::new(
+                options
+                    .destination
+                    .map_or_else(LiveWork::default, |destination| {
+                        instance.watch_work(destination, false, LiveWorkflow::Processing, || true)
+                    }),
+            ),
+            reference: OperationReference::new(),
+        });
+        live.rel.queued(live.reference);
+        let thread_live = live.clone();
+        let job_instance = instance.clone();
         let report = Arc::new(Mutex::new(ProcessingReport {
             state: ProcessingState::Running,
             import_id: options.import_id.clone(),
-            insomnia: initial,
+            insomnia: initial.clone(),
             stages: options
                 .import_id
                 .as_ref()
@@ -221,147 +345,175 @@ impl Gateway {
             .name("reliquary-processing".into())
             .spawn(move || {
                 let _lease = lease;
-                let result = if let Some(endpoint) = endpoint {
-                    instance.drain_insomnia(owner, endpoint, ownership, &options, &thread_stop)
-                } else {
-                    instance.insomnia_progress(owner, None)
-                };
-                let mut report = thread_report
-                    .lock()
-                    .map_err(|_| GatewayError::RegistryPoisoned)?;
-                match result {
-                    Ok(progress) => {
-                        report.state = if thread_stop.load(Ordering::Acquire) {
-                            ProcessingState::Stopped
-                        } else if progress.held > 0 || progress.processing > 0 {
-                            ProcessingState::Held
-                        } else if progress.failed > 0 {
-                            ProcessingState::Failed
-                        } else if progress.pending > 0 || options.import_id.is_some() {
-                            ProcessingState::Incomplete
-                        } else {
-                            ProcessingState::Idle
+                thread_live.observe(initial.complete, || {
+                    let result = if let Some(endpoint) = endpoint {
+                        thread_live.rel.running(LiveStage::Insomnia);
+                        let observe = |endpoint| {
+                            ProcessingLive::general(&thread_live.rel, LiveStage::Insomnia, endpoint)
                         };
-                        let postprocess = report.state == ProcessingState::Incomplete
-                            && progress.unfinished() == 0
-                            && options.import_id.is_some();
-                        report.insomnia = progress;
-                        if postprocess {
-                            report.state = ProcessingState::Running;
-                            drop(report);
-                            let id = options.import_id.as_deref().expect("postprocessing import");
-                            let state = run_import_stages(
-                                &instance,
-                                owner,
-                                options.destination,
-                                id,
-                                ImportProcessingRoutes {
-                                    dream,
-                                    entity,
-                                    embedding,
-                                    dream_policy: route_identity.live_dream,
-                                },
-                                &thread_stop,
-                                |name, state, completed| {
-                                    if let Ok(mut report) = thread_report.lock() {
-                                        if let Some(stage) = report
-                                            .stages
-                                            .iter_mut()
-                                            .find(|stage| stage.stage == name)
-                                        {
-                                            stage.state = state;
-                                            stage.completed = completed;
+                        instance.drain_insomnia(
+                            owner,
+                            observe(endpoint),
+                            ownership.map(observe),
+                            &options,
+                            &thread_stop,
+                        )
+                    } else {
+                        instance.insomnia_progress(owner, None)
+                    };
+                    let mut report = thread_report
+                        .lock()
+                        .map_err(|_| GatewayError::RegistryPoisoned)?;
+                    match result {
+                        Ok(progress) => {
+                            if progress.complete > initial.complete {
+                                thread_live.rel.committed(
+                                    LiveStage::Insomnia,
+                                    Some(LiveCounts {
+                                        completed: progress.complete,
+                                        pending: Some(progress.pending),
+                                        partial: false,
+                                    }),
+                                );
+                            }
+                            report.state = if thread_stop.load(Ordering::Acquire) {
+                                ProcessingState::Stopped
+                            } else if progress.held > 0 || progress.processing > 0 {
+                                ProcessingState::Held
+                            } else if progress.failed > 0 {
+                                ProcessingState::Failed
+                            } else if progress.pending > 0 || options.import_id.is_some() {
+                                ProcessingState::Incomplete
+                            } else {
+                                ProcessingState::Idle
+                            };
+                            let postprocess = report.state == ProcessingState::Incomplete
+                                && progress.unfinished() == 0
+                                && options.import_id.is_some();
+                            report.insomnia = progress;
+                            if postprocess {
+                                report.state = ProcessingState::Running;
+                                drop(report);
+                                let id =
+                                    options.import_id.as_deref().expect("postprocessing import");
+                                let state = run_import_stages(
+                                    &instance,
+                                    owner,
+                                    options.destination,
+                                    id,
+                                    ImportProcessingRoutes {
+                                        dream,
+                                        entity,
+                                        embedding,
+                                        dream_policy: route_identity.live_dream,
+                                    },
+                                    &thread_stop,
+                                    &thread_live,
+                                    |name, state, completed| {
+                                        if let Ok(mut report) = thread_report.lock() {
+                                            if let Some(stage) = report
+                                                .stages
+                                                .iter_mut()
+                                                .find(|stage| stage.stage == name)
+                                            {
+                                                stage.state = state;
+                                                stage.completed = completed;
+                                            }
                                         }
+                                    },
+                                );
+                                let mut report = thread_report
+                                    .lock()
+                                    .map_err(|_| GatewayError::RegistryPoisoned)?;
+                                match state {
+                                    Ok(state) => {
+                                        report.state = state;
+                                        report.insomnia =
+                                            instance.insomnia_progress(owner, Some(id))?;
+                                        return Ok(report.clone());
                                     }
-                                },
-                            );
-                            let mut report = thread_report
-                                .lock()
-                                .map_err(|_| GatewayError::RegistryPoisoned)?;
-                            match state {
-                                Ok(state) => {
-                                    report.state = state;
-                                    report.insomnia =
-                                        instance.insomnia_progress(owner, Some(id))?;
-                                    return Ok(report.clone());
-                                }
-                                Err(error) => {
-                                    report.state = ProcessingState::Failed;
-                                    return Err(error);
+                                    Err(error) => {
+                                        report.state = ProcessingState::Failed;
+                                        return Err(error);
+                                    }
                                 }
                             }
-                        }
-                        if options.import_id.is_none()
-                            && report.state != ProcessingState::Stopped
-                            && options.live_selection != LiveProcessingSelection::Insomnia
-                        {
-                            let insomnia_state = report.state;
-                            report.state = ProcessingState::Running;
-                            drop(report);
-                            let result = run_live_stages(
-                                &instance,
-                                owner,
-                                options.destination,
-                                ImportProcessingRoutes {
-                                    dream,
-                                    entity,
-                                    embedding,
-                                    dream_policy: route_identity.live_dream,
-                                },
-                                options.live_selection,
-                                options.max_episodes,
-                                &thread_stop,
-                                |progress| {
-                                    if let Ok(mut report) = thread_report.lock() {
-                                        if let Some(stage) = report
-                                            .live_stages
-                                            .iter_mut()
-                                            .find(|stage| stage.stage == progress.stage)
+                            if options.import_id.is_none()
+                                && report.state != ProcessingState::Stopped
+                                && options.live_selection != LiveProcessingSelection::Insomnia
+                            {
+                                let insomnia_state = report.state;
+                                report.state = ProcessingState::Running;
+                                drop(report);
+                                let result = run_live_stages(
+                                    &instance,
+                                    owner,
+                                    options.destination,
+                                    ImportProcessingRoutes {
+                                        dream,
+                                        entity,
+                                        embedding,
+                                        dream_policy: route_identity.live_dream,
+                                    },
+                                    options.live_selection,
+                                    options.max_episodes,
+                                    &thread_stop,
+                                    &thread_live,
+                                    |progress| {
+                                        if let Ok(mut report) = thread_report.lock() {
+                                            if let Some(stage) = report
+                                                .live_stages
+                                                .iter_mut()
+                                                .find(|stage| stage.stage == progress.stage)
+                                            {
+                                                *stage = progress;
+                                            }
+                                        }
+                                    },
+                                );
+                                let mut report = thread_report
+                                    .lock()
+                                    .map_err(|_| GatewayError::RegistryPoisoned)?;
+                                report.state = match result {
+                                    Ok(state) => {
+                                        if drains_insomnia
+                                            && insomnia_state != ProcessingState::Idle
+                                            && matches!(
+                                                state,
+                                                ProcessingState::Ready
+                                                    | ProcessingState::Idle
+                                                    | ProcessingState::Incomplete
+                                            )
                                         {
-                                            *stage = progress;
+                                            insomnia_state
+                                        } else {
+                                            state
                                         }
                                     }
-                                },
-                            );
-                            let mut report = thread_report
-                                .lock()
-                                .map_err(|_| GatewayError::RegistryPoisoned)?;
-                            report.state = match result {
-                                Ok(state) => {
-                                    if drains_insomnia
-                                        && insomnia_state != ProcessingState::Idle
-                                        && matches!(
-                                            state,
-                                            ProcessingState::Ready
-                                                | ProcessingState::Idle
-                                                | ProcessingState::Incomplete
-                                        )
-                                    {
-                                        insomnia_state
-                                    } else {
-                                        state
+                                    Err(error) => {
+                                        report.state = ProcessingState::Failed;
+                                        return Err(error);
                                     }
-                                }
-                                Err(error) => {
-                                    report.state = ProcessingState::Failed;
-                                    return Err(error);
-                                }
-                            };
-                            return Ok(report.clone());
+                                };
+                                return Ok(report.clone());
+                            }
+                            Ok(report.clone())
                         }
-                        Ok(report.clone())
+                        Err(error) => {
+                            report.state = ProcessingState::Failed;
+                            Err(error)
+                        }
                     }
-                    Err(error) => {
-                        report.state = ProcessingState::Failed;
-                        Err(error)
-                    }
-                }
+                })
             });
         match worker {
             Ok(worker) => Ok(ProcessingJob {
                 stop,
                 report,
                 worker: Some(worker),
+                live,
+                instance: job_instance,
+                owner,
             }),
             Err(error) => Err(GatewayError::HostAdapter(error.to_string())),
         }

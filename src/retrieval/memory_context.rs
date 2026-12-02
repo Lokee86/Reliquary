@@ -1,24 +1,26 @@
 //! Scoped Context investigations and receiving-turn delivery.
 
 use super::{
-    ActivePhyRecall, ChatRetrieval, RetrievalMemoryReference, RetrievalMode, RetrievalRankedHit,
-    RetrievalSession, unavailable, validate_text,
+    ActivePhyRecall, ChatRetrieval, RetrievalLiveStatus, RetrievalMemoryReference, RetrievalMode,
+    RetrievalRankedHit, RetrievalSession, unavailable, validate_text,
 };
 use crate::diagnostics::{
     self, DiagnosticCode, DiagnosticDetail, OperationReference, with_operation_reference,
 };
 use crate::{
-    CapabilityRouter, ConfiguredRuntime, Instance, MemoryDeliveryOperation, OwnerGrant, OwnerId,
-    ProductError, ProductErrorKind, RelDependencyScope,
+    CapabilityRouter, ConfiguredRuntime, Instance, LiveStage, LiveWorkflow,
+    MemoryDeliveryOperation, OwnerGrant, OwnerId, ProductError, ProductErrorKind,
+    RelDependencyScope,
 };
 use reliquary_application::memory_context::{
     ContextAnswer, ContextInvestigationError, ContextLookupResult, investigate_memory_context,
 };
 pub use reliquary_application::memory_context::{ContextClaim, ContextEvidenceKind};
-use reliquary_runtime_gateway::ContextDeliveryStatus;
+use reliquary_runtime_gateway::{ContextDeliveryStatus, TurnStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -75,6 +77,7 @@ pub enum MemoryContextDeliveryOutcome {
 pub struct MemoryContextTurn {
     instance: Instance,
     chat: ChatRetrieval,
+    status: Arc<TurnStatus>,
     knowledge: BTreeMap<OwnerId, ChatRetrieval>,
     dependency_scope: Option<(OwnerId, RelDependencyScope)>,
     conversation: String,
@@ -126,6 +129,7 @@ impl Instance {
             mode: RetrievalMode::Inspect,
             embedding_route: None,
             dependency: false,
+            status: None,
         };
         let Some(preview) = self.memory_query(&session, prompt, runtime)?.preview else {
             return Ok(None);
@@ -227,6 +231,7 @@ impl Instance {
         Ok(MemoryContextTurn {
             instance: self.clone(),
             chat,
+            status: Arc::new(TurnStatus::new(LiveWorkflow::MemoryContext)),
             knowledge,
             dependency_scope,
             conversation: conversation.to_owned(),
@@ -241,6 +246,10 @@ impl Instance {
 }
 
 impl MemoryContextTurn {
+    pub fn live_status_reader(&self) -> RetrievalLiveStatus {
+        self.chat.status_reader(&self.status)
+    }
+
     pub fn has_exact_tools(&self) -> bool {
         self.exact_tools
     }
@@ -275,8 +284,17 @@ impl MemoryContextTurn {
         router: &CapabilityRouter,
         continue_work: impl Fn() -> bool,
     ) -> Result<String, ProductError> {
-        crate::error::observe("memory_context", "investigation", || {
-            self.investigate(question, earlier, clock, runtime, router, continue_work)
+        let reference = OperationReference::current_or_new();
+        with_operation_reference(reference, || {
+            self.status.begin(LiveStage::MemoryContext, reference);
+            let result = crate::error::observe("memory_context", "investigation", || {
+                self.investigate(question, earlier, clock, runtime, router, continue_work)
+            });
+            match &result {
+                Ok(_) => self.status.awaiting_delivery(None),
+                Err(error) => self.status.failed(error.safe_diagnostic()),
+            }
+            result
         })
     }
 
@@ -299,6 +317,7 @@ impl MemoryContextTurn {
             unavailable("Context requires a Memory Context or General endpoint")
                 .with_diagnostic(DiagnosticDetail::new(DiagnosticCode::RouteUnconfigured))
         })?;
+        let endpoint = self.status.context_endpoint(endpoint);
         let mut previous = Vec::new();
         let mut missing = 0;
         for locator in earlier {
@@ -347,7 +366,7 @@ impl MemoryContextTurn {
         }
         let mut authorization_failure = None;
         let answer = investigate_memory_context(
-            endpoint.as_ref(),
+            &endpoint,
             question,
             earlier_evidence,
             |request| {
@@ -511,6 +530,7 @@ impl MemoryContextTurn {
             ));
         }
         self.pending = Some(operation.clone());
+        self.status.awaiting_delivery(None);
         Ok(PreparedMemoryContextDelivery {
             operation,
             opens_exact_tools,
@@ -524,43 +544,53 @@ impl MemoryContextTurn {
         stable_id: &str,
         router: &CapabilityRouter,
     ) -> Result<MemoryContextDeliveryOutcome, ProductError> {
-        with_operation_reference(OperationReference::current_or_new(), || {
+        let reference = OperationReference::current_or_new();
+        with_operation_reference(reference, || {
             let started = Instant::now();
+            self.status.begin(LiveStage::Delivery, reference);
+            self.status.awaiting_delivery(None);
             let result = self.resolve_bound_delivery(stable_id, router);
             match result {
                 Ok(outcome) => {
                     match outcome {
                         MemoryContextDeliveryOutcome::Confirmed { .. } => {
+                            self.status.complete();
                             diagnostics::report_completed(
                                 "memory_context",
                                 "delivery",
                                 started.elapsed(),
                             );
                         }
-                        MemoryContextDeliveryOutcome::Pending => diagnostics::report_deferred(
-                            "memory_context",
-                            "delivery",
-                            &DiagnosticDetail::new(DiagnosticCode::DeliveryUnconfirmed),
-                            started.elapsed(),
-                            None,
-                        ),
+                        MemoryContextDeliveryOutcome::Pending => {
+                            let detail = DiagnosticDetail::new(DiagnosticCode::DeliveryUnconfirmed);
+                            self.status.awaiting_delivery(Some(detail));
+                            diagnostics::report_deferred(
+                                "memory_context",
+                                "delivery",
+                                &detail,
+                                started.elapsed(),
+                                None,
+                            );
+                        }
                         MemoryContextDeliveryOutcome::Rejected => {
+                            let detail = DiagnosticDetail::new(DiagnosticCode::HostUnavailable);
+                            self.status.failed(detail);
                             diagnostics::report_failed_attempt(
                                 "memory_context",
                                 "delivery",
-                                &DiagnosticDetail::new(DiagnosticCode::HostUnavailable),
+                                &detail,
                                 started.elapsed(),
                             )
                         }
                     }
                     Ok(outcome)
                 }
-                Err(error) => Err(crate::error::report_failure(
-                    "memory_context",
-                    "delivery",
-                    error,
-                    started,
-                )),
+                Err(error) => {
+                    let error =
+                        crate::error::report_failure("memory_context", "delivery", error, started);
+                    self.status.failed(error.safe_diagnostic());
+                    Err(error)
+                }
             }
         })
     }

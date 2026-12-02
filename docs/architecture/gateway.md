@@ -91,6 +91,10 @@ Authorization is checked at the Instance boundary and again for sensitive operat
 
 Gateway emits operation outcomes on the `reliquary::diagnostics` target. It projects typed failures before a retry or a held result consumes them. Operation references correlate a synchronous host request with its Core error. A managed attempt uses its own reference. Native services can install the shared bounded local sink under their profile lease before mounting owners. The sink accepts only the normalized diagnostic fields and writes asynchronously. [Diagnostics implementation](../../crates/reliquary-runtime-gateway/src/diagnostics.rs) · [Operator workflow](../operator-workflow.md#read-runtime-diagnostics)
 
+Live status belongs to the mounted owner. The Perception worker projects its admitted attempt, actual endpoint waits and scheduler deadline alongside the existing diagnostic. A committed Observation batch or audit receipt advances the latest progress timestamp. Mount removal drops the projection, and route or grant changes make old entries invisible. Status reads use the existing operator authority and leave the scheduler and persistence paths independent. [Live projection](../../crates/reliquary-runtime-gateway/src/live_status.rs) · [Perception worker](../../crates/reliquary-runtime-gateway/src/instance_perception.rs)
+
+The shared audit and Ego workers register at their existing admission boundaries. The native import and processing coordinator register source staging and running stages and track each owner's committed work. Foreground recall status lives with its exact Root controller, outside the owner projection, and uses the existing retrieval binding checks. [Processing coordinator](../../crates/reliquary-runtime-gateway/src/instance_processing.rs) · [Live work API](../public-product-api.md#live-work)
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.

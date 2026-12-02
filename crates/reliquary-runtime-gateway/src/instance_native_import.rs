@@ -1,6 +1,10 @@
 use super::*;
 use crate::instance_observation_reads::ObservationRead;
 use crate::instance_owner::RelMount;
+use crate::{
+    diagnostics::{self, OperationReference, with_operation_reference},
+    live_status::work_failure,
+};
 use reliquary_application::native_import_source::{
     HermesCopiedSourceTurn, HermesCopyScope, HermesCopySourceChange, HermesCopySourceChangeReceipt,
     NativeImportPlan, NativeImportStageError, NativeImportStageResult, NativeImportStatus,
@@ -117,13 +121,41 @@ impl Instance {
             self.authorize_routed_owners(owner, phy)?;
             self.with_entity_phy_writer(phy, |_| ())?;
         }
-        self.with_rel_writer(owner, |writer| {
-            plan.stage(writer, self.principal(), || match destination {
-                Some(phy) => self.authorize_routed_owners(owner, phy).is_ok(),
-                None => self.ensure_credential_active().is_ok(),
-            })
-        })?
-        .map_err(import_error)
+        let status = self.watch_work(owner, true, LiveWorkflow::Import, || true);
+        let reference = OperationReference::current_or_new();
+        status.queued(reference);
+        with_operation_reference(reference, || {
+            let result = self
+                .with_rel_writer(owner, |writer| {
+                    status.begin(LiveStage::Import, reference, None);
+                    plan.stage(writer, self.principal(), || match destination {
+                        Some(phy) => self.authorize_routed_owners(owner, phy).is_ok(),
+                        None => self.ensure_credential_active().is_ok(),
+                    })
+                })
+                .and_then(|result| result.map_err(import_error));
+            match &result {
+                Ok(receipt) => {
+                    if !receipt.already_staged {
+                        status.committed(
+                            LiveStage::Import,
+                            Some(LiveCounts {
+                                completed: receipt.episode_ids.len(),
+                                pending: None,
+                                partial: false,
+                            }),
+                        );
+                    }
+                    status.complete();
+                }
+                Err(error) => {
+                    let detail = work_failure(error);
+                    status.failed(detail);
+                    diagnostics::report_failure("native_import", "staging", &detail);
+                }
+            }
+            result
+        })
     }
 
     pub fn read_hermes_archive_range(

@@ -252,6 +252,7 @@ impl Gateway {
         owners
             .remove(&owner)
             .ok_or(GatewayError::UnknownOwner(owner))?;
+        self.live_status.unmount(owner);
         Ok(())
     }
 
@@ -281,6 +282,7 @@ impl Gateway {
         Ok(Instance {
             credential_publication: Arc::clone(&self.credential_publication),
             owners: Arc::clone(&self.owners),
+            live_status: Arc::clone(&self.live_status),
             rel_topology: Arc::clone(&self.rel_topology),
             principal: Arc::from(principal),
             instance_id: Uuid::new_v4(),
@@ -354,6 +356,7 @@ impl Gateway {
             return Err(GatewayError::DuplicateOwner(owner));
         }
         owners.insert(owner, mounted);
+        self.live_status.mount(owner);
         Ok(())
     }
 }

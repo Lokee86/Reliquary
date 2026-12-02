@@ -577,13 +577,29 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         "--max-episodes",
         "1",
     ];
-    let report = cli.json(&process);
+    let with_live_status = [process.as_slice(), &["--live-status"]].concat();
+    let report = cli.json(&with_live_status);
     assert_eq!(report["report"]["state"], "ready");
     assert_eq!(report["report"]["import_id"], import_id);
     assert_eq!(report["report"]["insomnia"]["rel_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["phy_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["import_complete"], true);
     assert_eq!(cli.json(&process)["report"]["state"], "ready");
+    let resume = cli.json(&[
+        "rel",
+        "work",
+        "resume",
+        rel,
+        "--import",
+        import_id,
+        "--config",
+        config,
+        "--phy",
+        phy,
+        "--live-status",
+    ]);
+    assert_eq!(resume["operation"], "process");
+    assert_eq!(resume["report"]["state"], "ready");
 
     let search = cli.json(&[
         "rel", "search", rel, "--mode", "hybrid", "--query", QUERY, "--config", config,

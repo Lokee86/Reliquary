@@ -110,6 +110,7 @@ pub enum DiagnosticCode {
     InferenceInvalidResponse,
     DeliveryUnconfirmed,
     ProcessingHeld,
+    AuditCadence,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -234,6 +235,11 @@ impl DiagnosticCode {
             Self::ProcessingHeld => (
                 "processing_held",
                 "The existing processing record is held for retry or review.",
+                None,
+            ),
+            Self::AuditCadence => (
+                "audit_cadence",
+                "The audit is waiting for enough owner changes.",
                 None,
             ),
         }
