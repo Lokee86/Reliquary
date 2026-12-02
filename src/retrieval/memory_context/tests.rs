@@ -1,4 +1,7 @@
 use super::*;
+#[cfg(feature = "profile-diagnostics")]
+use crate::diagnostics;
+use crate::diagnostics::{OperationReference, with_operation_reference};
 use crate::{
     CorrectMemoryRequest, EarlierMemoryContextPackage, MemoryAssociationAction,
     MemoryAssociationRequest, MemoryBodyId, MemoryContextClock,
