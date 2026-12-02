@@ -44,6 +44,7 @@ The roadmap tracks open work and implementation status. The dated plans preserve
 - [rel-dependency-port-spec-2026-11-18.md](rel-dependency-port-spec-2026-11-18.md) - REL dependency declarations, context, and compatibility.
 - [rel-homogeneity-plan-2026-11-18.md](rel-homogeneity-plan-2026-11-18.md) - Scope-free creation and Hermes integration sequence.
 - [rel-homogeneity-spec-2026-11-18.md](rel-homogeneity-spec-2026-11-18.md) - Scope-free creation, host roles, and legacy file compatibility.
+- [reliquary-governance-spec-2026-12-02.md](reliquary-governance-spec-2026-12-02.md) - Shared role policy, registered PHY access and encrypted RELs.
 - [roadmap.md](roadmap.md) - Roadmap documentation.
 - [temporal-search-spec-2026-11-23.md](temporal-search-spec-2026-11-23.md) - Chronos evidence, time windows, and acceptance gates for Memory and Archive search.
 <!-- doc-ledger:files:end -->
