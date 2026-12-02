@@ -88,7 +88,7 @@ The standard profile does not create credentials for those IDs. Switchboard sele
 | Observation contribution and Verify | explicit hosted decision override, then configured General Decision, then unavailable |
 | Embedding | explicit compatible Embedding route only |
 
-Entity extraction is its own general route and is not an Entity-resolution decision route. A selected route's provider failure is reported; Switchboard does not silently step down to another route after a request fails. Do not infer route readiness from a stored model label alone.
+Entity Extraction uses its configured general route to extract exact mention spans from accepted Memory bodies. When the route is absent, the processor uses the configured Insomnia or general endpoint with the same extraction prompt. Entity Resolution uses its own route after Dream. A selected route's provider failure is reported directly.
 
 ## Product settings and CVCFG contract
 

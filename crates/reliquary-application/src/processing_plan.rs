@@ -11,6 +11,7 @@ const MAX_STATUS_IDS: usize = 128;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportStage {
+    EntityExtraction,
     Entity,
     Relationship,
     Vectors,
@@ -18,13 +19,14 @@ pub enum ImportStage {
     HistoricalFreshness,
 }
 
-// Imported entity resolution needs the original accepted Memory body. Vector
-// coverage supplies the ranked Dream frontier. Settlement seals that frontier.
-pub const IMPORT_POSTPROCESSING: [ImportStage; 5] = [
-    ImportStage::Entity,
-    ImportStage::Relationship,
+// Exact spans are available at the Dream boundary. Entity Resolution can
+// then use the settled Memory graph and historical Freshness seals the import.
+pub const IMPORT_POSTPROCESSING: [ImportStage; 6] = [
+    ImportStage::EntityExtraction,
     ImportStage::Vectors,
     ImportStage::Dream,
+    ImportStage::Entity,
+    ImportStage::Relationship,
     ImportStage::HistoricalFreshness,
 ];
 
@@ -57,7 +59,7 @@ pub struct StageProgress {
 pub fn import_stages(target: ImportProcessingTarget) -> Vec<StageProgress> {
     let stages: &[ImportStage] = match target {
         ImportProcessingTarget::Ready => &IMPORT_POSTPROCESSING,
-        ImportProcessingTarget::EntityResolution => &[ImportStage::Entity],
+        ImportProcessingTarget::EntityResolution => &IMPORT_POSTPROCESSING[..4],
     };
     stages
         .iter()

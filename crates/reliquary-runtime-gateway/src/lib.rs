@@ -508,6 +508,7 @@ pub use workflow_workers::{
     DreamWorker, EntityWorker, FreshnessWorker, OwnerWorkflowSet, VectorWorker,
 };
 
+mod entity_processing;
 mod host_memory_delivery;
 mod instance_entity;
 mod instance_identity;

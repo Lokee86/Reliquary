@@ -228,7 +228,7 @@ impl Instance {
         )
     }
 
-    /// Drain a staged import's Insomnia work and resolve its accepted Entity mentions.
+    /// Drain Insomnia, extract mentions, settle Dream, and resolve Entity mentions.
     ///
     /// An optional Episode ID retries that exact held import Episode. On success the
     /// report marks Entity complete and the import remains resumable for later stages.
@@ -294,6 +294,7 @@ impl Instance {
             endpoint,
             runtime.insomnia_ownership_endpoint(),
             runtime.dream_endpoint(),
+            runtime.entity_extraction_endpoint(),
             runtime.entity_endpoint(),
             runtime.embedding_endpoint(),
             route_identity,

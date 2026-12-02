@@ -32,7 +32,7 @@ For temporal requests, Application applies the source-time or Chronos predicate 
 
 Cross-owner workflows keep each mutable authority local. When an operation affects REL and PHY, it uses explicit receipts, copy/reopen verification, or reconciliation rather than exposing a shared store. Retry behavior uses stable request/owner identities and current cuts; stale preparations are rejected or recomputed instead of applied over newer state.
 
-The Entity Resolution target limits the native import stage plan to the Entity stage after Insomnia is complete. Successful mention publication leaves the source epoch open. Full processing can reuse the admitted mention resolutions and continue the stage plan.
+Live processing and native import use the same semantic order. Entity Extraction reads final accepted Memory bodies and saves the exact mention spans before vectors and Dream. Entity Resolution follows settled Dream and uses the owner-local Memory graph as evidence. An explicit native Entity Resolution target leaves an open source epoch staged. Full processing uses the saved spans and accepted decisions when it completes later.
 
 Native import Dream retries a conflicting lifecycle proposal up to twice on the same pinned Memory frontier before any later Memory can publish. If the conflict persists, Application evaluates the final judgments in pinned candidate order, retains the compatible decisions, and records each incompatible pair as rejected. The validated effects and pair outcomes are published through the same grouped owner commit before the next Memory advances. Provider errors and stale owner evidence still follow their existing failure paths.
 

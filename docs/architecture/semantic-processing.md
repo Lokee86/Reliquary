@@ -33,6 +33,8 @@ Inputs are grounded in accepted owner records or explicit caller-provided eviden
 
 The Entity Resolution response schema enumerates the same mention kinds as the evaluator. Responses still pass through local kind, identity, and candidate checks before Application can publish a resolution.
 
+Entity Extraction takes accepted Memory text and returns verbatim spans with field and occurrence selectors. Reliquary binds the computed byte offsets to the immutable Memory body. An empty span list records a completed extraction. Dream can build the Memory graph before the separate Entity Resolution pass evaluates the saved spans against that graph.
+
 Stateful lifecycle and recovery are not hidden in these computation packages. For example, candidate reevaluation after an owner change belongs to Application's recheck step; durable write/replay belongs to owner-session/stores. The exact external model behavior is not proven by unit tests and is governed by configured endpoints in [Switchboard](switchboard.md).
 
 Insomnia receives the verified principal on each attributed Archive turn, including turns resolved as supporting evidence. Its ownership classifier distinguishes personal state from project state even when the speaker is unknown. Gateway enforces author and destination authority before committing the classifier's personal proposals.

@@ -24,7 +24,8 @@ pub use reliquary_insomnia_store::{
 };
 pub use reliquary_memory_core::{
     MemoryBody, MemoryBodyId, MemoryDraft, MemoryError, MemoryHistory, MemoryId, MemoryRecord,
-    MemoryRevision, MemorySourceRef, MemoryTemporalInference, PayloadState, TemporalIndicationKind,
+    MemoryRevision, MemoryRoutingField, MemoryRoutingMention, MemoryRoutingMetadata,
+    MemorySourceRef, MemoryTemporalInference, PayloadState, TemporalIndicationKind,
     TemporalInference, TemporalInferenceResolution, TerminalTombstone, memory_body_id, memory_id,
 };
 pub use reliquary_perception_store::{

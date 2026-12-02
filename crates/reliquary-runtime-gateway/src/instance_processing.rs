@@ -217,6 +217,7 @@ impl Gateway {
         endpoint: Option<Arc<dyn GeneralEndpoint>>,
         ownership: Option<Arc<dyn GeneralEndpoint>>,
         dream: Option<Arc<dyn GeneralEndpoint>>,
+        entity_extraction: Option<Arc<dyn GeneralEndpoint>>,
         entity: Option<Arc<dyn GeneralEndpoint>>,
         embedding: Option<Arc<dyn EmbeddingEndpoint>>,
         route_identity: ProcessingRouteIdentity,
@@ -238,10 +239,13 @@ impl Gateway {
             ));
         }
         if options.import_id.is_some() {
-            let full_import = options.import_target == ImportProcessingTarget::Ready;
             for (available, missing) in [
                 (
-                    !full_import || dream.is_some(),
+                    entity_extraction.is_some(),
+                    "import processing requires an Entity Extraction route",
+                ),
+                (
+                    dream.is_some(),
                     "import processing requires a configured Dream route",
                 ),
                 (
@@ -249,7 +253,7 @@ impl Gateway {
                     "import processing requires a configured Entity Resolution route",
                 ),
                 (
-                    !full_import || embedding.is_some(),
+                    embedding.is_some(),
                     "import processing requires a configured embedding route",
                 ),
             ] {
@@ -414,6 +418,7 @@ impl Gateway {
                                     options.import_target,
                                     ImportProcessingRoutes {
                                         dream,
+                                        entity_extraction,
                                         entity,
                                         embedding,
                                         dream_policy: route_identity.live_dream,
@@ -462,6 +467,7 @@ impl Gateway {
                                     options.destination,
                                     ImportProcessingRoutes {
                                         dream,
+                                        entity_extraction,
                                         entity,
                                         embedding,
                                         dream_policy: route_identity.live_dream,

@@ -4,7 +4,7 @@
 use super::*;
 use crate::records::memory_prune_proof::{
     MEMORY_BODY, frame_history_digest, grouped_completion_without_bodies, memory_structure_digest,
-    safe_memory_only_frames, tombstone_digest,
+    prunes_memory_routing, safe_memory_only_frames, tombstone_digest,
 };
 use crate::records::{
     HistoryPruneManifest, HistoryRetentionDescriptor, PrunedPayload, RetentionDomain,
@@ -207,6 +207,9 @@ fn transform_terminal_memory_copy(
     while let Some(mut frame) = cursor.next_frame().map_err(|e| e.to_string())? {
         payload.clear();
         frame.read_to_end(&mut payload).map_err(|e| e.to_string())?;
+        if prunes_memory_routing(&payload, &bodies)? {
+            continue;
+        }
         if payload.starts_with(b"RELINSC7") {
             let (rewritten, removed) = grouped_completion_without_bodies(&payload, &bodies)?;
             removed_grouped_bodies.extend(removed);

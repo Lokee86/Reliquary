@@ -1,8 +1,8 @@
 //! Run Application-declared LIVE stages on the normal processing lease.
 mod dream;
-mod entity;
 use crate::{
     GatewayError, Instance, OwnerId, OwnerSessionError, ProcessingState,
+    entity_processing::{EntityStages, EntityTargets},
     insomnia_worker::{SharedEndpoint, now_ns},
     processing_stages::ImportProcessingRoutes,
 };
@@ -12,6 +12,7 @@ use reliquary_application::{
     processing_plan::{ImportStage, StageState},
 };
 use reliquary_switchboard::GeneralEndpoint;
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 impl Instance {
@@ -37,12 +38,41 @@ impl Instance {
         stage: ImportStage,
     ) -> Result<LiveStageProgress, GatewayError> {
         match stage {
-            ImportStage::Entity => Ok(self.live_entity_work(owner, phy, 0)?.0),
-            ImportStage::Dream => Ok(self.live_dream_work(owner, phy, 0)?.0),
+            ImportStage::Entity => Ok(self
+                .entity_resolution_work(owner, &self.live_entity_targets(owner, phy)?, 0)?
+                .0),
+            ImportStage::Dream => Ok(self
+                .live_dream_work(owner, &self.live_entity_targets(owner, phy)?, 0)?
+                .0),
             _ => Err(GatewayError::RetrievalUnavailable(
                 "unsupported LIVE stage status",
             )),
         }
+    }
+
+    fn live_entity_targets(
+        &self,
+        owner: OwnerId,
+        phy: Option<OwnerId>,
+    ) -> Result<EntityTargets, GatewayError> {
+        if let Some(phy) = phy {
+            self.authorize_routed_owners(owner, phy)?;
+        }
+        self.with_reliquary(owner, |rel| {
+            let mut local = Vec::new();
+            let mut private = Vec::new();
+            let mut seen_local = BTreeSet::new();
+            let mut seen_private = BTreeSet::new();
+            rel.visit_live_outputs(phy.map(OwnerId::as_bytes), |row| {
+                local.extend(row.local.into_iter().filter(|id| seen_local.insert(*id)));
+                private.extend(row.routed.into_iter().filter(|id| seen_private.insert(*id)));
+            });
+            let mut targets = vec![(owner, local)];
+            if let Some(phy) = phy {
+                targets.push((phy, private));
+            }
+            targets
+        })
     }
 
     pub fn live_routed_memory_count(
@@ -73,6 +103,14 @@ pub(crate) fn run_live_stages(
     mut report: impl FnMut(LiveStageProgress),
 ) -> Result<ProcessingState, GatewayError> {
     let stopped = || stop.load(Ordering::Acquire);
+    let targets = instance.live_entity_targets(owner, phy)?;
+    let entities = EntityStages {
+        instance,
+        source: owner,
+        open_import: None,
+        stop,
+        live,
+    };
     let mut dream_work = Vec::new();
     let mut dream_status = LiveStageProgress::new(ImportStage::Dream);
     let mut profile = None;
@@ -86,47 +124,17 @@ pub(crate) fn run_live_stages(
         report(progress.clone());
         let result = (|| -> Result<(), GatewayError> {
             match stage {
+                ImportStage::EntityExtraction => {
+                    progress =
+                        entities.extract(&targets, routes.entity_extraction.as_ref(), limit)?;
+                }
                 ImportStage::Entity => {
-                    live.rel.running(crate::LiveStage::EntityResolution);
-                    let (status, work) = instance.live_entity_work(owner, phy, limit)?;
-                    progress = status;
-                    if !work.is_empty() {
-                        let Some(endpoint) = routes.entity.as_ref() else {
-                            progress.state = StageState::NotConfigured;
-                            return Ok(());
-                        };
-                        for input in work {
-                            if stopped() {
-                                break;
-                            }
-                            let id = input.work_id();
-                            let local = input.mention.owner_id == owner.as_bytes();
-                            let status = live.owner(local, crate::LiveStage::EntityResolution);
-                            let endpoint = SharedEndpoint(
-                                crate::instance_processing::ProcessingLive::general(
-                                    status,
-                                    crate::LiveStage::EntityResolution,
-                                    endpoint.clone(),
-                                ),
-                            );
-                            if instance.process_live_mention(
-                                owner,
-                                input,
-                                endpoint.clone(),
-                                stop,
-                            )? {
-                                progress.pending -= 1;
-                                progress.completed += 1;
-                                progress.work_ids.retain(|work| work != &id);
-                                status.committed(crate::LiveStage::EntityResolution, None);
-                            }
-                        }
-                        progress.finish_status();
-                    }
+                    progress = entities.resolve(&targets, routes.entity.as_ref(), limit)?.0;
                 }
                 ImportStage::Vectors => {
                     live.rel.running(crate::LiveStage::Vectors);
-                    (dream_status, dream_work) = instance.live_dream_work(owner, phy, limit)?;
+                    (dream_status, dream_work) =
+                        instance.live_dream_work(owner, &targets, limit)?;
                     if !dream_work.is_empty() {
                         progress.pending = dream_work
                             .iter()

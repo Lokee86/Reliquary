@@ -31,6 +31,7 @@ struct Provider {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
     requests: Arc<AtomicUsize>,
+    calls: Arc<Mutex<Vec<String>>>,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -41,8 +42,10 @@ impl Provider {
         listener.set_nonblocking(true).unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let requests = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(Mutex::new(Vec::new()));
         let shutdown = stop.clone();
         let count = requests.clone();
+        let recorded = calls.clone();
         let worker = thread::spawn(move || {
             while !shutdown.load(Ordering::Acquire) {
                 match listener.accept() {
@@ -51,7 +54,7 @@ impl Provider {
                             count.fetch_add(1, Ordering::Relaxed) < 64,
                             "provider call limit"
                         );
-                        serve(stream);
+                        serve(stream, &recorded);
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
@@ -64,6 +67,7 @@ impl Provider {
             addr,
             stop,
             requests,
+            calls,
             worker: Some(worker),
         }
     }
@@ -79,7 +83,7 @@ impl Drop for Provider {
     }
 }
 
-fn serve(mut stream: TcpStream) {
+fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>) {
     const MAX_REQUEST: u64 = 256 * 1024;
     let timeout = Some(Duration::from_secs(5));
     stream.set_nonblocking(false).unwrap();
@@ -118,6 +122,10 @@ fn serve(mut stream: TcpStream) {
     let mut body = vec![0; length as usize];
     reader.read_exact(&mut body).unwrap();
     let request: Value = serde_json::from_slice(&body).unwrap();
+    let schema = request["response_format"]["json_schema"]["name"]
+        .as_str()
+        .unwrap_or("embedding_or_decision");
+    calls.lock().unwrap().push(schema.to_owned());
     let body = provider_reply(&request).to_string();
     write!(
         stream,
@@ -155,15 +163,51 @@ fn provider_reply(request: &Value) -> Value {
     let schema = request["response_format"]["json_schema"]["name"]
         .as_str()
         .unwrap();
+    let payload = || {
+        serde_json::from_str::<Value>(
+            request["messages"].as_array().unwrap().last().unwrap()["content"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap()
+    };
     let entity_reply = match schema {
+        "insomnia_memory_entity_mentions" => {
+            assert_eq!(request["model"], "extraction-fixture");
+            let input = payload();
+            let rows = input["memories"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    let key = row["memory_key"].as_str().unwrap().to_owned();
+                    let spans = if row["content"].as_str().unwrap().starts_with("Lantern") {
+                        json!([{"field":"content","text":"Lantern","occurrence":0}])
+                    } else {
+                        json!([])
+                    };
+                    (key, json!({"entity_mentions":spans}))
+                })
+                .collect::<serde_json::Map<_, _>>();
+            Some(json!({"memories":rows}))
+        }
         "entity_admission" => Some(json!({
             "decision":"create_new","reason":"named_referent","promotion_policy":"immediate",
             "entity_kind":"application","entity_summary":"Lantern release application"
         })),
-        "entity_resolution" => Some(json!({
-            "decision":"create_new","reason":"named_referent","target_candidate_index":0,
-            "identity_relation":"related_distinct","mention_kind":"application"
-        })),
+        "entity_resolution" => {
+            if payload()["candidates"].as_array().unwrap().is_empty() {
+                Some(json!({
+                    "decision":"create_new","reason":"named_referent","target_candidate_index":0,
+                    "identity_relation":"related_distinct","mention_kind":"application"
+                }))
+            } else {
+                Some(json!({
+                    "decision":"resolve_existing","reason":"context_match","target_candidate_index":0,
+                    "identity_relation":"same_identity","mention_kind":"application"
+                }))
+            }
+        }
         _ => None,
     };
     if let Some(output) = entity_reply {
@@ -196,11 +240,6 @@ fn provider_reply(request: &Value) -> Value {
                     source_text(id),
                 );
                 memory["source_node_id"] = json!(id);
-                if id == "accepted" {
-                    memory["routing_mentions"] = json!([{
-                        "field":"content","start_byte":0,"end_byte":7,"text":"Lantern"
-                    }]);
-                }
                 json!({"candidates":[memory]})
             }
             "dream_pair_classification" => json!({
@@ -221,16 +260,10 @@ fn provider_reply(request: &Value) -> Value {
             "evidence_requests":[]
         }),
         "insomnia_memory_ownership" => json!({"ownership":{"g000":"project","g001":"user"}}),
-        "insomnia_memory_wording" => {
-            let mut project = candidate("fact", "project", "project", "Amber checklist", PROJECT);
-            project["routing_mentions"] = json!([{
-                "field":"content","start_byte":0,"end_byte":7,"text":"Lantern"
-            }]);
-            json!({"candidates":[
-                project,
-                candidate("preference","communication","user","Meeting window",PRIVATE)
-            ]})
-        }
+        "insomnia_memory_wording" => json!({"candidates":[
+            candidate("fact", "project", "project", "Amber checklist", PROJECT),
+            candidate("preference","communication","user","Meeting window",PRIVATE)
+        ]}),
         other => panic!("unexpected general provider schema {other}"),
     };
     json!({"choices":[{"message":{"content":output.to_string()}}]})
@@ -248,6 +281,13 @@ fn live_cli_drains_entity_and_first_cycle_dream_then_reopens_without_inference()
         config,
         "general",
         "live-fixture",
+        &url,
+        &["--provider", "openai-ready"],
+    );
+    cli.set_route(
+        config,
+        "entity-extraction",
+        "extraction-fixture",
         &url,
         &["--provider", "openai-ready"],
     );
@@ -317,9 +357,10 @@ fn live_cli_drains_entity_and_first_cycle_dream_then_reopens_without_inference()
     ];
     assert_eq!(cli.json(&process)["report"]["state"], "ready");
     accept("followup", LIVE_FOLLOWUP, revision, Some("accepted"));
+    let before_followup = provider.calls.lock().unwrap().len();
     let ready = cli.json(&process);
     assert_eq!(ready["report"]["state"], "ready");
-    for (stage, count) in [("entity", 1), ("dream", 2)] {
+    for (stage, count) in [("entity_extraction", 2), ("entity", 2), ("dream", 2)] {
         let progress = ready["report"]["live_stages"]
             .as_array()
             .unwrap()
@@ -332,10 +373,22 @@ fn live_cli_drains_entity_and_first_cycle_dream_then_reopens_without_inference()
     }
     let after = provider.requests.load(Ordering::Relaxed);
     assert!(after > 3);
+    {
+        let calls = provider.calls.lock().unwrap();
+        let followup = &calls[before_followup..];
+        let index = |schema| {
+            followup
+                .iter()
+                .position(|call| call == schema)
+                .unwrap_or_else(|| panic!("missing {schema} in {followup:?}"))
+        };
+        assert!(index("insomnia_memory_entity_mentions") < index("dream_pair_classification"));
+        assert!(index("dream_pair_classification") < index("entity_resolution"));
+    }
     assert_eq!(cli.json(&process)["report"]["state"], "ready");
     assert_eq!(
         cli.json(&["rel", "entity-resolution", "status", rel])["progress"]["completed"],
-        1
+        2
     );
     assert_eq!(
         cli.json(&["rel", "dream", "status", rel])["progress"]["completed"],
@@ -560,6 +613,13 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         "provider route probed: embedding"
     );
     assert_eq!(provider.requests.load(Ordering::Relaxed), 5);
+    cli.set_route(
+        config,
+        "entity-extraction",
+        "extraction-fixture",
+        &base,
+        &["--provider", "openai-ready"],
+    );
 
     let owners = [("rel", rel), ("phy", phy)];
     let [rel_id, phy_id] = owners.map(|(family, path)| {
@@ -591,16 +651,22 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     ];
     let mut through_entity = process;
     through_entity[6] = "entity-resolution";
-    let before = provider.requests.load(Ordering::Relaxed);
     let entity = cli.json(&through_entity);
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
     assert_eq!(entity["report"]["insomnia"]["import_complete"], false);
+    let stages = entity["report"]["stages"].as_array().unwrap();
     assert_eq!(
-        entity["report"]["stages"],
-        json!([{"stage":"entity","state":"complete","required":true,"completed":1}])
+        stages
+            .iter()
+            .map(|stage| stage["stage"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["entity_extraction", "vectors", "dream", "entity"]
     );
+    assert!(stages.iter().all(|stage| stage["state"] == "complete"));
+    assert_eq!(stages[0]["completed"], 2);
+    assert_eq!(stages[3]["completed"], 1);
     assert_eq!(
         cli.json(&["rel", "source", "status", rel, "--import", import_id])["status"]["state"],
         "staged"
@@ -610,14 +676,24 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         only(&entities["page"]["items"])["value"]["canonical_name"],
         "Lantern"
     );
-    let after = provider.requests.load(Ordering::Relaxed);
-    assert_eq!(
-        after - before,
-        5,
-        "expected only Insomnia and Entity requests"
-    );
-    assert_eq!(cli.json(&through_entity), entity);
-    assert_eq!(provider.requests.load(Ordering::Relaxed), after);
+    let tracked_calls = || {
+        provider
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|schema| {
+                matches!(
+                    schema.as_str(),
+                    "insomnia_memory_entity_mentions" | "entity_resolution"
+                )
+            })
+            .count()
+    };
+    let after = tracked_calls();
+    assert_eq!(after, 3);
+    assert_eq!(cli.json(&through_entity)["ok"], true);
+    assert_eq!(tracked_calls(), after);
 
     let with_live_status = [process.as_slice(), &["--live-status"]].concat();
     let report = cli.json(&with_live_status);
@@ -626,15 +702,12 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(report["report"]["insomnia"]["rel_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["phy_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["import_complete"], true);
-    let sealed_requests = provider.requests.load(Ordering::Relaxed);
+    let sealed_requests = tracked_calls();
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);
     assert_eq!(sealed_entity["report"]["insomnia"]["import_complete"], true);
-    assert_eq!(
-        only(&sealed_entity["report"]["stages"])["state"],
-        "complete"
-    );
-    assert_eq!(provider.requests.load(Ordering::Relaxed), sealed_requests);
+    assert_eq!(sealed_entity["report"]["stages"][3]["state"], "complete");
+    assert_eq!(tracked_calls(), sealed_requests);
     assert_eq!(cli.json(&process)["report"]["state"], "ready");
     let resume = cli.json(&[
         "rel",

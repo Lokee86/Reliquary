@@ -1136,6 +1136,7 @@ mod community_recompute;
 pub use community_recompute::{CommunityRecomputeCut, CommunityRecomputeInput};
 mod management;
 mod management_association;
+mod memory_routing;
 pub use management_association::MemoryAssociationCut;
 #[path = "session/user_memory.rs"]
 mod user_memory;

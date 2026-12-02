@@ -104,6 +104,7 @@ fn fixture_response(request: &Value, _: bool) -> Value {
                 output["ownership"].as_object_mut().unwrap().remove("g001");
             }
             "insomnia_memory_wording" => output["candidates"].as_array_mut().unwrap().truncate(1),
+            "insomnia_memory_entity_mentions" => {}
             _ => panic!("unexpected fixture schema"),
         }
         output

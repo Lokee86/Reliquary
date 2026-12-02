@@ -49,7 +49,6 @@ mod entity_workflow;
 mod external_source_workflow;
 mod freshness_due_workflow;
 mod history_workflow;
-pub mod import_entity_work;
 mod ingest_publication;
 mod maintenance_workflow;
 mod management_workflow;
@@ -153,7 +152,9 @@ pub use rel_reconciliation_workflow::{
     ReconciledRelOwner, RelReconciliationEvidence, reconcile_rel_owner,
 };
 pub use reliquary_dream::{DreamClassifier, DreamVerificationPolicy, DreamVerifier};
-pub use reliquary_entity_resolution::TextField;
+pub use reliquary_entity_resolution::{
+    EntityExtractionInput, MAX_ENTITY_EXTRACTION_BATCH, TextField, extract_memory_mentions,
+};
 pub use reliquary_owner_session::{
     ArchivePruneReport, EntityPruneReport, ProfileRepairError, ProfileRepairPlan,
     ProfileRepairReport, RelationshipPruneReport, RetiredProfilePruneReport,

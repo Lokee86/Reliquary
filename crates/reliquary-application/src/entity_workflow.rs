@@ -112,18 +112,6 @@ impl EntityOwnerSession<'_> {
             Self::MountedPhy(s) => s.dream_duplicate_context(seeds),
         }
     }
-    pub(crate) fn memory_ids_page(
-        &self,
-        after: Option<MemoryId>,
-        limit: usize,
-    ) -> Result<(u64, Vec<MemoryId>), OwnerSessionError> {
-        match self {
-            Self::Rel(session) => session.memory_ids_page(after, limit),
-            Self::Phy(session) => session.memory_ids_page(after, limit),
-            Self::MountedPhy(session) => session.memory_ids_page(after, limit),
-        }
-    }
-
     pub(crate) fn memory_vector_row(
         &self,
         profile: CompatibilityProfileId,

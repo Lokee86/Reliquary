@@ -55,6 +55,7 @@ pub enum LiveStage {
     Audit,
     Import,
     Insomnia,
+    EntityExtraction,
     Dream,
     EntityResolution,
     Vectors,
