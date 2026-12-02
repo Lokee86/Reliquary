@@ -32,7 +32,7 @@ python -B tools/local-performance/host_startup.py --binary $nativeHost --hermes-
 
 ## Native Mercury startup
 
-Use the matching gateway executable and the Mercury `websocket` test executable built with its opt-in startup test. Provide the same copied pair and the stored Archive compatibility profile. Set `RELIQUARY_ARCHIVE_PROFILE_OUTPUT` to a new local JSON path when running the Archive test below. It writes the dimensions, normalization, reference probes and query vector used by the loopback fixture. The private RPC uses the normal project binding. Imported Archive may have no hits visible to the test profile. The report includes its visible hit count.
+Use the matching gateway executable and the Mercury `websocket` test executable built with its opt-in startup test. Provide the same copied pair and the stored Archive compatibility profile. Set `RELIQUARY_ARCHIVE_PROFILE_OUTPUT` to a new local JSON path when running the Archive test below. It writes the dimensions, normalization, reference probes and query vector used by the loopback fixture. The private RPC reads the copied REL from Mercury's writable General slot. Imported Archive may have no hits visible to the test profile. The report includes its visible hit count.
 
 ```powershell
 python -B tools/local-performance/mercury_startup.py --gateway $gateway --test $websocketTest `
