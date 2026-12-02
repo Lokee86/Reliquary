@@ -257,7 +257,7 @@ impl GovernedService {
     fn phy_is_mounted(&self, owner: OwnerId) -> bool {
         self.gateway
             .record(owner)
-            .is_ok_and(|(_, kind, mounted)| kind == OwnerKind::Phy && mounted)
+            .is_ok_and(|(_, kind, mounted)| kind == OwnerKind::Phylactery && mounted)
     }
 }
 
