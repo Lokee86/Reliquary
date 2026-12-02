@@ -173,3 +173,40 @@ impl Container {
         self.replay_directory = ReplayDirectory::default();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn complete_directory_keeps_large_frames_after_reaching_its_budget() {
+        let mut directory = ReplayDirectory::new(64 * 1024 * 1024, true);
+        let large = ObjectRef {
+            offset: 4096,
+            length: 4096,
+        };
+        directory
+            .entries
+            .resize_with(MAX_COMPLETE_DIRECTORY_ENTRIES - 1, || ReplayEntry {
+                object: ObjectRef {
+                    offset: 40,
+                    length: 1,
+                },
+                prefix: [0; REPLAY_PREFIX_BYTES],
+            });
+        directory.record(large, &[7; REPLAY_PREFIX_BYTES]);
+        assert_eq!(directory.entries.len(), MAX_COMPLETE_DIRECTORY_ENTRIES);
+
+        directory.record(
+            ObjectRef {
+                offset: 8200,
+                length: 1,
+            },
+            b"x",
+        );
+        assert!(!directory.index_all);
+        assert_eq!(directory.entries.len(), 1);
+        assert_eq!(directory.entries[0].object, large);
+        assert_eq!(directory.entries[0].prefix, [7; REPLAY_PREFIX_BYTES]);
+    }
+}
