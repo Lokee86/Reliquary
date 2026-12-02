@@ -198,6 +198,13 @@ macro_rules! permissions {
         }
 
         impl Permission {
+            /// Exact REL operations available for role configuration.
+            pub fn rel_operations() -> impl Iterator<Item = Self> {
+                [$($(Self::$action,)+)+]
+                    .into_iter()
+                    .filter(|action| action.domain() == PermissionDomain::Rel)
+            }
+
             pub(crate) const fn domain(&self) -> PermissionDomain {
                 match self {
                     $($(Self::$action)|+ => PermissionDomain::$domain,)+

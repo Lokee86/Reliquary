@@ -156,17 +156,9 @@ impl GovernedService {
                             definition: RoleDefinition {
                                 name: "Owner".into(),
                                 tier: 1,
-                                permissions: [
-                                    Permission::Access,
-                                    Permission::CreateMemory,
-                                    Permission::EditMemory,
-                                    Permission::TombstoneMemory,
-                                    Permission::VerifyOwner,
-                                    Permission::CreatePin,
-                                    Permission::EditPin,
-                                    Permission::DeletePin,
-                                ]
-                                .into(),
+                                permissions: std::iter::once(Permission::Access)
+                                    .chain(Permission::rel_operations())
+                                    .collect(),
                                 scopes: [target.scope].into(),
                             },
                         },
