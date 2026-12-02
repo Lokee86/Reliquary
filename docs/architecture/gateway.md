@@ -99,6 +99,8 @@ Live and native import coordinators share the Entity stage operations and use th
 
 Owner processing retains the safe diagnostic from a failed endpoint call in the terminal stage status. Provider backpressure carries its retry interval when supplied. A subsequent call or a stage change clears the previous endpoint result so a later validation stop gets its own diagnostic.
 
+Live and native owner processing retry a failed transient inference request twice with a short delay. HTTP 429 defers the current attempt immediately with its provider retry interval when supplied. After a retryable dependency failure, the job reports `deferred` with a content-free diagnostic. Insomnia stores the next eligible time with the current attempt so an automatic or reopened worker can claim it. Revoked access, invalid accepted evidence, and uncertain durable publication without a safe retry remain blockers.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.

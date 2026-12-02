@@ -4,14 +4,17 @@ use crate::{
     diagnostics::{
         self, DiagnosticCode, DiagnosticDetail, OperationReference, with_operation_reference,
     },
-    insomnia_worker::{SharedEndpoint, now_ns, processing::process_claim},
+    insomnia_worker::{
+        SharedEndpoint, now_ns,
+        processing::{ClaimOutcome, process_claim},
+    },
     live_processing::run_live_stages,
     live_status::{LiveWork, ObservedEndpoint, work_failure},
     processing_stages::{ImportProcessingRoutes, run_import_stages},
 };
 use reliquary_application::live_processing::{LiveProcessingSelection, LiveStageProgress};
 use reliquary_application::processing_plan::{
-    ImportProcessingTarget, InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress,
+    ImportProcessingTarget, InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress, StageState,
     import_plan_identity, import_stages, inspect_insomnia_work,
 };
 use reliquary_owner_session::{ImportControlProgress, ImportRetryTarget, model::EpisodeId};
@@ -38,6 +41,7 @@ pub enum ProcessingState {
     Running,
     Stopped,
     Incomplete,
+    Deferred,
     Held,
     Failed,
     Idle,
@@ -50,6 +54,8 @@ pub struct ProcessingReport {
     pub import_id: Option<String>,
     pub insomnia: InsomniaProgress,
     pub stages: Vec<StageProgress>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<DiagnosticDetail>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub live_stages: Vec<LiveStageProgress>,
 }
@@ -135,6 +141,43 @@ impl ProcessingLive {
         })
     }
 
+    fn provider_diagnostic(&self) -> Option<DiagnosticDetail> {
+        self.phy
+            .provider_diagnostic()
+            .or_else(|| self.rel.provider_diagnostic())
+    }
+
+    fn finish_failure(
+        &self,
+        report: &mut ProcessingReport,
+        error: GatewayError,
+    ) -> Result<ProcessingReport, GatewayError> {
+        let detail = processing_diagnostic(&error, self.provider_diagnostic());
+        if !detail.is_processing_retry() {
+            report.state = ProcessingState::Failed;
+            return Err(error);
+        }
+        report.state = ProcessingState::Deferred;
+        report.retry = Some(detail);
+        if let Some(stage) = report
+            .stages
+            .iter_mut()
+            .find(|stage| stage.state == StageState::Failed)
+        {
+            stage.state = StageState::Deferred;
+        }
+        if let Some(stage) = report
+            .live_stages
+            .iter_mut()
+            .find(|stage| stage.state == StageState::Failed)
+        {
+            stage.state = StageState::Deferred;
+            stage.pending += stage.failed;
+            stage.failed = 0;
+        }
+        Ok(report.clone())
+    }
+
     fn observe(
         &self,
         previously_completed: usize,
@@ -143,13 +186,10 @@ impl ProcessingLive {
         with_operation_reference(self.reference, || {
             let started = std::time::Instant::now();
             self.rel.begin(LiveStage::Check, self.reference, None);
-            let result = run();
-            let provider_diagnostic = self
-                .phy
-                .provider_diagnostic()
-                .or_else(|| self.rel.provider_diagnostic());
+            let mut result = run();
+            let provider_diagnostic = self.provider_diagnostic();
             self.phy.unobserved();
-            match &result {
+            match &mut result {
                 Ok(report) => match report.state {
                     ProcessingState::Ready => self.rel.complete(),
                     ProcessingState::Idle => {
@@ -164,6 +204,23 @@ impl ProcessingLive {
                             DiagnosticDetail::new(DiagnosticCode::ProcessingHeld)
                         });
                         self.rel.held(detail);
+                        diagnostics::report_deferred(
+                            "owner_processing",
+                            "run",
+                            &detail,
+                            started.elapsed(),
+                            None,
+                        );
+                    }
+                    ProcessingState::Deferred => {
+                        let detail = report.retry.or(provider_diagnostic).unwrap_or_else(|| {
+                            let delay = std::time::Duration::from_millis(
+                                report.insomnia.next_retry_ms.unwrap_or(1000),
+                            );
+                            DiagnosticDetail::new(DiagnosticCode::ProcessingRetry).delay(delay)
+                        });
+                        report.retry = Some(detail);
+                        self.rel.deferred(detail);
                         diagnostics::report_deferred(
                             "owner_processing",
                             "run",
@@ -188,13 +245,30 @@ impl ProcessingLive {
                     ProcessingState::Running => {}
                 },
                 Err(error) => {
-                    let detail = provider_diagnostic.unwrap_or_else(|| work_failure(error));
+                    let detail = processing_diagnostic(error, provider_diagnostic);
                     self.rel.failed(detail);
                     diagnostics::report_failure("owner_processing", "run", &detail);
                 }
             }
             result
         })
+    }
+}
+
+fn processing_diagnostic(
+    error: &GatewayError,
+    provider: Option<DiagnosticDetail>,
+) -> DiagnosticDetail {
+    let boundary = work_failure(error);
+    if matches!(
+        boundary.code(),
+        DiagnosticCode::AuthorizationDenied
+            | DiagnosticCode::AuthorizationRevoked
+            | DiagnosticCode::Conflict
+    ) {
+        boundary
+    } else {
+        provider.unwrap_or(boundary)
     }
 }
 
@@ -237,30 +311,6 @@ impl Gateway {
             return Err(GatewayError::HostAdapter(
                 "invalid processing bounds".into(),
             ));
-        }
-        if options.import_id.is_some() {
-            for (available, missing) in [
-                (
-                    entity_extraction.is_some(),
-                    "import processing requires an Entity Extraction route",
-                ),
-                (
-                    dream.is_some(),
-                    "import processing requires a configured Dream route",
-                ),
-                (
-                    entity.is_some(),
-                    "import processing requires a configured Entity Resolution route",
-                ),
-                (
-                    embedding.is_some(),
-                    "import processing requires a configured embedding route",
-                ),
-            ] {
-                if !available {
-                    return Err(GatewayError::RetrievalUnavailable(missing));
-                }
-            }
         }
         let endpoint = if drains_insomnia {
             Some(endpoint.ok_or(GatewayError::RetrievalUnavailable(
@@ -336,6 +386,7 @@ impl Gateway {
             state: ProcessingState::Running,
             import_id: options.import_id.clone(),
             insomnia: initial.clone(),
+            retry: None,
             stages: options
                 .import_id
                 .as_ref()
@@ -390,13 +441,22 @@ impl Gateway {
                                     }),
                                 );
                             }
+                            let provider = thread_live.provider_diagnostic();
                             report.state = if thread_stop.load(Ordering::Acquire) {
                                 ProcessingState::Stopped
-                            } else if progress.held > 0 || progress.processing > 0 {
+                            } else if provider.is_some_and(DiagnosticDetail::pauses_provider) {
+                                ProcessingState::Deferred
+                            } else if provider.is_some_and(DiagnosticDetail::blocks_provider) {
+                                ProcessingState::Held
+                            } else if progress.pending > 0 {
+                                ProcessingState::Incomplete
+                            } else if progress.retrying > 0 || progress.processing > 0 {
+                                ProcessingState::Deferred
+                            } else if progress.held > 0 {
                                 ProcessingState::Held
                             } else if progress.failed > 0 {
                                 ProcessingState::Failed
-                            } else if progress.pending > 0 || options.import_id.is_some() {
+                            } else if options.import_id.is_some() {
                                 ProcessingState::Incomplete
                             } else {
                                 ProcessingState::Idle
@@ -405,6 +465,9 @@ impl Gateway {
                                 && progress.unfinished() == 0
                                 && options.import_id.is_some();
                             report.insomnia = progress;
+                            if report.state == ProcessingState::Deferred {
+                                report.retry = provider;
+                            }
                             if postprocess {
                                 report.state = ProcessingState::Running;
                                 drop(report);
@@ -449,13 +512,15 @@ impl Gateway {
                                         return Ok(report.clone());
                                     }
                                     Err(error) => {
-                                        report.state = ProcessingState::Failed;
-                                        return Err(error);
+                                        return thread_live.finish_failure(&mut report, error);
                                     }
                                 }
                             }
                             if options.import_id.is_none()
                                 && report.state != ProcessingState::Stopped
+                                && !provider.is_some_and(|detail| {
+                                    detail.pauses_provider() || detail.blocks_provider()
+                                })
                                 && options.live_selection != LiveProcessingSelection::Insomnia
                             {
                                 let insomnia_state = report.state;
@@ -508,18 +573,14 @@ impl Gateway {
                                         }
                                     }
                                     Err(error) => {
-                                        report.state = ProcessingState::Failed;
-                                        return Err(error);
+                                        return thread_live.finish_failure(&mut report, error);
                                     }
                                 };
                                 return Ok(report.clone());
                             }
                             Ok(report.clone())
                         }
-                        Err(error) => {
-                            report.state = ProcessingState::Failed;
-                            Err(error)
-                        }
+                        Err(error) => thread_live.finish_failure(&mut report, error),
                     }
                 })
             });
@@ -742,15 +803,19 @@ impl Instance {
                         options.lease_duration_ns,
                     )
                 })??;
-                process_claim(
-                    self,
-                    owner,
-                    &endpoint,
-                    options.destination,
-                    claim,
-                    import_id,
-                    ownership.as_ref(),
-                )?;
+                if let ClaimOutcome::ProviderPaused(_) | ClaimOutcome::ProviderBlocked =
+                    process_claim(
+                        self,
+                        owner,
+                        &endpoint,
+                        options.destination,
+                        claim,
+                        import_id,
+                        ownership.as_ref(),
+                    )?
+                {
+                    break;
+                }
             }
         } else {
             for _ in 0..options.max_episodes {
@@ -767,15 +832,19 @@ impl Instance {
                 else {
                     break;
                 };
-                process_claim(
-                    self,
-                    owner,
-                    &endpoint,
-                    options.destination,
-                    claim,
-                    None,
-                    ownership.as_ref(),
-                )?;
+                if let ClaimOutcome::ProviderPaused(_) | ClaimOutcome::ProviderBlocked =
+                    process_claim(
+                        self,
+                        owner,
+                        &endpoint,
+                        options.destination,
+                        claim,
+                        None,
+                        ownership.as_ref(),
+                    )?
+                {
+                    break;
+                }
             }
         }
         self.insomnia_progress(owner, import_id)

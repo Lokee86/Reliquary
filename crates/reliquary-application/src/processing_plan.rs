@@ -8,6 +8,21 @@ use sha2::{Digest, Sha256};
 pub const MAX_PROCESS_EPISODES: usize = 1024;
 const MAX_STATUS_IDS: usize = 128;
 
+/// Retry a bounded model decision without replaying other validated work.
+pub(crate) fn retry_model_decision<T>(
+    mut evaluate: impl FnMut() -> T,
+    retry: impl Fn(&T) -> bool,
+) -> T {
+    let mut result = evaluate();
+    for _ in 0..2 {
+        if !retry(&result) {
+            break;
+        }
+        result = evaluate();
+    }
+    result
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImportStage {
@@ -43,6 +58,7 @@ pub enum StageState {
     Executed,
     NotConfigured,
     Unsupported,
+    Deferred,
     Held,
     Failed,
     Complete,
@@ -87,12 +103,14 @@ pub fn import_plan_identity(routes: [u8; 32]) -> [u8; 32] {
 pub enum ImportStageOutcome {
     Complete(usize),
     NotConfigured,
+    Deferred(usize),
     Held,
 }
 
 pub enum ImportStageRun {
     Ready,
     Incomplete,
+    Deferred,
     Held,
     Stopped,
 }
@@ -126,6 +144,10 @@ pub fn coordinate_import_stages<E>(
                 report(stage.stage, StageState::Held, 0);
                 return Ok(ImportStageRun::Held);
             }
+            Ok(ImportStageOutcome::Deferred(count)) => {
+                report(stage.stage, StageState::Deferred, count);
+                return Ok(ImportStageRun::Deferred);
+            }
             Err(error) => {
                 report(stage.stage, StageState::Failed, 0);
                 return Err(error);
@@ -142,6 +164,10 @@ pub fn coordinate_import_stages<E>(
 pub struct InsomniaProgress {
     pub pending: usize,
     pub processing: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub retrying: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_retry_ms: Option<u64>,
     pub held: usize,
     pub failed: usize,
     pub complete: usize,
@@ -160,8 +186,12 @@ pub const PERSONAL_ATTRIBUTION_REQUIRED: &str =
 
 impl InsomniaProgress {
     pub fn unfinished(&self) -> usize {
-        self.pending + self.processing + self.held + self.failed
+        self.pending + self.processing + self.retrying + self.held + self.failed
     }
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 pub fn inspect_insomnia_work(
@@ -194,8 +224,22 @@ pub fn inspect_insomnia_work(
                 progress.personal_attribution_held |=
                     episode.last_error.as_deref() == Some(PERSONAL_ATTRIBUTION_REQUIRED);
             }
-            InsomniaWorkState::Failed | InsomniaWorkState::Terminal => progress.failed += 1,
+            InsomniaWorkState::Failed => progress.retrying += 1,
+            InsomniaWorkState::Terminal => progress.failed += 1,
             InsomniaWorkState::Complete => progress.complete += 1,
+        }
+        if matches!(
+            episode.state,
+            InsomniaWorkState::Failed | InsomniaWorkState::Processing
+        ) && let Some(retry) = episode.retry_after_ns
+        {
+            let wait = retry.saturating_sub(now_ns).max(0) as u64;
+            let delay = wait.div_ceil(1_000_000);
+            progress.next_retry_ms = Some(
+                progress
+                    .next_retry_ms
+                    .map_or(delay, |current| current.min(delay)),
+            );
         }
         progress.rel_memories += episode.rel_memories;
         progress.phy_memories += episode.phy_memories;

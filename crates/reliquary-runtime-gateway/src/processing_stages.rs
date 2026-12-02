@@ -57,10 +57,6 @@ pub(crate) fn run_import_stages(
             session.validate_copied_import_destination(import_id, phy.map(OwnerId::as_bytes))?;
         Ok::<_, OwnerSessionError>((session.native_import_settlement(import_id).is_some(), bound))
     })??;
-    let Some(embedding) = routes.embedding else {
-        report(ImportStage::Vectors, StageState::NotConfigured, 0);
-        return Ok(ProcessingState::Incomplete);
-    };
     let routed = phy
         .map(|phy| instance.native_import_routed_memory_ids(owner, import_id, phy))
         .transpose()?
@@ -77,8 +73,19 @@ pub(crate) fn run_import_stages(
         live,
     };
     if recovering_seal {
+        let Some(embedding) = routes.embedding else {
+            report(ImportStage::Vectors, StageState::NotConfigured, 0);
+            return Ok(ProcessingState::Incomplete);
+        };
         live.rel.running(LiveStage::Publication);
-        verify_import_seal(instance, owner, phy, import_id, embedding, &mut report)?;
+        verify_import_seal(
+            instance,
+            owner,
+            phy,
+            import_id,
+            ProcessingLive::embedding(&live.rel, embedding),
+            &mut report,
+        )?;
         if stopped() {
             return Ok(ProcessingState::Stopped);
         }
@@ -93,7 +100,11 @@ pub(crate) fn run_import_stages(
             return Ok(ProcessingState::Stopped);
         }
         if extraction.state != StageState::Complete {
-            return Ok(ProcessingState::Incomplete);
+            return Ok(if extraction.state == StageState::Deferred {
+                ProcessingState::Deferred
+            } else {
+                ProcessingState::Incomplete
+            });
         }
         let resolution = entities
             .resolve(&targets, routes.entity.as_ref(), usize::MAX)?
@@ -141,7 +152,23 @@ pub(crate) fn run_import_stages(
                     // Relationships require a typed source-authorized proposal.
                     return Ok(ImportStageOutcome::NotConfigured);
                 }
+                ImportStage::Vectors if routes.embedding.is_none() => {
+                    return Ok(ImportStageOutcome::NotConfigured);
+                }
+                ImportStage::Dream
+                    if dream.is_none()
+                        && (!targets[0].1.is_empty() || copied_phy && !routed.is_empty()) =>
+                {
+                    return Ok(ImportStageOutcome::NotConfigured);
+                }
                 ImportStage::Vectors => (|| {
+                    let embedding =
+                        routes
+                            .embedding
+                            .as_ref()
+                            .ok_or(GatewayError::RetrievalUnavailable(
+                                "import vector processing requires a configured embedding route",
+                            ))?;
                     let rel_embedding = SwitchboardEmbeddingEndpoint::new(
                         ProcessingLive::embedding(&live.rel, embedding.clone()),
                     );
@@ -296,6 +323,7 @@ pub(crate) fn run_import_stages(
     Ok(match result {
         ImportStageRun::Ready => ProcessingState::Ready,
         ImportStageRun::Incomplete => ProcessingState::Incomplete,
+        ImportStageRun::Deferred => ProcessingState::Deferred,
         ImportStageRun::Held => ProcessingState::Held,
         ImportStageRun::Stopped => ProcessingState::Stopped,
     })
@@ -306,6 +334,8 @@ fn entity_stage_outcome(state: StageState, completed: usize, stopped: bool) -> I
         ImportStageOutcome::Complete(completed)
     } else if state == StageState::NotConfigured {
         ImportStageOutcome::NotConfigured
+    } else if state == StageState::Deferred {
+        ImportStageOutcome::Deferred(completed)
     } else {
         ImportStageOutcome::Held
     }
@@ -373,9 +403,8 @@ fn with_copied_phy_writer<T>(
 
 fn copied_dream_error(error: DreamWorkflowError) -> GatewayError {
     match error {
-        DreamWorkflowError::IncompleteFrontier | DreamWorkflowError::StaleSnapshot => {
-            GatewayError::HostStatusUnknown
-        }
+        DreamWorkflowError::IncompleteFrontier => GatewayError::HostStatusUnknown,
+        DreamWorkflowError::StaleSnapshot => OwnerSessionError::StaleDreamCut.into(),
         other => OwnerSessionError::Record(other.to_string()).into(),
     }
 }

@@ -65,6 +65,7 @@ pub struct SourceProcessingControlStatus {
 pub struct SourceProcessingProgress {
     pub pending: usize,
     pub processing: usize,
+    pub retrying: usize,
     pub held: usize,
     pub failed: usize,
     pub complete: usize,
@@ -179,6 +180,7 @@ impl SourceProcessingControls {
                 Some(SourceProcessingProgress {
                     pending: progress.pending,
                     processing: progress.processing,
+                    retrying: progress.retrying,
                     held: progress.held,
                     failed: progress.failed,
                     complete: progress.complete,

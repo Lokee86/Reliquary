@@ -49,6 +49,8 @@ Use a CLI built against a Core revision with live copied-source binding support 
 
 At the `entity-resolution` cutoff an open import returns `ok: true`, a complete `entity` stage, and `report.state: "incomplete"`. The source remains staged and can later resume the full plan with `--until ready`.
 
+A retryable dependency failure returns `report.state: "deferred"` and a `retry` diagnostic. A subsequent processing invocation reuses the saved checkpoints and can claim a delayed Insomnia Episode when `next_retry_ms` has elapsed.
+
 `rel process` and `rel work resume` accept `--live-status`. The process emits `live_status` JSON lines to stderr at its progress interval and at completion. Each line includes a `status` snapshot for the REL job it owns. The usual `processing_progress` records and final stdout JSON report remain available. Inspect a hosted job from its host's operator view. [Live work API](../public-product-api.md#live-work)
 
 The terminal `live_status` line carries a failed endpoint's safe diagnostic when available. Queue consumers can read `inference_backpressure` and its optional `retry_after_ms` from that status before scheduling a checkpoint retry.

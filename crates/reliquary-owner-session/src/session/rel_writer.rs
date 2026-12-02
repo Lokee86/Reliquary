@@ -472,6 +472,44 @@ impl RelWriter {
         self.checkpoint_scoped_insomnia_claim(claim, checkpointed_at_ns, payload)
     }
 
+    pub fn defer_insomnia_claim(
+        &mut self,
+        import_id: Option<&str>,
+        claim: &RelInsomniaClaimInput,
+        now: i64,
+        retry: i64,
+        reason: String,
+        payload: Option<Vec<u8>>,
+    ) -> Result<InsomniaWork, OwnerSessionError> {
+        if let Some(import_id) = import_id {
+            self.ensure_import_scope(import_id)?;
+            self.validate_import_episode_identity(import_id, claim.episode.id)?;
+        } else {
+            self.ensure_write_ready()?;
+            if claim.episode.origin != reliquary_archive::EpisodeOrigin::Live {
+                return Err(OwnerSessionError::Insomnia(
+                    InsomniaError::UnacceptedEpisode,
+                ));
+            }
+        }
+        if claim.owner_id != self.owner_id() || claim.work.episode_id.0 != claim.episode.id.0 {
+            return Err(OwnerSessionError::Insomnia(
+                InsomniaError::UnacceptedEpisode,
+            ));
+        }
+        let token = claim.work.lease_token.ok_or(InsomniaError::InvalidLease)?;
+        let result = self.session.insomnia.defer_unreconciled_attempt(
+            &mut self.container,
+            claim.work.episode_id,
+            token,
+            now,
+            retry,
+            reason,
+            payload,
+        );
+        self.finish_insomnia_write(result)
+    }
+
     pub(super) fn checkpoint_scoped_insomnia_claim(
         &mut self,
         claim: &RelInsomniaClaimInput,

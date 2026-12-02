@@ -34,7 +34,7 @@ Cross-owner workflows keep each mutable authority local. When an operation affec
 
 Live processing and native import use the same semantic order. Entity Extraction reads final accepted Memory bodies and saves the exact mention spans before vectors and Dream. Entity Resolution follows settled Dream and uses the owner-local Memory graph as evidence. An explicit native Entity Resolution target leaves an open source epoch staged. Full processing uses the saved spans and accepted decisions when it completes later.
 
-Native import Dream retries a conflicting lifecycle proposal up to twice on the same pinned Memory frontier before any later Memory can publish. If the conflict persists, Application evaluates the final judgments in pinned candidate order, retains the compatible decisions, and records each incompatible pair as rejected. The validated effects and pair outcomes are published through the same grouped owner commit before the next Memory advances. Provider errors and stale owner evidence still follow their existing failure paths.
+Automatic Dream retries an uncertain or invalid model decision for its individual pair. After three attempts, a pair with insufficient evidence settles as a no-link outcome. Lifecycle arbitration retains compatible decisions in pinned candidate order. The evaluated pair outcomes and validated effects publish together before the next Memory advances. Explicit draft publication still requires the caller to resolve its pending pairs.
 
 First-cycle Dream filters Freshness credits to eligible Memories and caps each settlement at 64 recipients. Direct credit roots take precedence. The remaining recipients are ordered by credit amount, with Memory ID breaking ties.
 

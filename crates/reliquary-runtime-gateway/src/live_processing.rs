@@ -270,6 +270,9 @@ pub(crate) fn run_live_stages(
         if stopped() {
             return Ok(ProcessingState::Stopped);
         }
+        if state == StageState::Deferred {
+            return Ok(ProcessingState::Deferred);
+        }
         if matches!(state, StageState::Pending | StageState::NotConfigured) {
             return Ok(ProcessingState::Incomplete);
         }

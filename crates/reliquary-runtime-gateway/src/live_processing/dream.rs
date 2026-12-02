@@ -123,9 +123,8 @@ impl Instance {
 
 fn dream_error(error: DreamWorkflowError) -> GatewayError {
     match error {
-        DreamWorkflowError::IncompleteFrontier | DreamWorkflowError::StaleSnapshot => {
-            GatewayError::HostStatusUnknown
-        }
+        DreamWorkflowError::IncompleteFrontier => GatewayError::HostStatusUnknown,
+        DreamWorkflowError::StaleSnapshot => OwnerSessionError::StaleDreamCut.into(),
         DreamWorkflowError::Classifier(_) | DreamWorkflowError::Verifier(_) => {
             GatewayError::RetrievalUnavailable(
                 "configured LIVE Dream provider failed or returned invalid output",

@@ -3,7 +3,7 @@ use reliquary_memory_core::{
     MemoryBody, MemoryBodyId, MemoryId, MemoryRoutingField, MemoryRoutingMention,
     MemoryRoutingMetadata,
 };
-use reliquary_switchboard::GeneralEndpoint;
+use reliquary_switchboard::{GeneralEndpoint, GeneralEndpointError};
 use serde_json::{Map, Value, json};
 
 pub const MAX_ENTITY_EXTRACTION_BATCH: usize = 8;
@@ -31,13 +31,67 @@ pub struct EntityExtractionInput {
     pub body: MemoryBody,
 }
 
+#[derive(Debug)]
+pub enum EntityExtractionError {
+    Input(String),
+    Output(String),
+    Endpoint(GeneralEndpointError),
+}
+
+impl std::fmt::Display for EntityExtractionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Input(reason) | Self::Output(reason) => f.write_str(reason),
+            Self::Endpoint(error) => error.fmt(f),
+        }
+    }
+}
+
+/// Retry malformed replies in smaller batches. A Memory whose individual
+/// reply stays invalid has no receipt and can be retried independently.
 pub fn extract_memory_mentions(
     endpoint: &dyn GeneralEndpoint,
     inputs: &[EntityExtractionInput],
-) -> Result<Vec<MemoryRoutingMetadata>, String> {
+) -> Result<Vec<MemoryRoutingMetadata>, EntityExtractionError> {
     if inputs.is_empty() || inputs.len() > MAX_ENTITY_EXTRACTION_BATCH {
-        return Err("Entity Extraction batch is outside its supported bounds".into());
+        return Err(EntityExtractionError::Input(
+            "Entity Extraction batch is outside its supported bounds".into(),
+        ));
     }
+    match extract_once(endpoint, inputs) {
+        Err(
+            EntityExtractionError::Input(_)
+            | EntityExtractionError::Output(_)
+            | EntityExtractionError::Endpoint(GeneralEndpointError::InvalidResponse(_)),
+        ) if inputs.len() > 1 => {
+            let (left, right) = inputs.split_at(inputs.len() / 2);
+            let mut extracted = extract_memory_mentions(endpoint, left)?;
+            extracted.extend(extract_memory_mentions(endpoint, right)?);
+            Ok(extracted)
+        }
+        Err(EntityExtractionError::Output(_)) => {
+            for _ in 0..2 {
+                match extract_once(endpoint, inputs) {
+                    Err(EntityExtractionError::Output(_)) => continue,
+                    Err(EntityExtractionError::Endpoint(
+                        GeneralEndpointError::InvalidResponse(_),
+                    )) => return Ok(Vec::new()),
+                    result => return result,
+                }
+            }
+            Ok(Vec::new())
+        }
+        Err(EntityExtractionError::Endpoint(GeneralEndpointError::InvalidResponse(_))) => {
+            Ok(Vec::new())
+        }
+        result => result,
+    }
+}
+
+fn extract_once(
+    endpoint: &dyn GeneralEndpoint,
+    inputs: &[EntityExtractionInput],
+) -> Result<Vec<MemoryRoutingMetadata>, EntityExtractionError> {
     let payload = serde_json::to_string(&json!({
         "memories": inputs.iter().enumerate().map(|(index, input)| json!({
             "memory_key": memory_key(index),
@@ -45,15 +99,11 @@ pub fn extract_memory_mentions(
             "content": input.body.content
         })).collect::<Vec<_>>()
     }))
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| EntityExtractionError::Input(error.to_string()))?;
     if payload.len() > MAX_INPUT_BYTES {
-        if inputs.len() > 1 {
-            let (left, right) = inputs.split_at(inputs.len() / 2);
-            let mut extracted = extract_memory_mentions(endpoint, left)?;
-            extracted.extend(extract_memory_mentions(endpoint, right)?);
-            return Ok(extracted);
-        }
-        return Err("Entity Extraction input exceeds its byte limit".into());
+        return Err(EntityExtractionError::Input(
+            "Entity Extraction input exceeds its byte limit".into(),
+        ));
     }
     let result = endpoint
         .complete_json(
@@ -62,11 +112,15 @@ pub fn extract_memory_mentions(
             "insomnia_memory_entity_mentions",
             &schema(inputs.len()),
         )
-        .map_err(|error| error.to_string())?;
+        .map_err(EntityExtractionError::Endpoint)?;
     let rows = result["memories"]
         .as_object()
         .filter(|rows| rows.len() == inputs.len())
-        .ok_or("Entity Extraction must return exactly one row per Memory")?;
+        .ok_or_else(|| {
+            EntityExtractionError::Output(
+                "Entity Extraction must return exactly one row per Memory".into(),
+            )
+        })?;
     inputs
         .iter()
         .enumerate()
@@ -75,10 +129,15 @@ pub fn extract_memory_mentions(
                 .get(&memory_key(index))
                 .and_then(|row| row["entity_mentions"].as_array())
                 .filter(|spans| spans.len() <= MAX_MENTIONS)
-                .ok_or("Entity Extraction returned invalid or missing spans")?;
+                .ok_or_else(|| {
+                    EntityExtractionError::Output(
+                        "Entity Extraction returned invalid or missing spans".into(),
+                    )
+                })?;
             let mut mentions = Vec::new();
             for span in spans {
-                append_mentions(&input.body, span, &mut mentions)?;
+                append_mentions(&input.body, span, &mut mentions)
+                    .map_err(EntityExtractionError::Output)?;
             }
             mentions.sort_unstable_by_key(|span| {
                 (

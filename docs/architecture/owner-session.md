@@ -33,6 +33,8 @@ semantic plan and settlement are independent of the Archive generation. The same
 
 Native semantic import retains the initial processing fingerprint for replay. Resuming applies the current inference routes and checks the accepted embedding profile. The writer retains the authorized PHY destination and can attach a first destination before the profile is bound.
 
+Insomnia can defer the exact current attempt under the owner writer fence. The retry record carries its next eligible time and keeps any exact checkpoint needed to reconcile routed publication. A newer claim supersedes the older attempt's authority to write a deferral.
+
 Entity Extraction publishes exact routing spans through the writer of the Memory's owner. A REL writer checks the accepted native import membership or the ordinary writer fence and rejects Memories withdrawn by their source. For an authorized routed output, Gateway rechecks the source and destination before invoking the PHY writer. Both writers check the immutable body and writer lease at publication. Scoped management reads expose the saved spans for Entity Resolution after Dream.
 
 The hosted retry checks the owner history generation, recorded destination, eligible Archive Episode and exact Held revision through the REL writer. It uses the existing Insomnia retry publication. During intent recovery, the exact next Pending revision establishes that the transition reached the owner. The profile journal retains the command receipt outside the owner file. Copied-source removals use the existing closed-epoch writer fence. [Hosted controls](../public-product-api.md#hosted-source-processing-controls)

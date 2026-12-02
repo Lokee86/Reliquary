@@ -66,6 +66,8 @@ For an existing live REL conversation queue, `rel process project.rel --config r
 
 ## Resume or recover work
 
+When processing reports `deferred`, the `retry` diagnostic identifies the retryable failure and may include the delay. Insomnia exposes the next eligible retry time in work status. Reuse the same processing target after the delay to continue from the saved work.
+
 Check durable state before retrying:
 
 ```text

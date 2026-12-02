@@ -27,6 +27,13 @@ const QUERY: &str = "Lantern amber checklist";
 const REFINEMENT: &str = "Focus on the release";
 const REWRITTEN: &str = "Lantern release amber checklist";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ProcessingFault {
+    None,
+    RecoverableReplies,
+    Backpressure,
+}
+
 struct Provider {
     addr: SocketAddr,
     stop: Arc<AtomicBool>,
@@ -37,6 +44,10 @@ struct Provider {
 
 impl Provider {
     fn start() -> Self {
+        Self::with_fault(ProcessingFault::None)
+    }
+
+    fn with_fault(fault: ProcessingFault) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -54,7 +65,7 @@ impl Provider {
                             count.fetch_add(1, Ordering::Relaxed) < 64,
                             "provider call limit"
                         );
-                        serve(stream, &recorded);
+                        serve(stream, &recorded, fault);
                     }
                     Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(5));
@@ -83,7 +94,7 @@ impl Drop for Provider {
     }
 }
 
-fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>) {
+fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFault) {
     const MAX_REQUEST: u64 = 256 * 1024;
     let timeout = Some(Duration::from_secs(5));
     stream.set_nonblocking(false).unwrap();
@@ -125,16 +136,34 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>) {
     let schema = request["response_format"]["json_schema"]["name"]
         .as_str()
         .unwrap_or("embedding_or_decision");
-    calls.lock().unwrap().push(schema.to_owned());
-    let body = provider_reply(&request).to_string();
+    let first = {
+        let mut calls = calls.lock().unwrap();
+        let first = !calls.iter().any(|call| call == schema);
+        calls.push(schema.to_owned());
+        first
+    };
+    let response = match (fault, schema, first) {
+        (ProcessingFault::RecoverableReplies, "insomnia_memory_entity_mentions", true) => {
+            "503 Service Unavailable"
+        }
+        (ProcessingFault::Backpressure, "insomnia_authority_disposition_ledger", true) => {
+            "429 Too Many Requests"
+        }
+        _ => "200 OK",
+    };
+    let body = if response == "200 OK" {
+        provider_reply(&request, fault).to_string()
+    } else {
+        "{}".to_owned()
+    };
     write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {response}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     ).unwrap();
 }
 
-fn provider_reply(request: &Value) -> Value {
+fn provider_reply(request: &Value, fault: ProcessingFault) -> Value {
     if let Some(inputs) = request["input"].as_array() {
         assert_eq!(request["dimensions"], 2);
         let data: Vec<_> = (0..inputs.len())
@@ -196,10 +225,11 @@ fn provider_reply(request: &Value) -> Value {
             "entity_kind":"application","entity_summary":"Lantern release application"
         })),
         "entity_resolution" => {
-            if payload()["candidates"].as_array().unwrap().is_empty() {
+            let first = payload()["candidates"].as_array().unwrap().is_empty();
+            if first || fault == ProcessingFault::RecoverableReplies {
                 Some(json!({
                     "decision":"create_new","reason":"named_referent","target_candidate_index":0,
-                    "identity_relation":"related_distinct","mention_kind":"application"
+                    "identity_relation":"related_distinct","mention_kind":if first { "application" } else { "service" }
                 }))
             } else {
                 Some(json!({
@@ -243,11 +273,11 @@ fn provider_reply(request: &Value) -> Value {
                 json!({"candidates":[memory]})
             }
             "dream_pair_classification" => json!({
-                "relation":"topical","direction":"undirected",
+                "relation":if fault == ProcessingFault::RecoverableReplies { "duplicate_of" } else { "topical" },"direction":"undirected",
                 "evidence":[{"side":"a","quote":"Lantern"},{"side":"b","quote":"Lantern"}]
             }),
             "dream_pair_verification" => json!({
-                "relation_supported":"yes","direction_supported":"yes","evidence_supported":"yes"
+                "relation_supported":if fault == ProcessingFault::RecoverableReplies { "uncertain" } else { "yes" },"direction_supported":"yes","evidence_supported":"yes"
             }),
             other => panic!("unexpected LIVE provider schema {other}"),
         };
@@ -271,7 +301,21 @@ fn provider_reply(request: &Value) -> Value {
 
 #[test]
 fn live_cli_drains_entity_and_first_cycle_dream_then_reopens_without_inference() {
-    let provider = Provider::start();
+    exercise_live_cli(ProcessingFault::None);
+}
+
+#[test]
+fn live_cli_recovers_bad_requests_and_settles_uncertain_dream_without_a_link() {
+    exercise_live_cli(ProcessingFault::RecoverableReplies);
+}
+
+#[test]
+fn live_cli_persists_provider_backpressure_as_a_retryable_episode() {
+    exercise_live_cli(ProcessingFault::Backpressure);
+}
+
+fn exercise_live_cli(fault: ProcessingFault) {
+    let provider = Provider::with_fault(fault);
     let cli = Cli::new(provider.addr.port());
     let rel = "./live.rel";
     let config = "live-runtime.cfg";
@@ -355,6 +399,19 @@ fn live_cli_drains_entity_and_first_cycle_dream_then_reopens_without_inference()
         "--max-episodes",
         "1",
     ];
+    if fault == ProcessingFault::Backpressure {
+        let (ok, output) = cli.execute(&process, b"").unwrap();
+        assert!(!ok);
+        let report: Value = serde_json::from_str(&output).unwrap();
+        assert_eq!(report["report"]["state"], "deferred");
+        assert_eq!(report["report"]["retry"]["code"], "inference_backpressure");
+        assert_eq!(report["report"]["insomnia"]["retrying"], 1);
+        assert_eq!(report["report"]["insomnia"]["held"], 0);
+        let status = cli.json(&["rel", "work", "status", rel]);
+        assert_eq!(status["insomnia"]["retrying"], 1);
+        let wait = status["insomnia"]["next_retry_ms"].as_u64().unwrap();
+        thread::sleep(Duration::from_millis(wait + 20));
+    }
     assert_eq!(cli.json(&process)["report"]["state"], "ready");
     accept("followup", LIVE_FOLLOWUP, revision, Some("accepted"));
     let before_followup = provider.calls.lock().unwrap().len();
@@ -398,17 +455,48 @@ fn live_cli_drains_entity_and_first_cycle_dream_then_reopens_without_inference()
     let memory = cli.json(&["rel", "memory", "list", rel]);
     let id = memory["page"]["items"][0]["value"]["id"].as_str().unwrap();
     let graph = cli.json(&["rel", "graph", "neighbors", rel, id]);
-    assert!(
-        graph["page"]["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|item| {
-                item["value"]["kind"] == "Topical"
-                    && item["value"]["origin"] == "Dream"
-                    && item["value"]["active"] == true
-            })
-    );
+    let dream_links: Vec<_> = graph["page"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["value"]["origin"] == "Dream" && item["value"]["active"] == true)
+        .collect();
+    if fault == ProcessingFault::RecoverableReplies {
+        assert!(dream_links.is_empty());
+        let entities = cli.json(&["rel", "entity", "list", rel]);
+        assert_eq!(
+            only(&entities["page"]["items"])["value"]["canonical_name"],
+            "Lantern"
+        );
+        let calls = provider.calls.lock().unwrap();
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|name| *name == "dream_pair_classification")
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|name| *name == "dream_pair_verification")
+                .count(),
+            3
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|name| *name == "insomnia_memory_entity_mentions")
+                .count(),
+            3
+        );
+    } else {
+        assert!(
+            dream_links
+                .iter()
+                .any(|item| item["value"]["kind"] == "Topical")
+        );
+    }
     let verified = cli.json(&["rel", "verify", rel]);
     assert_eq!(verified["verified"], true);
     assert_eq!(verified["owner"]["memory_count"], 2);

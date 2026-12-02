@@ -110,6 +110,7 @@ pub enum DiagnosticCode {
     InferenceInvalidResponse,
     DeliveryUnconfirmed,
     ProcessingHeld,
+    ProcessingRetry,
     AuditCadence,
 }
 
@@ -237,6 +238,11 @@ impl DiagnosticCode {
                 "The existing processing record is held for retry or review.",
                 None,
             ),
+            Self::ProcessingRetry => (
+                "processing_retry",
+                "Processing can resume from its saved work after the retry delay.",
+                Wait,
+            ),
             Self::AuditCadence => (
                 "audit_cadence",
                 "The audit is waiting for enough owner changes.",
@@ -314,9 +320,57 @@ impl DiagnosticDetail {
         self.summary
     }
 
+    pub(crate) fn delay(mut self, delay: Duration) -> Self {
+        self.retry_after_ms = Some(milliseconds(delay));
+        self
+    }
+
+    pub(crate) fn retry_delay(self) -> Option<Duration> {
+        self.retry_after_ms.map(Duration::from_millis)
+    }
+
+    pub(crate) fn is_processing_retry(self) -> bool {
+        match self.code {
+            DiagnosticCode::InferenceTransport
+            | DiagnosticCode::InferenceInvalidResponse
+            | DiagnosticCode::InferenceBackpressure
+            | DiagnosticCode::StaleCut
+            | DiagnosticCode::WriterUnavailable
+            | DiagnosticCode::ProcessingRetry => true,
+            DiagnosticCode::ProviderRejected => self.provider_status.is_some_and(transient_status),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn pauses_provider(self) -> bool {
+        self.is_processing_retry()
+            && matches!(
+                self.code,
+                DiagnosticCode::InferenceBackpressure
+                    | DiagnosticCode::ProviderRejected
+                    | DiagnosticCode::InferenceTransport
+            )
+    }
+
+    pub(crate) fn blocks_provider(self) -> bool {
+        self.code == DiagnosticCode::RouteUnconfigured
+            || matches!(self.provider_status, Some(401 | 403 | 404 | 405))
+    }
+
     pub fn operation_reference(&self) -> OperationReference {
         self.operation_ref
     }
+}
+
+pub(crate) fn transient_status(status: u16) -> bool {
+    matches!(status, 408 | 425 | 500 | 502 | 503 | 504)
+}
+
+pub(crate) fn retry_provider_call(failure: RuntimeEndpointFailure) -> bool {
+    matches!(
+        failure,
+        RuntimeEndpointFailure::RequestFailed | RuntimeEndpointFailure::InvalidResponse
+    ) || matches!(failure, RuntimeEndpointFailure::HttpStatus(status) if transient_status(status))
 }
 
 impl fmt::Display for DiagnosticDetail {

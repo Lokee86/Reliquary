@@ -88,6 +88,15 @@ pub enum OwnerFailureKind {
 }
 
 impl OwnerSessionError {
+    pub fn is_processing_race(&self) -> bool {
+        matches!(
+            self,
+            Self::StaleDreamCut
+                | Self::ManagementStale
+                | Self::Insomnia(InsomniaError::InvalidLease)
+        )
+    }
+
     pub fn failure_kind(&self) -> OwnerFailureKind {
         match self {
             Self::WrongFileKind { .. } | Self::Container(ContainerError::WrongFileKind { .. }) => {

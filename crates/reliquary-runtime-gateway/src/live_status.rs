@@ -446,14 +446,34 @@ impl LiveWork {
         &self,
         stage: LiveStage,
         route: LiveRoute,
-        call: impl FnOnce() -> Result<T, E>,
+        mut call: impl FnMut() -> Result<T, E>,
     ) -> Result<T, E>
     where
         for<'a> RuntimeEndpointFailure: From<&'a E>,
     {
-        let result = {
-            let _wait = self.provider(stage, route);
-            call()
+        let mut processing = false;
+        self.update(|entry| processing = entry.item.workflow == LiveWorkflow::Processing);
+        let mut retry = [Duration::from_millis(150), Duration::from_millis(500)].into_iter();
+        let result = loop {
+            let result = {
+                let _wait = self.provider(stage, route);
+                call()
+            };
+            let Some(failure) = result.as_ref().err().map(RuntimeEndpointFailure::from) else {
+                break result;
+            };
+            if !processing || !crate::diagnostics::retry_provider_call(failure) {
+                break result;
+            }
+            let Some(delay) = retry.next() else {
+                break result;
+            };
+            self.retry(
+                stage,
+                DiagnosticDetail::inference(failure),
+                Instant::now() + delay,
+            );
+            std::thread::sleep(delay);
         };
         self.update(|entry| {
             if entry.item.workflow == LiveWorkflow::Processing && entry.item.stage == Some(stage) {
@@ -513,6 +533,10 @@ impl LiveWork {
 
     pub(crate) fn failed(&self, detail: DiagnosticDetail) {
         self.finish(LiveState::Failed, Some(detail));
+    }
+
+    pub(crate) fn deferred(&self, detail: DiagnosticDetail) {
+        self.finish(LiveState::Retrying, Some(detail));
     }
 
     pub(crate) fn complete(&self) {
@@ -691,7 +715,12 @@ where
                 payload,
                 name,
                 schema,
-                tool,
+                GeneralTool {
+                    name: tool.name,
+                    schema: tool.schema,
+                    max_results: tool.max_results,
+                    max_input_bytes: tool.max_input_bytes,
+                },
                 &mut |request| {
                     work.running(self.stage);
                     let result = run(request);
@@ -765,7 +794,9 @@ where
         self.work
             .borrow()
             .call_provider(self.stage, self.route, || {
-                self.endpoint.borrow().embed(mode, inputs)
+                let endpoint = self.endpoint.borrow();
+                let rows = endpoint.embed(mode, inputs)?;
+                self.checked_embedding_rows(endpoint, inputs.len(), rows)
             })
     }
 
@@ -778,10 +809,32 @@ where
         self.work
             .borrow()
             .call_provider(self.stage, self.route, || {
-                self.endpoint
-                    .borrow()
-                    .embed_bounded(mode, inputs, max_response_bytes)
+                let endpoint = self.endpoint.borrow();
+                let rows = endpoint.embed_bounded(mode, inputs, max_response_bytes)?;
+                self.checked_embedding_rows(endpoint, inputs.len(), rows)
             })
+    }
+}
+
+impl<E, W> ObservedEndpoint<E, W> {
+    fn checked_embedding_rows(
+        &self,
+        endpoint: &dyn EmbeddingEndpoint,
+        expected: usize,
+        rows: Vec<Vec<f32>>,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        if self.stage == LiveStage::Vectors
+            && (rows.len() != expected
+                || rows.iter().any(|row| {
+                    row.len() != endpoint.dimensions() as usize
+                        || row.iter().any(|value| !value.is_finite())
+                }))
+        {
+            return Err(EmbeddingEndpointError::InvalidResponse(
+                "embedding response does not cover the requested rows",
+            ));
+        }
+        Ok(rows)
     }
 }
 
@@ -806,8 +859,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
     DiagnosticDetail::new(match error {
         GatewayError::CredentialRevoked => DiagnosticCode::AuthorizationRevoked,
+        GatewayError::UnauthorizedRel { .. }
+        | GatewayError::UnauthorizedPhy { .. }
+        | GatewayError::InvalidCredential => DiagnosticCode::AuthorizationDenied,
         GatewayError::NativeImportConflict => DiagnosticCode::Conflict,
+        GatewayError::OwnerSession(crate::OwnerSessionError::ManagementConflict) => {
+            DiagnosticCode::Conflict
+        }
         GatewayError::StaleRelContext | GatewayError::StaleRetrieval => DiagnosticCode::StaleCut,
+        GatewayError::OwnerSession(error) if error.is_processing_race() => DiagnosticCode::StaleCut,
         GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
         GatewayError::PerceptionInference { failure, .. } => {
             return DiagnosticDetail::inference(*failure);

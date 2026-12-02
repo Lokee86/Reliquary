@@ -11,7 +11,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod decision_fast_path;
 mod extraction;
-pub use extraction::{EntityExtractionInput, MAX_ENTITY_EXTRACTION_BATCH, extract_memory_mentions};
+pub use extraction::{
+    EntityExtractionError, EntityExtractionInput, MAX_ENTITY_EXTRACTION_BATCH,
+    extract_memory_mentions,
+};
 mod identity_discovery;
 mod identity_pair;
 #[cfg(test)]

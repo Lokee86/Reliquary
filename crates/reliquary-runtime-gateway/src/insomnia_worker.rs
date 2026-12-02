@@ -199,7 +199,12 @@ fn worker_loop(
                 None,
                 None,
             );
-            if result.is_err() {
+            if let Ok(processing::ClaimOutcome::ProviderPaused(delay)) = result {
+                wait(&control, delay);
+            } else if let Ok(processing::ClaimOutcome::ProviderBlocked) = result {
+                control.stopped.store(true, Ordering::Release);
+                control.wait.1.notify_all();
+            } else if result.is_err() {
                 diagnostics::report_failure(
                     operation,
                     "processing",

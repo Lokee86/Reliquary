@@ -12,8 +12,11 @@ use reliquary_application::{
     processing_plan::{ImportStage, StageState},
 };
 use reliquary_owner_session::{
-    PhyWriter, RelWriter,
-    model::{MemoryEntityMentionKey, MemoryError, MemoryId, MemoryRoutingField, MemoryTextField},
+    EntityMentionCommit, PhyWriter, RelWriter,
+    model::{
+        EntityResolutionReason, MemoryEntityMentionKey, MemoryEntityResolutionStatus, MemoryError,
+        MemoryId, MemoryRoutingField, MemoryTextField,
+    },
 };
 use reliquary_switchboard::GeneralEndpoint;
 use std::sync::{
@@ -39,6 +42,7 @@ impl EntityStages<'_> {
         mut limit: usize,
     ) -> Result<LiveStageProgress, GatewayError> {
         let mut progress = LiveStageProgress::new(ImportStage::EntityExtraction);
+        let mut needs_retry = false;
         for (owner, ids) in targets {
             let pending =
                 self.instance
@@ -101,7 +105,8 @@ impl EntityStages<'_> {
                     },
                 )??;
                 let extracted = extract_memory_mentions(endpoint.as_ref(), &input)
-                    .map_err(OwnerSessionError::Record)?;
+                    .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
+                needs_retry |= extracted.len() < input.len();
                 if self.stopped() {
                     break;
                 }
@@ -127,6 +132,9 @@ impl EntityStages<'_> {
             }
         }
         progress.finish_status();
+        if needs_retry {
+            progress.state = StageState::Deferred;
+        }
         Ok(progress)
     }
 
@@ -170,25 +178,29 @@ impl EntityStages<'_> {
             .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
             if prepared.existing_resolution().is_none() {
                 let proposal = prepared
-                    .evaluate_with_endpoint(endpoint)
+                    .evaluate_for_processing(endpoint)
                     .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
                 if self.stopped() {
                     break;
                 }
-                let command = proposal
+                let mut command = proposal
                     .into_mention_commit(now_ns())
                     .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
-                self.with_owner_writer(
-                    owner,
-                    |writer| {
-                        if let Some(id) = self.open_import {
-                            writer.commit_native_import_entity_mention(id, command.clone())
-                        } else {
-                            writer.commit_entity_mention(command.clone())
-                        }
-                    },
-                    |writer| writer.commit_entity_mention(command.clone()),
-                )?;
+                match self.commit_mention(owner, &command) {
+                    Err(GatewayError::OwnerSession(OwnerSessionError::ManagementConflict))
+                        if command.new_entity.is_some() =>
+                    {
+                        // A matching surface prevents duplicate creation but supplies no identity proof.
+                        command.new_entity = None;
+                        command.status = MemoryEntityResolutionStatus::Unresolved {
+                            reason: EntityResolutionReason::InsufficientEvidence,
+                        };
+                        self.commit_mention(owner, &command)?;
+                    }
+                    result => {
+                        result?;
+                    }
+                }
                 status.committed(LiveStage::EntityResolution, None);
             }
             if local {
@@ -204,6 +216,25 @@ impl EntityStages<'_> {
 
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Acquire)
+    }
+
+    fn commit_mention(
+        &self,
+        owner: OwnerId,
+        command: &EntityMentionCommit,
+    ) -> Result<(), GatewayError> {
+        self.with_owner_writer(
+            owner,
+            |writer| {
+                if let Some(id) = self.open_import {
+                    writer.commit_native_import_entity_mention(id, command.clone())
+                } else {
+                    writer.commit_entity_mention(command.clone())
+                }
+            },
+            |writer| writer.commit_entity_mention(command.clone()),
+        )
+        .map(|_| ())
     }
 
     fn with_owner_writer<T>(

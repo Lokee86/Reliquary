@@ -10,6 +10,7 @@ pub struct InsomniaEpisodeStatus {
     pub id: reliquary_archive::EpisodeId,
     pub state: reliquary_insomnia_store::InsomniaWorkState,
     pub due: bool,
+    pub retry_after_ns: Option<i64>,
     pub rel_memories: usize,
     pub phy_memories: usize,
     pub rejected: u32,
@@ -28,6 +29,7 @@ pub struct ImportRetryTarget {
 pub struct ImportControlProgress {
     pub pending: usize,
     pub processing: usize,
+    pub retrying: usize,
     pub held: usize,
     pub failed: usize,
     pub complete: usize,
@@ -131,7 +133,8 @@ impl RelSession {
             match work.state {
                 State::Pending => progress.pending += 1,
                 State::Processing => progress.processing += 1,
-                State::Failed | State::Terminal => progress.failed += 1,
+                State::Failed => progress.retrying += 1,
+                State::Terminal => progress.failed += 1,
                 State::Complete => progress.complete += 1,
                 State::Held => {
                     progress.held += 1;
@@ -375,6 +378,13 @@ impl RelSession {
                 id: episode.id,
                 state,
                 due,
+                retry_after_ns: work.and_then(|work| {
+                    if state == State::Processing {
+                        work.lease_expires_ns
+                    } else {
+                        work.retry_after_ns
+                    }
+                }),
                 rel_memories: receipt.map_or(0, |r| r.memory_ids.len()),
                 phy_memories: receipt.map_or(0, |r| r.external_memory_refs.len()),
                 rejected: receipt.map_or(0, |r| r.rejected_count),
