@@ -143,6 +143,10 @@ impl ProcessingLive {
             let started = std::time::Instant::now();
             self.rel.begin(LiveStage::Check, self.reference, None);
             let result = run();
+            let provider_diagnostic = self
+                .phy
+                .provider_diagnostic()
+                .or_else(|| self.rel.provider_diagnostic());
             self.phy.unobserved();
             match &result {
                 Ok(report) => match report.state {
@@ -155,7 +159,9 @@ impl ProcessingLive {
                         }
                     }
                     ProcessingState::Held => {
-                        let detail = DiagnosticDetail::new(DiagnosticCode::ProcessingHeld);
+                        let detail = provider_diagnostic.unwrap_or_else(|| {
+                            DiagnosticDetail::new(DiagnosticCode::ProcessingHeld)
+                        });
                         self.rel.held(detail);
                         diagnostics::report_deferred(
                             "owner_processing",
@@ -166,7 +172,9 @@ impl ProcessingLive {
                         );
                     }
                     ProcessingState::Failed => {
-                        let detail = DiagnosticDetail::new(DiagnosticCode::HostUnavailable);
+                        let detail = provider_diagnostic.unwrap_or_else(|| {
+                            DiagnosticDetail::new(DiagnosticCode::HostUnavailable)
+                        });
                         self.rel.failed(detail);
                         diagnostics::report_failed_attempt(
                             "owner_processing",
@@ -179,7 +187,7 @@ impl ProcessingLive {
                     ProcessingState::Running => {}
                 },
                 Err(error) => {
-                    let detail = work_failure(error);
+                    let detail = provider_diagnostic.unwrap_or_else(|| work_failure(error));
                     self.rel.failed(detail);
                     diagnostics::report_failure("owner_processing", "run", &detail);
                 }

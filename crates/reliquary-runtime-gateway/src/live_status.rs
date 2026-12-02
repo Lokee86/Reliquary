@@ -3,6 +3,7 @@ use crate::{GatewayError, Instance, OwnerId, diagnostics::DiagnosticDetail};
 use reliquary_switchboard::{
     DecisionEndpoint, DecisionEndpointError, EmbeddingEndpoint, EmbeddingEndpointError,
     EmbeddingMode, EmbeddingNormalization, GeneralEndpoint, GeneralEndpointError, GeneralTool,
+    RuntimeEndpointFailure,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -136,6 +137,7 @@ struct Entry {
     observed: bool,
     since: Option<Instant>,
     retry_at: Option<Instant>,
+    provider_failure: Option<DiagnosticDetail>,
 }
 
 impl Entry {
@@ -162,6 +164,9 @@ impl Entry {
     }
 
     fn transition(&mut self, state: LiveState, stage: Option<LiveStage>) {
+        if self.item.stage != stage || state == LiveState::Waiting {
+            self.provider_failure = None;
+        }
         self.observed = true;
         self.since = Some(Instant::now());
         self.retry_at = None;
@@ -206,6 +211,7 @@ impl LiveOwner {
                 observed: false,
                 since: None,
                 retry_at: None,
+                provider_failure: None,
                 item: LiveStatusItem {
                     workflow,
                     state: LiveState::Idle,
@@ -435,6 +441,40 @@ impl LiveWork {
         ProviderWait { work: self, stage }
     }
 
+    fn call_provider<T, E>(
+        &self,
+        stage: LiveStage,
+        route: LiveRoute,
+        call: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        for<'a> RuntimeEndpointFailure: From<&'a E>,
+    {
+        let result = {
+            let _wait = self.provider(stage, route);
+            call()
+        };
+        self.update(|entry| {
+            if entry.item.workflow == LiveWorkflow::Processing && entry.item.stage == Some(stage) {
+                entry.provider_failure = result
+                    .as_ref()
+                    .err()
+                    .map(|error| DiagnosticDetail::inference(RuntimeEndpointFailure::from(error)));
+            }
+        });
+        result
+    }
+
+    pub(crate) fn provider_diagnostic(&self) -> Option<DiagnosticDetail> {
+        let (mount, id) = self.registration.as_ref()?;
+        let mount = mount.upgrade()?;
+        lock(&mount.0)
+            .active
+            .get(id)
+            .filter(|entry| entry.observed)
+            .and_then(|entry| entry.provider_failure)
+    }
+
     fn waiting(&self, stage: LiveStage, route: LiveRoute) {
         self.update(|entry| {
             entry.transition(LiveState::Waiting, Some(stage));
@@ -625,10 +665,13 @@ where
         name: &str,
         schema: &Value,
     ) -> Result<Value, GeneralEndpointError> {
-        let _wait = self.work.borrow().provider(self.stage, self.route);
-        self.endpoint
+        self.work
             .borrow()
-            .complete_json(prompt, payload, name, schema)
+            .call_provider(self.stage, self.route, || {
+                self.endpoint
+                    .borrow()
+                    .complete_json(prompt, payload, name, schema)
+            })
     }
 
     fn complete_json_with_tool(
@@ -641,20 +684,21 @@ where
         run: &mut dyn FnMut(Value) -> Result<Value, GeneralEndpointError>,
     ) -> Result<Value, GeneralEndpointError> {
         let work = self.work.borrow();
-        let _wait = work.provider(self.stage, self.route);
-        self.endpoint.borrow().complete_json_with_tool(
-            prompt,
-            payload,
-            name,
-            schema,
-            tool,
-            &mut |request| {
-                work.running(self.stage);
-                let result = run(request);
-                work.waiting(self.stage, self.route);
-                result
-            },
-        )
+        work.call_provider(self.stage, self.route, || {
+            self.endpoint.borrow().complete_json_with_tool(
+                prompt,
+                payload,
+                name,
+                schema,
+                tool,
+                &mut |request| {
+                    work.running(self.stage);
+                    let result = run(request);
+                    work.waiting(self.stage, self.route);
+                    result
+                },
+            )
+        })
     }
 }
 
@@ -668,8 +712,11 @@ where
     }
 
     fn evaluate(&self, state: &Value, questions: &Value) -> Result<Value, DecisionEndpointError> {
-        let _wait = self.work.borrow().provider(self.stage, self.route);
-        self.endpoint.borrow().evaluate(state, questions)
+        self.work
+            .borrow()
+            .call_provider(self.stage, self.route, || {
+                self.endpoint.borrow().evaluate(state, questions)
+            })
     }
 
     fn evaluate_bounded(
@@ -678,10 +725,13 @@ where
         questions: &Value,
         max_response_bytes: usize,
     ) -> Result<Value, DecisionEndpointError> {
-        let _wait = self.work.borrow().provider(self.stage, self.route);
-        self.endpoint
+        self.work
             .borrow()
-            .evaluate_bounded(state, questions, max_response_bytes)
+            .call_provider(self.stage, self.route, || {
+                self.endpoint
+                    .borrow()
+                    .evaluate_bounded(state, questions, max_response_bytes)
+            })
     }
 }
 
@@ -711,8 +761,11 @@ where
         mode: EmbeddingMode,
         inputs: &[String],
     ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
-        let _wait = self.work.borrow().provider(self.stage, self.route);
-        self.endpoint.borrow().embed(mode, inputs)
+        self.work
+            .borrow()
+            .call_provider(self.stage, self.route, || {
+                self.endpoint.borrow().embed(mode, inputs)
+            })
     }
 
     fn embed_bounded(
@@ -721,10 +774,13 @@ where
         inputs: &[String],
         max_response_bytes: usize,
     ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
-        let _wait = self.work.borrow().provider(self.stage, self.route);
-        self.endpoint
+        self.work
             .borrow()
-            .embed_bounded(mode, inputs, max_response_bytes)
+            .call_provider(self.stage, self.route, || {
+                self.endpoint
+                    .borrow()
+                    .embed_bounded(mode, inputs, max_response_bytes)
+            })
     }
 }
 
@@ -762,6 +818,46 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processing_provider_diagnostic_retains_safe_retry_metadata() {
+        let scope = Arc::new(LiveOwner::default());
+        let owner = OwnerId::from_bytes([2; 16]);
+        let work = scope.track(LiveWorkflow::Processing, Arc::new(|| true));
+        let reference = OperationReference::new();
+        with_rate_limit(reference, &work);
+        let diagnostic = work.provider_diagnostic().unwrap();
+        work.failed(diagnostic);
+        let snapshot = scope.observe(owner, true, None);
+        let data = serde_json::to_value(snapshot).unwrap();
+        let detail = &data["items"][0]["diagnostic"];
+        assert_eq!(detail["code"], "inference_backpressure");
+        assert_eq!(detail["retry_after_ms"], 3000);
+        assert_eq!(detail["operation_ref"], reference.to_string());
+        assert!(!data.to_string().contains("provider-body-secret"));
+
+        work.call_provider(LiveStage::Dream, LiveRoute::General, || {
+            Ok::<_, GeneralEndpointError>(())
+        })
+        .unwrap();
+        assert!(work.provider_diagnostic().is_none());
+        with_rate_limit(reference, &work);
+        work.running(LiveStage::Publication);
+        assert!(work.provider_diagnostic().is_none());
+    }
+
+    fn with_rate_limit(reference: OperationReference, work: &LiveWork) {
+        crate::diagnostics::with_operation_reference(reference, || {
+            let result: Result<(), _> =
+                work.call_provider(LiveStage::Dream, LiveRoute::General, || {
+                    Err(GeneralEndpointError::Backpressure {
+                        message: "provider-body-secret".into(),
+                        retry_after: Some(Duration::from_secs(3)),
+                    })
+                });
+            assert!(result.is_err());
+        });
+    }
 
     #[test]
     fn owner_snapshot_bounds_active_rows_and_reports_a_terminal_outcome_once() {

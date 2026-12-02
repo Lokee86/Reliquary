@@ -95,6 +95,8 @@ Live status belongs to the mounted owner. The Perception worker projects its adm
 
 The shared audit and Ego workers register at their existing admission boundaries. The native import and processing coordinator register source staging and running stages and track each owner's committed work. Foreground recall status lives with its exact Root controller, outside the owner projection, and uses the existing retrieval binding checks. [Processing coordinator](../../crates/reliquary-runtime-gateway/src/instance_processing.rs) · [Live work API](../public-product-api.md#live-work)
 
+Owner processing retains the safe diagnostic from a failed endpoint call in the terminal stage status. Provider backpressure carries its retry interval when supplied. A subsequent call or a stage change clears the previous endpoint result so a later validation stop gets its own diagnostic.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.
