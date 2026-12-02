@@ -26,6 +26,8 @@ Owner-session uses MessagePack for its private checkpoint projection. The worksp
 
 The shared auditor receives bounded passages and an authorized lookup callback. Ego and Perception depend on it for their separate candidate contracts. Application composes their inference and the owner writer. Core v0.2.2 updates the audit and synthesis model contracts while retaining REL and PHY 2.1 and the version 1 audit progress format. Core v0.2.3 adds confirmed Memory Context delivery and dedicated RELs for persistent agents. Gateway checks the authorized project REL and active PHY for each chat and applies confirmed-use Freshness to eligible Memories in the receiving turn's primary REL.
 
+Protected REL key custody lives in the service and uses Switchboard's native credential backend. The service passes an opaque protection key and registered identity through owner-session for Container authentication. [Protected REL key custody](storage.md#protected-rel-key-custody)
+
 The Rust call direction is intentionally constrained: semantic crates do not own persistence; Application may depend on semantic owners and owner-session value/commit APIs; Gateway composes Application and owner sessions but does not implement semantic policy or encode domain-store records. Container and writable stores do not escape to higher layers. The exact permitted package edges are the DAG contract, not this table.
 
 ## Flow and state

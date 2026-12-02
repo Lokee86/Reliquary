@@ -6,6 +6,8 @@
 mod configuration;
 mod configured_runtime;
 mod error;
+#[allow(dead_code, reason = "service integration lands after key custody")]
+mod governance_keys;
 mod host;
 mod maintenance;
 mod management;

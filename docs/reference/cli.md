@@ -16,6 +16,8 @@ No arguments, exactly `--help`/`-h`, and exactly `--version`/`-V` are special in
 
 Use a CLI built against a Core revision with live copied-source binding support to verify RELs containing those receipts. Native file import retains its explicit destination options.
 
+Protected REL operations go through the governing service. The readable header identifies the profile and owner for service discovery. [Protected REL key custody](../architecture/storage.md#protected-rel-key-custody)
+
 ## Command families
 
 | Family / syntax | Options and defaults | Contract and common diagnostics |
