@@ -6,6 +6,9 @@ use reliquary_runtime_gateway::{GatewayError, ProcessingPublicationFence};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(super) struct ProcessingJobs(Mutex<BTreeMap<OwnerId, RunningImport>>);
 
