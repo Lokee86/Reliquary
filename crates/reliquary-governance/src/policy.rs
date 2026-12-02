@@ -215,8 +215,7 @@ impl Policy {
             }
             _ => return false,
         };
-        self.scopes.contains_key(&scope)
-            && (actor.member == self.owner || self.member_grants(actor.member, scope, permission))
+        self.scopes.contains_key(&scope) && self.member_grants(actor.member, scope, permission)
     }
 
     pub(crate) fn authorized_rel_scopes(

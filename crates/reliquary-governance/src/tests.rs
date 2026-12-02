@@ -300,6 +300,47 @@ fn verified_identity_and_explicit_owner_bindings_survive_reopen() {
 }
 
 #[test]
+fn profile_owner_needs_explicit_scoped_operation_grants() {
+    let fixture = Fixture::new();
+    fixture.seed(
+        &[Permission::AssignRoles],
+        RoleLimit::Roles([VIEWER].into()),
+    );
+    let policy = fixture.reopen();
+    let owner = policy
+        .resolve_registered_identity(&claims("owner"))
+        .unwrap();
+    let export = rel_request(PROJECT, PROJECT_REL, Permission::ExportOwner);
+    assert!(matches!(
+        policy.authorize(&owner, &[project_browse()]),
+        Err(PolicyError::Denied)
+    ));
+    fixture.save(vec![PolicyChange::AssignRole(Assignment {
+        member: OWNER,
+        role: VIEWER,
+        scope: PROJECT,
+    })]);
+    assert!(policy.authorize(&owner, &[project_browse()]).is_ok());
+    assert!(matches!(
+        policy.authorize(&owner, &[export]),
+        Err(PolicyError::Denied)
+    ));
+    let exporter = RoleId::new();
+    fixture.save(vec![
+        PolicyChange::CreateRole {
+            role: exporter,
+            definition: role(10, &[PROJECT], &[Permission::ExportOwner]),
+        },
+        PolicyChange::AssignRole(Assignment {
+            member: OWNER,
+            role: exporter,
+            scope: PROJECT,
+        }),
+    ]);
+    assert!(policy.authorize(&owner, &[export]).is_ok());
+}
+
+#[test]
 fn independent_administration_and_resulting_delegation_survive_retry() {
     let fixture = Fixture::new();
     let permissions = [Permission::Access, Permission::CreateMemory];
