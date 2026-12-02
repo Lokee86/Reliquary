@@ -95,6 +95,8 @@ The PHY audit binds initial pages and changes to the owner history generation an
 
 The REL writer derives explicit retention work from the accepted Archive Episode. It preserves an active lease when attaching a request and derives the saved outcome during the existing grouped publication. Reopen restores the request index from the work records and validates the saved owner's membership in the accepted completion. Exact verified copies retain the evidence. Fresh-history rewrite and divergent reconciliation refuse explicit requests because those operations cannot carry the whole binding. [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
 
+The governing service can resolve a named accepted copied-source receipt or the current open copied import on the mounted owner. Owner-session matches the stored source namespace and returns the receipt's destination and completion state. Recovery uses that durable record and the existing processing checkpoints. [Governed copied-source processing](governance.md#copied-source-processing)
+
 ## Failure, recovery, and invariants
 
 Important guarantees are owner/file-kind matching, no cross-owner write, deterministic retry identity, typed replay, and all-or-rejected grouped publication where the operation defines a group. An interrupted or uncertain publication is reconciled from owner records and stable operation ids; callers must not infer success from a prepared value alone. Verified copy/reconciliation APIs preserve source owners and reopen the result before reporting verification.
