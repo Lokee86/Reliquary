@@ -34,7 +34,7 @@ REL COMMANDS:
     info <PATH>
     verify <PATH>
     import <PATH> --source <FILE> --format <chatgpt|normalized> [--start <TIME> --end <TIME>]
-    process <PATH> --config <FILE> --until <idle|ready> [--import <ID>] [--phy <PHY>] [--live-status]
+    process <PATH> --config <FILE> --until <idle|ready|entity-resolution> [--import <ID>] [--phy <PHY>] [--live-status]
     work <status|stop> <PATH> [--import <ID>]
     work resume <PATH> [--import <ID>] [--live-status] ...
     vectors <status|build> <PATH> ...

@@ -95,6 +95,8 @@ Live status belongs to the mounted owner. The Perception worker projects its adm
 
 The shared audit and Ego workers register at their existing admission boundaries. The native import and processing coordinator register source staging and running stages and track each owner's committed work. Foreground recall status lives with its exact Root controller, outside the owner projection, and uses the existing retrieval binding checks. [Processing coordinator](../../crates/reliquary-runtime-gateway/src/instance_processing.rs) · [Live work API](../public-product-api.md#live-work)
 
+Native import processing through Entity Resolution uses the same writer grants, destination validation, claim recovery, and exact Entity publication as full processing. The Gateway admits this target with the Insomnia and Entity Resolution routes. A verified settlement already past Entity Resolution satisfies the cutoff. [Native import API](../public-product-api.md#native-and-copied-source-import-contracts)
+
 Owner processing retains the safe diagnostic from a failed endpoint call in the terminal stage status. Provider backpressure carries its retry interval when supplied. A subsequent call or a stage change clears the previous endpoint result so a later validation stop gets its own diagnostic.
 
 ## Code map and tests

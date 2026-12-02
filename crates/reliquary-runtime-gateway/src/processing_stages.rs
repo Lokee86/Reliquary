@@ -12,13 +12,15 @@ use reliquary_application::{
     native_import_workflow::{NativeImportDreamCandidates, NativeImportPostprocessingPlan},
     prepare_compatibility_profile,
     processing_plan::{
-        ImportStage, ImportStageOutcome, ImportStageRun, StageState, coordinate_import_stages,
+        ImportProcessingTarget, ImportStage, ImportStageOutcome, ImportStageRun, StageState,
+        coordinate_import_stages,
     },
     verify_compatibility_profile,
 };
 use reliquary_owner_session::{
     InsomniaWorkState, PhyWriter,
     model::{CompatibilityProfileId, MemoryId},
+    records::ImportEpochStatus,
 };
 use reliquary_switchboard::{EmbeddingEndpoint, GeneralEndpoint};
 use std::{
@@ -43,6 +45,7 @@ pub(crate) fn run_import_stages(
     owner: OwnerId,
     phy: Option<OwnerId>,
     import_id: &str,
+    target: ImportProcessingTarget,
     routes: ImportProcessingRoutes,
     stop: &AtomicBool,
     live: &ProcessingLive,
@@ -52,27 +55,51 @@ pub(crate) fn run_import_stages(
     if stopped() {
         return Ok(ProcessingState::Stopped);
     }
-    let (recovering_seal, copied_phy) = instance.with_writable_reliquary(owner, |session| {
-        let bound =
-            session.validate_copied_import_destination(import_id, phy.map(OwnerId::as_bytes))?;
-        Ok::<_, OwnerSessionError>((session.native_import_settlement(import_id).is_some(), bound))
-    })??;
-    let Some(embedding) = routes.embedding else {
+    let (recovering_seal, copied_phy, completed) =
+        instance.with_writable_reliquary(owner, |session| {
+            let bound = session
+                .validate_copied_import_destination(import_id, phy.map(OwnerId::as_bytes))?;
+            Ok::<_, OwnerSessionError>((
+                session.native_import_settlement(import_id).is_some(),
+                bound,
+                matches!(
+                    session.import_status(import_id),
+                    Some(ImportEpochStatus::Completed { .. })
+                ),
+            ))
+        })??;
+    let entity_only = target == ImportProcessingTarget::EntityResolution;
+    if entity_only && (recovering_seal || completed) {
+        report(ImportStage::Entity, StageState::Complete, 0);
+        return Ok(if completed {
+            ProcessingState::Ready
+        } else {
+            ProcessingState::Incomplete
+        });
+    }
+    let embedding = routes.embedding;
+    if !entity_only && embedding.is_none() {
         report(ImportStage::Vectors, StageState::NotConfigured, 0);
         return Ok(ProcessingState::Incomplete);
-    };
+    }
     if recovering_seal {
         live.rel.running(LiveStage::Publication);
-        return verify_import_seal(instance, owner, phy, import_id, embedding, report);
+        return verify_import_seal(
+            instance,
+            owner,
+            phy,
+            import_id,
+            embedding.expect("full import requires embedding"),
+            report,
+        );
     }
     let mut plan = NativeImportPostprocessingPlan::default();
     let dream = routes.dream;
     let entity = routes.entity;
-    let rel_embedding =
-        SwitchboardEmbeddingEndpoint::new(ProcessingLive::embedding(&live.rel, embedding.clone()));
     let mut routed = BTreeSet::<MemoryId>::new();
     let mut profile = None;
     let result = coordinate_import_stages(
+        target,
         stopped,
         |stage| {
             let result = match stage {
@@ -144,6 +171,10 @@ pub(crate) fn run_import_stages(
                     return Ok(ImportStageOutcome::NotConfigured);
                 }
                 ImportStage::Vectors => (|| {
+                    let embedding = embedding.as_ref().expect("full import requires embedding");
+                    let rel_embedding = SwitchboardEmbeddingEndpoint::new(
+                        ProcessingLive::embedding(&live.rel, embedding.clone()),
+                    );
                     live.rel.running(LiveStage::Vectors);
                     let id = instance.publish_native_import_embedding_profile(
                         owner,

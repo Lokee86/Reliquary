@@ -32,6 +32,8 @@ For temporal requests, Application applies the source-time or Chronos predicate 
 
 Cross-owner workflows keep each mutable authority local. When an operation affects REL and PHY, it uses explicit receipts, copy/reopen verification, or reconciliation rather than exposing a shared store. Retry behavior uses stable request/owner identities and current cuts; stale preparations are rejected or recomputed instead of applied over newer state.
 
+The Entity Resolution target limits the native import stage plan to the Entity stage after Insomnia is complete. Successful mention publication leaves the source epoch open. Full processing can reuse the admitted mention resolutions and continue the stage plan.
+
 Native import Dream retries a conflicting lifecycle proposal up to twice on the same pinned Memory frontier before any later Memory can publish. If the conflict persists, Application evaluates the final judgments in pinned candidate order, retains the compatible decisions, and records each incompatible pair as rejected. The validated effects and pair outcomes are published through the same grouped owner commit before the next Memory advances. Provider errors and stale owner evidence still follow their existing failure paths.
 
 First-cycle Dream filters Freshness credits to eligible Memories and caps each settlement at 64 recipients. Direct credit roots take precedence. The remaining recipients are ordered by credit amount, with Memory ID breaking ties.

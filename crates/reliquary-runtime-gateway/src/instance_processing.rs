@@ -11,8 +11,8 @@ use crate::{
 };
 use reliquary_application::live_processing::{LiveProcessingSelection, LiveStageProgress};
 use reliquary_application::processing_plan::{
-    InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress, import_plan_identity, import_stages,
-    inspect_insomnia_work,
+    ImportProcessingTarget, InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress,
+    import_plan_identity, import_stages, inspect_insomnia_work,
 };
 use reliquary_owner_session::{ImportControlProgress, ImportRetryTarget, model::EpisodeId};
 use reliquary_switchboard::{EmbeddingEndpoint, GeneralEndpoint, ProcessingRouteIdentity};
@@ -29,6 +29,7 @@ pub struct InsomniaRunOptions {
     pub max_episodes: usize,
     pub lease_duration_ns: i64,
     pub live_selection: LiveProcessingSelection,
+    pub import_target: ImportProcessingTarget,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -237,9 +238,10 @@ impl Gateway {
             ));
         }
         if options.import_id.is_some() {
+            let full_import = options.import_target == ImportProcessingTarget::Ready;
             for (available, missing) in [
                 (
-                    dream.is_some(),
+                    !full_import || dream.is_some(),
                     "import processing requires a configured Dream route",
                 ),
                 (
@@ -247,7 +249,7 @@ impl Gateway {
                     "import processing requires a configured Entity Resolution route",
                 ),
                 (
-                    embedding.is_some(),
+                    !full_import || embedding.is_some(),
                     "import processing requires a configured embedding route",
                 ),
             ] {
@@ -333,7 +335,7 @@ impl Gateway {
             stages: options
                 .import_id
                 .as_ref()
-                .map_or_else(Vec::new, |_| import_stages()),
+                .map_or_else(Vec::new, |_| import_stages(options.import_target)),
             live_stages: if options.import_id.is_none() {
                 options
                     .live_selection
@@ -409,6 +411,7 @@ impl Gateway {
                                     owner,
                                     options.destination,
                                     id,
+                                    options.import_target,
                                     ImportProcessingRoutes {
                                         dream,
                                         entity,

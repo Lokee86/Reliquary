@@ -2,7 +2,7 @@ use super::*;
 use crate::local_host::{LocalHost, RelAccess};
 use reliquary_memory::{
     ConfiguredRuntime, ConfiguredRuntimeError, ImportStage, LiveProcessingSelection,
-    MasterKeyError, ProcessOptions, ProcessingState,
+    MasterKeyError, ProcessOptions, ProcessingState, StageState,
 };
 
 const PROCESS_OPTIONS: &[(&str, bool)] = &[
@@ -190,10 +190,13 @@ fn process_from_args(
     selection: Option<LiveProcessingSelection>,
 ) -> Result<Value, ProductError> {
     let target = option(args, "--until").or(default_target).unwrap_or("");
-    if !matches!(target, "idle" | "ready") {
-        return Err(invalid("--until must be idle or ready"));
+    if !matches!(target, "idle" | "ready" | "entity-resolution") {
+        return Err(invalid("--until must be idle, ready, or entity-resolution"));
     }
     let import_id = option(args, "--import");
+    if target == "entity-resolution" && import_id.is_none() {
+        return Err(invalid("--until entity-resolution requires --import"));
+    }
     let episode = option(args, "--episode")
         .map(|value| parse_hex(value, "Episode ID").map(reliquary_memory::EpisodeId))
         .transpose()?;
@@ -252,6 +255,9 @@ fn run_selected_processing(
         max_episodes,
     };
     let job = match (selection, retry_episode) {
+        (None, episode) if target == "entity-resolution" => host
+            .instance
+            .start_import_entity_resolution(host.rel, configured, options, episode)?,
         (Some(selection), None) => host.instance.start_live_processing_stage(
             host.rel,
             configured,
@@ -295,7 +301,14 @@ fn run_selected_processing(
     }
     emit_live_status();
     let report = job.join()?;
+    let entity_complete = target == "entity-resolution"
+        && report.state == ProcessingState::Incomplete
+        && report
+            .stages
+            .iter()
+            .any(|stage| stage.stage == ImportStage::Entity && stage.state == StageState::Complete);
     let ok = report.state == ProcessingState::Ready
+        || entity_complete
         || target == "idle" && report.state == ProcessingState::Idle;
     Ok(json!({"operation":"process","until":target,"ok":ok,"report":report}))
 }

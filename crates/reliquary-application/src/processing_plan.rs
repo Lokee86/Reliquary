@@ -28,6 +28,12 @@ pub const IMPORT_POSTPROCESSING: [ImportStage; 5] = [
     ImportStage::HistoricalFreshness,
 ];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ImportProcessingTarget {
+    Ready,
+    EntityResolution,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StageState {
@@ -48,9 +54,14 @@ pub struct StageProgress {
     pub completed: usize,
 }
 
-pub fn import_stages() -> Vec<StageProgress> {
-    IMPORT_POSTPROCESSING
-        .into_iter()
+pub fn import_stages(target: ImportProcessingTarget) -> Vec<StageProgress> {
+    let stages: &[ImportStage] = match target {
+        ImportProcessingTarget::Ready => &IMPORT_POSTPROCESSING,
+        ImportProcessingTarget::EntityResolution => &[ImportStage::Entity],
+    };
+    stages
+        .iter()
+        .copied()
         .map(|stage| StageProgress {
             stage,
             state: StageState::Pending,
@@ -64,8 +75,10 @@ pub fn import_plan_identity(routes: [u8; 32]) -> [u8; 32] {
     let mut identity = Sha256::new();
     identity.update(b"reliquary-import-processing-policy-v1\0");
     identity.update(routes);
-    identity
-        .update(serde_json::to_vec(&import_stages()).expect("static stage policy is serializable"));
+    identity.update(
+        serde_json::to_vec(&import_stages(ImportProcessingTarget::Ready))
+            .expect("static stage policy is serializable"),
+    );
     identity.finalize().into()
 }
 
@@ -84,11 +97,12 @@ pub enum ImportStageRun {
 
 /// Advance only after the current stage's durable operation has completed.
 pub fn coordinate_import_stages<E>(
+    target: ImportProcessingTarget,
     stopped: impl Fn() -> bool,
     mut run: impl FnMut(ImportStage) -> Result<ImportStageOutcome, E>,
     mut report: impl FnMut(ImportStage, StageState, usize),
 ) -> Result<ImportStageRun, E> {
-    for stage in import_stages() {
+    for stage in import_stages(target) {
         if stopped() {
             return Ok(ImportStageRun::Stopped);
         }
@@ -116,7 +130,10 @@ pub fn coordinate_import_stages<E>(
             }
         }
     }
-    Ok(ImportStageRun::Ready)
+    Ok(match target {
+        ImportProcessingTarget::Ready => ImportStageRun::Ready,
+        ImportProcessingTarget::EntityResolution => ImportStageRun::Incomplete,
+    })
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]

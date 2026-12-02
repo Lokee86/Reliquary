@@ -155,6 +155,20 @@ fn provider_reply(request: &Value) -> Value {
     let schema = request["response_format"]["json_schema"]["name"]
         .as_str()
         .unwrap();
+    let entity_reply = match schema {
+        "entity_admission" => Some(json!({
+            "decision":"create_new","reason":"named_referent","promotion_policy":"immediate",
+            "entity_kind":"application","entity_summary":"Lantern release application"
+        })),
+        "entity_resolution" => Some(json!({
+            "decision":"create_new","reason":"named_referent","target_candidate_index":0,
+            "identity_relation":"related_distinct","mention_kind":"application"
+        })),
+        _ => None,
+    };
+    if let Some(output) = entity_reply {
+        return json!({"choices":[{"message":{"content":output.to_string()}}]});
+    }
     if request["model"] == "live-fixture" {
         let shape = &request["response_format"]["json_schema"]["schema"]["properties"];
         let source_text = |id: &str| {
@@ -189,14 +203,6 @@ fn provider_reply(request: &Value) -> Value {
                 }
                 json!({"candidates":[memory]})
             }
-            "entity_admission" => json!({
-                "decision":"create_new","reason":"named_referent","promotion_policy":"immediate",
-                "entity_kind":"application","entity_summary":"Lantern release application"
-            }),
-            "entity_resolution" => json!({
-                "decision":"create_new","reason":"named_referent","target_candidate_index":0,
-                "identity_relation":"related_distinct","mention_kind":"application"
-            }),
             "dream_pair_classification" => json!({
                 "relation":"topical","direction":"undirected",
                 "evidence":[{"side":"a","quote":"Lantern"},{"side":"b","quote":"Lantern"}]
@@ -215,10 +221,16 @@ fn provider_reply(request: &Value) -> Value {
             "evidence_requests":[]
         }),
         "insomnia_memory_ownership" => json!({"ownership":{"g000":"project","g001":"user"}}),
-        "insomnia_memory_wording" => json!({"candidates":[
-            candidate("fact","project","project","Amber checklist",PROJECT),
-            candidate("preference","communication","user","Meeting window",PRIVATE)
-        ]}),
+        "insomnia_memory_wording" => {
+            let mut project = candidate("fact", "project", "project", "Amber checklist", PROJECT);
+            project["routing_mentions"] = json!([{
+                "field":"content","start_byte":0,"end_byte":7,"text":"Lantern"
+            }]);
+            json!({"candidates":[
+                project,
+                candidate("preference","communication","user","Meeting window",PRIVATE)
+            ]})
+        }
         other => panic!("unexpected general provider schema {other}"),
     };
     json!({"choices":[{"message":{"content":output.to_string()}}]})
@@ -577,6 +589,36 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         "--max-episodes",
         "1",
     ];
+    let mut through_entity = process;
+    through_entity[6] = "entity-resolution";
+    let before = provider.requests.load(Ordering::Relaxed);
+    let entity = cli.json(&through_entity);
+    assert_eq!(entity["ok"], true);
+    assert_eq!(entity["report"]["state"], "incomplete");
+    assert_eq!(entity["report"]["insomnia"]["complete"], 1);
+    assert_eq!(entity["report"]["insomnia"]["import_complete"], false);
+    assert_eq!(
+        entity["report"]["stages"],
+        json!([{"stage":"entity","state":"complete","required":true,"completed":1}])
+    );
+    assert_eq!(
+        cli.json(&["rel", "source", "status", rel, "--import", import_id])["status"]["state"],
+        "staged"
+    );
+    let entities = cli.json(&["rel", "entity", "list", rel]);
+    assert_eq!(
+        only(&entities["page"]["items"])["value"]["canonical_name"],
+        "Lantern"
+    );
+    let after = provider.requests.load(Ordering::Relaxed);
+    assert_eq!(
+        after - before,
+        5,
+        "expected only Insomnia and Entity requests"
+    );
+    assert_eq!(cli.json(&through_entity), entity);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), after);
+
     let with_live_status = [process.as_slice(), &["--live-status"]].concat();
     let report = cli.json(&with_live_status);
     assert_eq!(report["report"]["state"], "ready");
@@ -584,6 +626,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(report["report"]["insomnia"]["rel_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["phy_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["import_complete"], true);
+    let sealed_requests = provider.requests.load(Ordering::Relaxed);
+    let sealed_entity = cli.json(&through_entity);
+    assert_eq!(sealed_entity["ok"], true);
+    assert_eq!(sealed_entity["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(
+        only(&sealed_entity["report"]["stages"])["state"],
+        "complete"
+    );
+    assert_eq!(provider.requests.load(Ordering::Relaxed), sealed_requests);
     assert_eq!(cli.json(&process)["report"]["state"], "ready");
     let resume = cli.json(&[
         "rel",
