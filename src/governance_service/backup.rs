@@ -50,7 +50,6 @@ impl GovernedService {
         let policy_stage = staging_directory(&self.directory)?;
         let policy_path = policy_stage.path().join(POLICY);
         let revision = self.catalog.backup_to(&policy_path).map_err(policy_error)?;
-        let policy = open_policy(&policy_path, self.profile(), revision)?;
         self.keys
             .backup_to(&stage.join(CATALOG_NAME))
             .map_err(custody_error)?;
@@ -62,9 +61,8 @@ impl GovernedService {
             self.profile(),
             &key,
         )?;
-        let (owners, owner_digest) =
-            copy_and_verify_owners(&self.directory, stage, &policy, &backup_keys)?;
         policy_stage.close().map_err(io_error)?;
+        let (owners, owner_digest) = copy_and_verify_owners(&self.directory, stage, &backup_keys)?;
         let manifest = Manifest {
             version: VERSION,
             profile: self.profile(),
@@ -165,7 +163,7 @@ fn restore(
     let policy_path = stage.join(POLICY);
     sealed_policy::open(&encrypted, &policy_path, profile, &key)?;
     let policy = open_policy(&policy_path, profile, manifest.revision)?;
-    let (owners, owner_digest) = copy_and_verify_owners(backup, stage, &policy, &recovered)?;
+    let (owners, owner_digest) = copy_and_verify_owners(backup, stage, &recovered)?;
     if owner_digest != manifest.owners {
         return Err(verification());
     }
@@ -225,19 +223,14 @@ fn set_review(
 fn copy_and_verify_owners(
     from: &Path,
     to: &Path,
-    policy: &PolicyCatalog,
     keys: &ProfileKeys,
 ) -> Result<(Vec<OwnerId>, [u8; 32]), ProductError> {
-    let actor = policy.trusted_recovery_actor().map_err(policy_error)?;
-    let registration = policy.snapshot(&actor).map_err(policy_error)?.rels;
     let directory = to.join(OWNER_DIR);
     create_private_directory(&directory)?;
     let mut files = Vec::new();
     let mut owners = blake3::Hasher::new();
     for id in keys.backed_owner_ids().map_err(custody_error)? {
-        if !registration.contains(&RelOwnerId::from_bytes(id)) {
-            return Err(verification());
-        }
+        // Policy withdrawal removes admission while custody retains the encrypted history.
         let record = keys
             .owner_file(id)
             .map_err(custody_error)?

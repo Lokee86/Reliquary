@@ -179,6 +179,22 @@ fn backup_is_encrypted_and_restore_requires_new_login_and_explicit_review() {
     .unwrap();
     assert!(original == restored);
 
+    catalog
+        .apply(
+            &recovery,
+            &PolicyMutation {
+                request_id: RequestId::new(),
+                expected_revision: catalog.revision().unwrap(),
+                changes: vec![PolicyChange::WithdrawRel {
+                    owner: RelOwnerId::from_bytes(owner.as_bytes()),
+                }],
+            },
+        )
+        .unwrap();
+    let withdrawn = temp.path().join("withdrawn-owner");
+    source.backup_profile(&withdrawn).unwrap();
+    assert!(backup_owner_path(&withdrawn, owner).is_file());
+
     let copied_owner = backup_owner_path(&backup, owner);
     let mut bytes = fs::read(&copied_owner).unwrap();
     *bytes.last_mut().unwrap() ^= 1;

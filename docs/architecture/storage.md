@@ -43,6 +43,8 @@ An owner-local backup writes a consistent SQLite policy snapshot, an authenticat
 
 Restore uses the independent owner recovery secret in a trusted local flow. It authenticates the manifest, the policy and key catalogs, and each REL's protected history before installing the wrapping credential. The destination must be new and under a directory controlled by the service account. Restore publishes the review-gated policy catalog after the encrypted owners and wrapped keys. The service requires an explicit review of the new policy revision before admitting members. [Restored policy review](governance.md#restored-policy-review)
 
+Withdrawing a REL from policy removes member admission. The backup preserves its protected history while the file stays in custody.
+
 ## Lifecycle, mutation, and recovery
 
 An owner open validates identity and supported format, constructs the relevant store projections from container frames, and exposes owner-scoped reads. For a mount with an expected owner ID, Container checks the header through the same leased handle used for replay. Mutations append records through the owner session and the Container physical writer; reopen reconstructs current in-memory projections by replay. Container supports read-only opens as well as writer and repair opens. Physical cursors read bounded blocks at explicit offsets through the existing file lease. A complete scan checks its captured length before fetching a new frame header from disk and at the end of the file. Owner replay consumes one physical payload at a time, and the domain stores retain their own decoded state. A failed partial append blocks further ordinary mutation until explicit recovery; callers must not treat a failed append as a committed domain change.
