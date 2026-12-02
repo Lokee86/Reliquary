@@ -12,9 +12,9 @@ The current public contract is owned by [API](../public-product-api.md), [CLI](.
 
 ## Active planning
 
-1. **Diagnostics and live status.** Core has structured diagnostic details and operation references. Bring those through the hosted paths and use the owning workers' state to show what is running, waiting, retrying or failed. Verify a Perception retry before adding broader coverage. [Live status specification](live-status-spec-2026-12-01.md) · [Public errors](../public-product-api.md#errors-and-compatibility) · [Gateway recovery](../architecture/gateway.md#failure-recovery-and-invariants)
-2. **Recovery and operator controls.** Pause and resume owned source processing in Hermes and Mercury, retry exact held Episodes, and verify restart and profile restore with scripted failures. [Recovery and controls specification](live-recovery-and-controls-spec-2026-12-01.md) · [Operator recovery](../operator-workflow.md#resume-or-recover-work)
-3. **Local performance.** Measure first open, checkpoint reopen and peak working set on representative REL and PHY copies. Check recall latency while processing is active. [Owner-open measurements](#owner-open-performance)
+1. **Local performance.** Measure first open and peak working set on disposable copies of the 28-day REL/PHY pair and a larger REL. For each REL, compare an open with an empty checkpoint and a reopen from a verified checkpoint. Compare recall latency with workers idle and processing scripted work. [Owner-open measurements](#owner-open-performance) · [Runtime diagnostics](../operator-workflow.md#read-runtime-diagnostics)
+2. **Live status.** Use the existing diagnostic details and owning workers' state to show what is running, waiting, retrying or failed. Verify a Perception retry before adding broader coverage. [Live status specification](live-status-spec-2026-12-01.md)
+3. **Recovery and operator controls.** Pause and resume owned source processing in Hermes and Mercury, retry exact held Episodes, and verify restart and profile restore with scripted failures. [Recovery and controls specification](live-recovery-and-controls-spec-2026-12-01.md) · [Operator recovery](../operator-workflow.md#resume-or-recover-work)
 4. **Governance and multi-profile operation.** Start from owner grants, checked Memory changes and provenance inspection. Decide which actions to expose, who can perform them and how operators see the resulting history. Check contention and resource limits across profiles. [Public operations](../public-product-api.md#api-families) · [Existing Ego controls](#ego-summary-inspection-and-control)
 5. **Packaged Mercury verification.** Exercise a REL write and reopen from the installed Mercury package.
 
@@ -25,6 +25,8 @@ Inference benchmarking is paused. The matched Space Rocks trial and historical L
 Cross-owner reasoning is parked. This includes new cross-owner Observations and Relationships, summary synthesis using evidence from multiple owners, and expanding Entity discovery to matches that share only a description. Keep the [cross-owner Relationship decision](https://github.com/Lokee86/Reliquary/blob/a57a823f87399e4c2028dd74987c47cba800067e/docs/decisions/0034-cross-owner-relationship-graph-and-active-phy-privacy.md), the [Ego synthesis boundary](ego-implementation-spec-2026-11-27.md#notes), and the [Entity acceptance evidence](../acceptance/cross-rel-entity-identity-2026-11-23.md) for future reference.
 
 ## Current status and planned ownership
+
+Structured errors and logging have been implemented and verified locally in Core, the Hermes plugin and Mercury. [Runtime diagnostics](../operator-workflow.md#read-runtime-diagnostics)
 
 REL 2.1 supports durable dependency declarations, authorized parent resolution and ambient context. New REL creation is scope-free, and Hermes uses authorized mount roles for admission. The implementation preserved existing owner IDs and headers. [Original roadmap](../rel-homogeneity-and-dependency-roadmap-2026-11-10.md) · [Dependency port acceptance](../acceptance/rel-dependency-port-2026-11-18.md) · [Homogeneity acceptance](../acceptance/rel-homogeneity-2026-11-18.md)
 
