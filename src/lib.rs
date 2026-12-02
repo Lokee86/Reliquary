@@ -8,6 +8,7 @@ mod configured_runtime;
 mod error;
 mod governance_handoff;
 mod governance_keys;
+mod governance_oauth;
 mod governance_service;
 mod host;
 mod maintenance;
@@ -35,6 +36,9 @@ pub use error::{ProductError, ProductErrorKind};
 pub use governance_handoff::{
     GovernedHostAdmission, GovernedPhySession, HostHandoffChallenge, HostHandoffKey,
     SignedHostHandoff,
+};
+pub use governance_oauth::{
+    CompanionOAuthCallback, CompanionOAuthError, CompanionOAuthLoopback, CompanionOAuthStart,
 };
 pub use governance_service::{GovernedRelOperation, GovernedRelTarget, GovernedService};
 pub use host::{

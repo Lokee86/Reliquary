@@ -20,6 +20,12 @@ Use `resolve_teams_identity` for verified Teams login and `resolve_identity` for
 
 A Teams-derived membership depends on Teams admission regardless of which OAuth path the member uses. Disabling Teams also withdraws sessions admitted through Teams for standalone members. Independent sessions of standalone members continue. Enabling Teams again requires a new admission for affected sessions. Full member revocation retires the membership, withdraws assignments and delegations, and reserves its linked identities. A separately authenticated owner-local recovery session can update policy and registrations.
 
+### Standalone sign-in
+
+The profile service uses a configured Google OAuth Desktop client. The desktop client binds a temporary loopback listener, requests a sign-in for its callback URL, and opens the returned authorization URL in the system browser. The sign-in binds the callback to a short-lived one-use request, random state and nonce, and an S256 PKCE verifier held by the service. The desktop client returns the authorization code and state to the service to complete the exchange.
+
+The service exchanges the code at the fixed Google token endpoint and verifies the signed identity token using Google's HTTPS signing keys. It requires the configured Desktop client audience, the canonical issuer `https://accounts.google.com`, a valid token lifetime, and the original nonce. Only this verified issuer and subject reach the catalog. The same issuer and subject resolve to the same member and PHY through the hosted and standalone paths.
+
 ## Roles and scopes
 
 A role defines a tier, permissions and its available scopes. An assignment grants that role to a member in exactly one of those scopes. Assignments compose across explicit scopes. The profile owner's scoped actions also require assignments. Teams evaluates scope operations without a PHY. A REL request additionally requires the active registered PHY and an explicit link between the requested scope and the registered REL ID. A private PHY request must match the session's registered PHY. The caller applies existing source, owner-session and workflow checks to the authorized operation.
