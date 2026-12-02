@@ -77,6 +77,14 @@ If a specific held import Episode needs retry, include its `--episode` ID. Resum
 
 `rel work stop` cannot signal a different process. It returns an Unsupported error because the one-shot invocation has no control channel to an already-running job. An embedding host can stop its `OwnerProcessingJob` and join it. For an active CLI job, stop its owning process through the host's process-control mechanism, then inspect durable status before resuming.
 
+### Hosted source processing controls
+
+In the Hermes dashboard, open **Sources → Source processing**. In Mercury, open **Settings → Persistent memory → Source processing**. Select an authorized mounted REL. **Pause source processing** closes dispatch for that REL and shows **Pausing** while admitted work yields. **Resume source processing** makes queued work eligible again. A held Episode offers **Retry Episode** after the stream yields. Retry while paused requeues the Episode for the next Resume. An action receipt confirms the gate or requeue and the live counts show subsequent work.
+
+An interrupted enabled stream resumes from existing receipts. A deliberate pause survives restart. Capture and removal journals continue to record committed sources and source changes while paused. Apply an authorized removal after any open import epoch closes, or before staging the next import into the owner. Until the owner can accept the change, the host retains its source fence and pending removal for reconciliation. The host's source and routing checks continue to determine which captured turns can be processed or returned.
+
+To restore, flush volatile capture into the durable outbox, stop the host and its capture writers, and copy the REL and PHY with the matching profile state. Keep owner assignments, source and removal receipts, embedding identity records and `source-processing-controls-v1/`. Verify both owners and compare their IDs, history generations and source receipt digests against the saved profile before starting a controls-capable host. Recover CVCFG access through the configured key store for its path. Use the normal host admission to reconcile pending source changes and review the controls before resuming. [Protected credentials](configured-runtime.md#failure-and-recovery) · [Recovery specification](planning/live-recovery-and-controls-spec-2026-12-01.md)
+
 ## Read runtime diagnostics
 
 Use the operation reference from a structured failure to find the corresponding `operation_ref` in the native service log. The Hermes plugin writes `reliquary/diagnostics.jsonl` in the active Hermes profile. Mercury writes `reliquary-diagnostics/diagnostics.jsonl` in the native gateway profile. The current and previous logs each have a 4 MiB limit.

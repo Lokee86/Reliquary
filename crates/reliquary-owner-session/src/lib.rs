@@ -36,7 +36,10 @@ pub use reliquary_insomnia_store::{
 pub use session::{
     CommunityRecomputeCut, CommunityRecomputeInput, MemoryRetentionBinding, MemoryRetentionStatus,
 };
-pub use session::{CompletedImportExtraction, InsomniaEpisodeStatus, LiveExtractionOutput};
+pub use session::{
+    CompletedImportExtraction, ImportControlProgress, ImportRetryTarget, InsomniaEpisodeStatus,
+    LiveExtractionOutput,
+};
 pub use session::{
     DreamBatchCut, DreamCandidatePool, DreamLifecyclePublication, DreamPairPublication,
     InitialDreamSnapshot, NativeImportFreshnessInput, NativeImportHistoricalEvent,

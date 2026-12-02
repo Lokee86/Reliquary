@@ -12,6 +12,7 @@ mod management;
 mod native_import;
 mod owner;
 mod processing;
+mod processing_control;
 mod retrieval;
 
 pub use configuration::*;
@@ -42,6 +43,11 @@ pub use processing::{
     FreshnessLifecycleState, FreshnessTransition, ImportStage, InsomniaProgress,
     LiveProcessingSelection, LiveStageProgress, MAX_PROCESS_EPISODES, OwnerProcessingJob,
     ProcessOptions, ProcessingReport, ProcessingState, StageProgress, StageState, VectorCoverage,
+};
+pub use processing_control::{
+    ImportRetryTarget, SourceProcessingAction, SourceProcessingControlStatus,
+    SourceProcessingControls, SourceProcessingDisposition, SourceProcessingOutcome,
+    SourceProcessingProgress, SourceProcessingReceipt, SourceProcessingRequest,
 };
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
