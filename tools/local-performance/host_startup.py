@@ -7,30 +7,18 @@ they never contain owner content or the generated service credential.
 """
 
 import argparse
-import ctypes
-from ctypes import wintypes
-import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
-import shutil
 import sys
 import time
-from uuid import UUID
 
+from artifacts import rel_checkpoint_slot, sha256, stage_copy
 from process_counters import collect_process_counters
 
 
 SESSION = "local-performance-host"
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def verified_owner_id(path: Path) -> str:
@@ -42,42 +30,20 @@ def verified_owner_id(path: Path) -> str:
     return identifier
 
 
-def local_app_data() -> Path:
-    if os.name != "nt":
-        raise OSError("native host startup benchmark requires Windows")
-    guid = UUID("f1b32785-6fba-4fcf-9d55-7b8e7f157091")
-    folder_id = (ctypes.c_ubyte * 16).from_buffer_copy(guid.bytes_le)
-    result = ctypes.c_wchar_p()
-    lookup = ctypes.windll.shell32.SHGetKnownFolderPath
-    lookup.argtypes = [ctypes.c_void_p, wintypes.DWORD, wintypes.HANDLE,
-                       ctypes.POINTER(ctypes.c_wchar_p)]
-    lookup.restype = ctypes.c_long
-    code = lookup(ctypes.byref(folder_id), 0, None, ctypes.byref(result))
-    if code != 0:
-        raise OSError(f"LocalAppData lookup failed with HRESULT {code:#x}")
-    try:
-        return Path(result.value)
-    finally:
-        free = ctypes.windll.ole32.CoTaskMemFree
-        free.argtypes = [ctypes.c_void_p]
-        free.restype = None
-        free(result)
-
-
-def checkpoint_path(rel_path: Path) -> Path:
-    rel_path = rel_path.resolve(strict=True)
-    key = hashlib.sha256(b"Reliquary owner-session checkpoint: REL" +
-                         str(rel_path).encode("utf-8", errors="surrogatepass")).hexdigest()
-    return local_app_data() / "reliquary-owner-checkpoints" / f"{key}.rel-checkpoint"
-
-
-def checkpoint_receipt(path: Path) -> dict:
-    info = path.stat()
-    with path.open("rb") as source:
-        magic = source.read(8)
-    if magic != b"RELCP003" or info.st_size < 64:
-        raise ValueError("native REL checkpoint did not pass format verification")
-    return {"format": magic.decode("ascii"), "sha256": sha256(path), "bytes": info.st_size}
+def admission_rows(log: Path, previous_lines: int, restart: bool) -> list[dict]:
+    lines = log.read_text(encoding="utf-8").splitlines()[previous_lines:]
+    rows = [
+        row for row in map(json.loads, lines)
+        if row["operation"] == "owner_open" and row["phase"] == "admission"
+        and row["outcome"] == "completed"
+    ]
+    rel = [row for row in rows if row["owner_kind"] == "rel"]
+    expected = ("exact_checkpoint", "accepted") if restart else ("full_replay", "miss")
+    if not rel or (rel[0]["open_mode"], rel[0]["checkpoint"]) != expected:
+        raise RuntimeError("signed host did not use the expected first REL admission")
+    if not any(row["owner_kind"] == "phy" for row in rows):
+        raise RuntimeError("signed host did not admit the configured PHY")
+    return rows
 
 
 def dashboard(host, settings, binding, owner, operation, arguments):
@@ -98,13 +64,24 @@ def dashboard(host, settings, binding, owner, operation, arguments):
     return host.read_dashboard_request(request, None)["response"]
 
 
-def start_and_read(settings, token, expected, *, sample_counters=True):
+def start_and_read(settings, token, expected):
     from reliquary_hermes.client import HostClient
 
-    host = HostClient(settings.state_dir, settings.profile_id, settings.principal_id,
-                      token, binary=settings.binary)
     marks = {}
-    process = None
+
+    class ObservedHost(HostClient):
+        def _read_discovery(self):
+            discovery = super()._read_discovery()
+            if discovery is not None and "process_ready" not in marks:
+                marks["process_ready"] = {
+                    "elapsed_ns": time.perf_counter_ns() - started,
+                    "process": collect_process_counters(self._process.pid),
+                }
+            return discovery
+
+    host = ObservedHost(settings.state_dir, settings.profile_id, settings.principal_id,
+                        token, binary=settings.binary)
+    python_before = collect_process_counters(os.getpid())
     started = time.perf_counter_ns()
     try:
         host._launch()
@@ -114,12 +91,16 @@ def start_and_read(settings, token, expected, *, sample_counters=True):
             raise RuntimeError("native host process exited during launch")
         marks["process_launch"] = {
             "elapsed_ns": launched - started,
-            "process": collect_process_counters(process.pid) if sample_counters else {},
+            "process": collect_process_counters(process.pid),
         }
         binding = host.attach(SESSION)
         attached = time.perf_counter_ns()
         if (binding.rel_id, binding.user_id) != (expected["REL"], expected["PHY"]):
             raise RuntimeError("signed host attach returned unexpected owner identities")
+        marks["signed_attach"] = {
+            "elapsed_ns": attached - started,
+            "process": collect_process_counters(process.pid),
+        }
         topology = host.read_dashboard_topology(SESSION)
         rows = {row["owner_kind"]: row for row in topology["owners"]}
         rel = rows.get("REL")
@@ -127,22 +108,25 @@ def start_and_read(settings, token, expected, *, sample_counters=True):
         if (rel is None or rel["owner_id"] != expected["REL"] or
                 phy is None or phy["owner_id"] != expected["PHY"]):
             raise RuntimeError("signed topology did not expose the verified owner pair")
-        marks["signed_attach"] = {
-            "elapsed_ns": attached - started,
-            "process": collect_process_counters(process.pid) if sample_counters else {},
-        }
         response = dashboard(host, settings, binding, rel, "ui.memory_list",
                              {"filters": {}, "limit": 20})
         finished = time.perf_counter_ns()
         if response.get("status") != "ok" or not isinstance(response.get("result"), dict):
             raise RuntimeError("native gateway returned no successful REL-backed response")
         result = response["result"]
-        if not isinstance(result.get("items"), list):
+        if not result.get("items") or not isinstance(result["items"], list):
             raise RuntimeError("REL memory-list response failed its ordinary response shape")
         marks["first_rel_response"] = {
             "elapsed_ns": finished - started,
-            "process": collect_process_counters(process.pid) if sample_counters else {},
+            "process": collect_process_counters(process.pid),
             "response_item_count": len(result["items"]),
+        }
+        python_after = collect_process_counters(os.getpid())
+        marks["python"] = {
+            **python_after,
+            "cpu_ns": python_after["cpu_ns"] - python_before["cpu_ns"],
+            "logical_read_bytes": python_after["logical_read_bytes"] - python_before["logical_read_bytes"],
+            "logical_write_bytes": python_after["logical_write_bytes"] - python_before["logical_write_bytes"],
         }
         return host, marks, topology
     except BaseException:
@@ -191,14 +175,12 @@ def run_case(args, case: str, *, restart: bool) -> dict:
     profile = case_dir / "profile"
     profile.mkdir()
     rel_copy, phy_copy = case_dir / "owner.rel", case_dir / "owner.phy"
-    shutil.copyfile(args.rel, rel_copy)
-    shutil.copyfile(args.phy, phy_copy)
-    before = {"REL": sha256(rel_copy), "PHY": sha256(phy_copy)}
-    if before != {"REL": sha256(args.rel), "PHY": sha256(args.phy)}:
-        raise RuntimeError("staged owner pair differs from the supplied pair")
+    before = {"REL": sha256(args.rel), "PHY": sha256(args.phy)}
+    stage_copy(args.rel, rel_copy, before["REL"])
+    stage_copy(args.phy, phy_copy, before["PHY"])
     expected = {"REL": verified_owner_id(args.rel_verify),
                 "PHY": verified_owner_id(args.phy_verify)}
-    slot = checkpoint_path(rel_copy)
+    slot = rel_checkpoint_slot(rel_copy)
     if slot.exists():
         raise FileExistsError("a checkpoint already exists for this disposable owner path")
     profile_id = f"perf-{case.replace('_', '-')}-profile"
@@ -208,20 +190,19 @@ def run_case(args, case: str, *, restart: bool) -> dict:
     configure_profile(profile, args.binary, rel_copy, phy_copy, profile_id, principal_id)
     settings = Settings(profile / "reliquary", profile_id, principal_id, args.binary)
     token = secrets.token_hex(32)
-    primed_checkpoint = None
-    checkpoint = None
+    log = settings.state_dir / "diagnostics.jsonl"
+    previous_lines = 0
+    checkpoint_bytes = None
     if restart:
         primer, _, _ = start_and_read(settings, token, expected)
         stop_gracefully(primer, settings.state_dir)
-        primed_checkpoint = checkpoint_receipt(slot)
+        admission_rows(log, 0, False)
+        previous_lines = len(log.read_text(encoding="utf-8").splitlines())
+        checkpoint_bytes = slot.stat().st_size
 
     host, timings, _ = start_and_read(settings, token, expected)
-    if restart:
-        checkpoint = checkpoint_receipt(slot)
-        if checkpoint != primed_checkpoint:
-            stop_gracefully(host, settings.state_dir)
-            raise RuntimeError("verified checkpoint changed during a read-only startup")
     stop_gracefully(host, settings.state_dir)
+    admissions = admission_rows(log, previous_lines, restart)
     if {"REL": sha256(rel_copy), "PHY": sha256(phy_copy)} != before:
         raise RuntimeError("read-only startup changed staged owner bytes")
     return {
@@ -229,7 +210,8 @@ def run_case(args, case: str, *, restart: bool) -> dict:
         "host_sha256": sha256(args.binary),
         "input_owner_sha256": before,
         "milestones": timings,
-        "checkpoint": checkpoint,
+        "checkpoint_bytes": checkpoint_bytes,
+        "admissions": admissions,
         "clean_shutdown": True,
         "owner_bytes_unchanged": True,
     }
@@ -266,6 +248,11 @@ def main():
         "cases": [run_case(args, "empty_checkpoint", restart=False),
                   run_case(args, "verified_checkpoint_restart", restart=True)],
     }
+    source_hashes = {"REL": sha256(args.rel), "PHY": sha256(args.phy)}
+    verified_binary = sha256(args.binary)
+    if any(case["input_owner_sha256"] != source_hashes or case["host_sha256"] != verified_binary
+           for case in report["cases"]):
+        raise RuntimeError("native host or source pair changed during the startup benchmark")
     encoded = json.dumps(report, indent=2) + "\n"
     (args.output / "host_startup.json").write_text(encoded, encoding="utf-8")
     print(encoded, end="")
