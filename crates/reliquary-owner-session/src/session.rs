@@ -1116,7 +1116,7 @@ pub use profile_repair::{
 pub use retired_profile_prune::{RetiredProfilePruneReport, prune_retired_profile_vectors_copy};
 pub use storage_reclamation::{StorageReclamationReport, reclaim_storage_copy};
 mod native_import;
-pub use native_import::InsomniaEpisodeStatus;
+pub use native_import::{ImportControlProgress, ImportRetryTarget, InsomniaEpisodeStatus};
 mod memory_retention;
 pub use memory_retention::{MemoryRetentionBinding, MemoryRetentionStatus};
 mod live_processing;

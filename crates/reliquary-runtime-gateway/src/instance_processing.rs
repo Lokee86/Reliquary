@@ -9,7 +9,7 @@ use reliquary_application::processing_plan::{
     InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress, import_plan_identity, import_stages,
     inspect_insomnia_work,
 };
-use reliquary_owner_session::model::EpisodeId;
+use reliquary_owner_session::{ImportControlProgress, ImportRetryTarget, model::EpisodeId};
 use reliquary_switchboard::{EmbeddingEndpoint, GeneralEndpoint, ProcessingRouteIdentity};
 use std::sync::{
     Arc, Mutex,
@@ -422,6 +422,98 @@ impl Instance {
         Ok(self.with_rel_writer(owner, |writer| {
             writer.retry_held_import_episode(import_id, episode, now_ns())
         })??)
+    }
+
+    pub fn source_processing_binding(
+        &self,
+        owner: OwnerId,
+    ) -> Result<([u8; 32], Option<OwnerId>), GatewayError> {
+        Ok(self.with_writable_reliquary(owner, |rel| {
+            Ok::<_, crate::OwnerSessionError>((
+                rel.management_read().history_generation,
+                rel.active_import_processing_destination()?
+                    .map(OwnerId::from_bytes),
+            ))
+        })??)
+    }
+
+    pub fn validate_held_import_retry(
+        &self,
+        owner: OwnerId,
+        history: [u8; 32],
+        destination: Option<OwnerId>,
+        target: &ImportRetryTarget,
+        recovering: bool,
+    ) -> Result<(), GatewayError> {
+        self.with_source_processing_cut(owner, history, destination, |rel| {
+            rel.validate_import_retry_cut(
+                history,
+                destination.map(OwnerId::as_bytes),
+                target,
+                recovering,
+            )
+            .map(|_| ())
+        })
+    }
+
+    pub fn source_processing_progress(
+        &self,
+        owner: OwnerId,
+        history: [u8; 32],
+        destination: Option<OwnerId>,
+        target_limit: usize,
+    ) -> Result<Option<ImportControlProgress>, GatewayError> {
+        self.with_source_processing_cut(owner, history, destination, |rel| {
+            rel.source_import_control_progress(target_limit)
+        })
+    }
+
+    pub fn retry_held_import_episode_checked(
+        &self,
+        owner: OwnerId,
+        history: [u8; 32],
+        destination: Option<OwnerId>,
+        target: &ImportRetryTarget,
+    ) -> Result<(), GatewayError> {
+        self.require_source_processing_destination(owner, destination)?;
+        Ok(self.with_rel_writer(owner, |writer| {
+            writer.retry_held_import_episode_checked(
+                history,
+                destination.map(OwnerId::as_bytes),
+                target,
+                now_ns(),
+            )
+        })??)
+    }
+
+    fn with_source_processing_cut<T>(
+        &self,
+        owner: OwnerId,
+        history: [u8; 32],
+        destination: Option<OwnerId>,
+        read: impl FnOnce(&reliquary_owner_session::RelSession) -> Result<T, crate::OwnerSessionError>,
+    ) -> Result<T, GatewayError> {
+        self.require_source_processing_destination(owner, destination)?;
+        Ok(self.with_writable_reliquary(owner, |rel| {
+            if rel.management_read().history_generation != history
+                || rel.active_import_processing_destination()? != destination.map(OwnerId::as_bytes)
+            {
+                return Err(crate::OwnerSessionError::ManagementStale);
+            }
+            read(rel)
+        })??)
+    }
+
+    pub fn require_source_processing_destination(
+        &self,
+        owner: OwnerId,
+        destination: Option<OwnerId>,
+    ) -> Result<(), GatewayError> {
+        if let Some(destination) = destination {
+            self.authorize_routed_owners(owner, destination)?;
+            self.with_entity_phy_writer(destination, |_| ())?;
+        }
+        Ok(())
     }
 
     pub fn retry_held_live_episode(
