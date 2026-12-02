@@ -96,4 +96,3 @@ def collect_process_counters(pid: int) -> dict[str, int]:
         }
     finally:
         kernel.CloseHandle(process)
-

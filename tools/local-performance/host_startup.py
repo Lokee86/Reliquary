@@ -14,20 +14,11 @@ import secrets
 import sys
 import time
 
-from artifacts import rel_checkpoint_slot, sha256, stage_copy
+from artifacts import rel_checkpoint_slot, sha256, stage_copy, verified_owner_id
 from process_counters import collect_process_counters
 
 
 SESSION = "local-performance-host"
-
-
-def verified_owner_id(path: Path) -> str:
-    value = json.loads(path.read_bytes())
-    owner = value.get("owner", value)
-    identifier = owner.get("owner_id")
-    if not isinstance(identifier, str) or len(identifier) != 32:
-        raise ValueError(f"verification manifest has no owner id: {path.name}")
-    return identifier
 
 
 def admission_rows(log: Path, previous_lines: int, restart: bool) -> list[dict]:

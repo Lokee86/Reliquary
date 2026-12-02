@@ -7,8 +7,7 @@ from pathlib import Path
 import subprocess
 import time
 
-from artifacts import sha256
-from host_startup import verified_owner_id
+from artifacts import sha256, verified_owner_id
 from process_counters import collect_process_counters
 
 
