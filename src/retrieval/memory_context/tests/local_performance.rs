@@ -571,7 +571,9 @@ fn local_performance_recall_during_dream() {
     assert_eq!((stage.completed, stage.pending, stage.failed), (1, 0, 0));
     let classifications = script.classifications.load(Ordering::Relaxed);
     assert!(classifications > 0);
-    let before_retry = fs::read(&rel_path).unwrap();
+    // The writer lease blocks detached file reads on Windows. A duplicate
+    // Dream pass must leave the append extent unchanged.
+    let before_retry = fs::metadata(&rel_path).unwrap().len();
     assert_eq!(
         run_dream()
             .join()
@@ -586,7 +588,7 @@ fn local_performance_recall_during_dream() {
         script.classifications.load(Ordering::Relaxed),
         classifications
     );
-    assert_eq!(fs::read(&rel_path).unwrap(), before_retry);
+    assert_eq!(fs::metadata(&rel_path).unwrap().len(), before_retry);
 
     drop((delivery, work, instance, admission, gateway));
     let writer = RelWriter::open_path_current(&rel_path).unwrap();
