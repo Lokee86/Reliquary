@@ -100,4 +100,4 @@ Cross-project session transfers, agent-to-agent authority, encrypted PHY migrati
 
 ## Notes
 
-Proposed implementation. Native OAuth, protected owners and the policy catalog need implementation and acceptance. Verify coverage using the Gateway's existing permission and source checks before enabling protected RELs on a live profile.
+Local implementation and fixture evidence is recorded in the acceptance notes. Production sign-in and Inspector client qualification are release checks. [Governance acceptance](../acceptance/governance-acceptance-2026-12-02.md)
