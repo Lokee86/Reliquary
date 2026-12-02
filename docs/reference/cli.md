@@ -61,6 +61,25 @@ For Archive hybrid search, run `rel search PATH --mode hybrid --scope archive --
 
 The CLI accepts explicit RFC3339 bounds for temporal Archive search. Embedded chat hosts can instead resolve natural-language dates using the Root API with an admitted request time and IANA calendar zone. [Temporal search in the Root API](../public-product-api.md#temporal-search)
 
+## Protected RELs and the governing service
+
+The service holds one governance profile, serves its registered PHYs, and opens the protected RELs in that profile. CLI inspection uses the same local service API as host integrations. A plain REL and PHY continue to use the ordinary CLI.
+
+| Command | Behavior |
+| --- | --- |
+| `governance <CONFIG> initialize-standalone <SCOPE_ID> <REL_ID> <PHY_ID>` | Verify the owner's Google sign-in and create a policy catalog for the registered PHY and initial General REL. |
+| `governance <CONFIG> provision-keys` | Provision the profile key and confirm the owner-held recovery secret at the terminal. |
+| `governance <CONFIG> convert <SOURCE>` | Convert a quiesced source in the profile's private `custody` directory. |
+| `governance <CONFIG> create <REL_ID>` | Create a protected REL for an owner already registered in policy. |
+| `governance <CONFIG> serve` | Start the profile-local service under the account that owns its directory and keys. |
+| `governance <CONFIG> info <REL_PATH> <SCOPE_ID>` | Verify standalone sign-in and inspect the registered REL through the running service. |
+| `governance <CONFIG> inspect <REL_PATH> <SCOPE_ID> <JSON_OPERATION>` | Invoke a supported governed operation with the same scope and sign-in checks. |
+
+The JSON configuration names `profile_id`, `directory` and `policy`. Use a service-account-only directory. Paths are resolved relative to the configuration file. Optional `handoff_key_file` refers to the separate profile key shared with a trusted host for login assertions. Configure `google_client_id` and, if required, `google_client_secret_file` for standalone sign-in. `phys` maps registered PHY owner IDs to their existing files. `runtime_config` selects the service's configured retrieval routes. On Windows, the CLI and service use the same user and login session for the local pipe.
+
+The normal `rel info` command can read the protected header and report its profile, owner and locked status. Owner data and authenticated status require a service request. [Profile governance](../architecture/governance.md)
+
+
 ## Configuration commands
 
 - `config credential list`

@@ -79,7 +79,7 @@ impl HermesCopyScope {
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HermesCopiedRole {
     User,
@@ -102,7 +102,7 @@ impl HermesCopiedRole {
 }
 
 /// One already privacy-filtered logical source message. Author metadata is provenance.
-#[derive(Serialize)]
+#[derive(Serialize, serde::Deserialize)]
 pub struct HermesCopiedMessage {
     pub message_uid: String,
     pub role: HermesCopiedRole,

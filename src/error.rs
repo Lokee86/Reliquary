@@ -7,7 +7,7 @@ use reliquary_runtime_gateway::GatewayError;
 use serde::Serialize;
 use std::{fmt, io, time::Instant};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProductErrorKind {
     WrongFormat,

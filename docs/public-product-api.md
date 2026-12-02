@@ -281,7 +281,9 @@ Relevant executable contracts include `tests/public_api.rs` (owner identity, kin
 
 ## Governed owners
 
-A trusted launcher constructs a `GovernedService` using its profile configuration. `GovernedPhySession` is issued after a verified login and binds one registered PHY. `GovernedRelTarget` names both the authorization scope and owner. Governed inspection and direct Memory creation publish through the current operation grant. Protected profile credentials and owner mounts stay inside the service. [Profile governance](architecture/governance.md)
+A trusted launcher opens a `GovernedService` with the profile catalog and service-account directory. `GovernedDaemon` serves the local control endpoint. `GovernedClient` uses the configured profile for hosted handoff or companion OAuth sign-in. A session binds the registered PHY. `GovernedRelTarget` names both the scope and owner for a typed `GovernedRelOperation`.
+
+Direct inspection, Memory and Pin edits, ranked recall, and copied-source operations use the current exact grant. Ranked recall uses the active PHY and authorized parents in the active REL's topology. Ordinary retrieval preview has no delivery credit. A host submits a turn's copied source only through verified hosted admission. [Profile governance](architecture/governance.md)
 
 ## Related docs
 

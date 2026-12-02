@@ -3,12 +3,15 @@
 use crate::governance_handoff::{denied, policy_error};
 use crate::governance_keys::{KeyCustodyError, ProfileKeys};
 use crate::{
-    CreateMemoryRequest, Gateway, GovernedHostAdmission, GovernedPhySession, HostCredentialBinding,
-    HostHandoffChallenge, HostHandoffKey, InspectionCursor, InspectionQuery, Instance, OwnerGrant,
-    OwnerId, OwnerKind, ProductError, ProductErrorKind, SignedHostHandoff, TrustedHostAdmission,
+    ConfiguredRuntime, CorrectMemoryRequest, CreateMemoryRequest, EgoPinId, EgoPinPatch,
+    EgoPinPriority, EgoScope, Gateway, GovernedHostAdmission, GovernedPhySession, HermesCopiedEcho,
+    HermesCopiedMessage, HermesCopiedSnapshot, HermesCopyScope, HermesCopySourceChange,
+    HostCredentialBinding, HostHandoffChallenge, HostHandoffKey, InspectionCursor, InspectionCut,
+    InspectionQuery, Instance, MemoryRetirementRequest, NativeImportPlan, OwnerGrant, OwnerId,
+    OwnerKind, ProductError, ProductErrorKind, SignedHostHandoff, TrustedHostAdmission,
 };
 use reliquary_governance::{
-    AccessRequest, Permission, PolicyCatalog, ProfileId, RelOwnerId, ScopeId,
+    AccessRequest, Permission, PhyOwnerId, PolicyCatalog, ProfileId, RelOwnerId, ScopeId,
 };
 use reliquary_owner_session::ProtectedOwner;
 use serde::{Deserialize, Serialize};
@@ -20,7 +23,11 @@ use std::{
 };
 use uuid::Uuid;
 
+mod protocol;
+mod recall;
 mod storage;
+
+pub use protocol::{GovernedClient, GovernedClientSession, GovernedDaemon};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct GovernedRelTarget {
@@ -39,6 +46,8 @@ impl GovernedRelTarget {
 }
 
 /// Operations mediated by the service. Each variant fixes its required grants.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum GovernedRelOperation {
     Info,
     Inspect {
@@ -47,6 +56,59 @@ pub enum GovernedRelOperation {
         limit: usize,
     },
     CreateMemory(CreateMemoryRequest),
+
+    Recall {
+        query: String,
+        turn: String,
+        limit: usize,
+    },
+    Capture {
+        conversation: String,
+        source_revision: Option<String>,
+        previous: Option<[u8; 32]>,
+        messages: Vec<HermesCopiedMessage>,
+        echo: Vec<HermesCopiedEcho>,
+        verified_user_message: Option<String>,
+    },
+    ChangeSource {
+        conversation: String,
+        preceding_head: [u8; 32],
+        event_id: String,
+        last_surviving_message: Option<String>,
+        delete: bool,
+    },
+    ReadCopiedSource {
+        conversation: String,
+        source_head: [u8; 32],
+        start_message: String,
+        end_message: String,
+    },
+    CorrectMemory {
+        expected: InspectionCut,
+        request: CorrectMemoryRequest,
+    },
+    RetireMemory {
+        expected: InspectionCut,
+        request_id: String,
+        request: MemoryRetirementRequest,
+    },
+    Pins,
+    Pin {
+        text: String,
+        priority: Option<EgoPinPriority>,
+    },
+    EditPin {
+        pin: EgoPinId,
+        patch: EgoPinPatch,
+        expected_revision: u64,
+    },
+    DeletePin {
+        pin: EgoPinId,
+        expected_revision: u64,
+    },
+    Summary {
+        revision: Option<u64>,
+    },
 }
 
 impl GovernedRelOperation {
@@ -69,11 +131,126 @@ impl GovernedRelOperation {
                 _ => vec![Permission::Browse],
             },
             Self::CreateMemory(_) => vec![Permission::CreateMemory],
+
+            Self::Recall { .. } => vec![Permission::Recall],
+            Self::Capture { .. } => vec![Permission::CaptureTurn],
+            Self::ChangeSource { delete: true, .. } => vec![Permission::WithdrawSource],
+            Self::ChangeSource { .. } => vec![Permission::RewindSource],
+            Self::ReadCopiedSource { .. } => vec![Permission::ReadArchive],
+            Self::CorrectMemory { .. } => vec![Permission::EditMemory],
+            Self::RetireMemory { .. } => vec![Permission::TombstoneMemory],
+            Self::Pins => vec![Permission::ReadPins],
+            Self::Pin { .. } => vec![Permission::CreatePin],
+            Self::EditPin { .. } => vec![Permission::EditPin],
+            Self::DeletePin { .. } => vec![Permission::DeletePin],
+            Self::Summary { .. } => vec![Permission::ReadSummary],
         }
     }
 
-    fn run(self, instance: &Instance, owner: OwnerId) -> Result<Value, ProductError> {
+    fn run(
+        self,
+        instance: &Instance,
+        owner: OwnerId,
+        profile: ProfileId,
+        phy: [u8; 16],
+    ) -> Result<Value, ProductError> {
         match self {
+            Self::Recall { .. } => unreachable!("recall has its own scoped preparation"),
+            Self::Capture {
+                conversation,
+                source_revision,
+                previous,
+                messages,
+                echo,
+                verified_user_message,
+            } => {
+                let snapshot = HermesCopiedSnapshot {
+                    scope: copied_scope(profile, conversation)?,
+                    branch_id: None,
+                    source_revision,
+                    messages,
+                };
+                let mut plan = match previous {
+                    Some(head) => NativeImportPlan::from_hermes_copy_extension_with_echo(
+                        snapshot, head, echo,
+                    )?,
+                    None => NativeImportPlan::from_hermes_copy_with_echo(snapshot, echo)?,
+                };
+                if let Some(uid) = verified_user_message {
+                    plan = plan.bind_hermes_live_source(phy, Some(uid))?;
+                }
+                encode(instance.stage_native_import(owner, plan)?)
+            }
+            Self::ChangeSource {
+                conversation,
+                preceding_head,
+                event_id,
+                last_surviving_message,
+                delete,
+            } => {
+                let change = if delete {
+                    HermesCopySourceChange::Delete
+                } else {
+                    HermesCopySourceChange::Rewind {
+                        last_surviving_message_uid: last_surviving_message,
+                    }
+                };
+                encode(instance.apply_hermes_copy_source_change(
+                    owner,
+                    &copied_scope(profile, conversation)?,
+                    preceding_head,
+                    &event_id,
+                    change,
+                )?)
+            }
+            Self::ReadCopiedSource {
+                conversation,
+                source_head,
+                start_message,
+                end_message,
+            } => encode(instance.read_hermes_copy_source(
+                owner,
+                &copied_scope(profile, conversation)?,
+                source_head,
+                &start_message,
+                &end_message,
+            )?),
+            Self::CorrectMemory { expected, request } => encode(
+                instance
+                    .workspace_management(owner)?
+                    .correct_memory_at_cut(expected, request)?,
+            ),
+            Self::RetireMemory {
+                expected,
+                request_id,
+                request,
+            } => encode(instance.workspace_management(owner)?.retire_memory_at_cut(
+                expected,
+                &request_id,
+                request,
+            )?),
+            Self::Pins => encode(instance.ego_pins(EgoScope::Rel(owner))?),
+            Self::Pin { text, priority } => {
+                encode(instance.pin_anchor(EgoScope::Rel(owner), text, priority)?)
+            }
+            Self::EditPin {
+                pin,
+                patch,
+                expected_revision,
+            } => encode(instance.modify_anchor(
+                EgoScope::Rel(owner),
+                pin,
+                expected_revision,
+                patch,
+            )?),
+            Self::DeletePin {
+                pin,
+                expected_revision,
+            } => encode(instance.delete_anchor(EgoScope::Rel(owner), pin, expected_revision)?),
+            Self::Summary { revision } => {
+                encode(instance.inspect_ego_rel_summary(owner, revision)?)
+            }
+
             Self::Info => encode(instance.rel_info(owner)?),
             Self::Inspect {
                 query,
@@ -104,6 +281,7 @@ pub struct GovernedService {
     gateway: Gateway,
     directory: PathBuf,
     writes: Mutex<()>,
+    runtime: Option<ConfiguredRuntime>,
     _lease: fs::File,
 }
 
@@ -138,8 +316,27 @@ impl GovernedService {
             gateway: Gateway::new(),
             directory,
             writes: Mutex::new(()),
+            runtime: None,
             _lease: lease,
         })
+    }
+
+    /// Connect the service's own configured retrieval runtime.
+    pub fn with_runtime(mut self, runtime: ConfiguredRuntime) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
+    /// A trusted launcher registers the existing PHY file under its stable ID.
+    /// Its per-operation leases permit the same PHY to serve another profile.
+    pub fn mount_phylactery(
+        &self,
+        owner: OwnerId,
+        path: impl AsRef<Path>,
+    ) -> Result<(), ProductError> {
+        self.gateway
+            .mount_shared_phylactery_path(path, true, Some(owner))?;
+        Ok(())
     }
 
     pub fn profile(&self) -> ProfileId {
@@ -185,49 +382,106 @@ impl GovernedService {
         publish: impl FnOnce(Value) -> T,
     ) -> Result<T, ProductError> {
         self.check_session(session)?;
-        let requests = operation
+
+        if let GovernedRelOperation::Recall { query, turn, limit } = operation {
+            return self.recall(session, target, &query, &turn, limit, publish);
+        }
+        use GovernedRelOperation::*;
+        let source = matches!(
+            operation,
+            Capture { .. } | ChangeSource { .. } | ReadCopiedSource { .. }
+        );
+        let host_write = matches!(operation, Capture { .. } | ChangeSource { .. });
+        if host_write && session.host_login.is_none() {
+            return Err(denied());
+        }
+        let write = host_write
+            || matches!(
+                operation,
+                CreateMemory(_)
+                    | CorrectMemory { .. }
+                    | RetireMemory { .. }
+                    | Pin { .. }
+                    | EditPin { .. }
+                    | DeletePin { .. }
+            );
+        let mut requests = operation
             .permissions()
             .into_iter()
             .map(|permission| target.request(permission))
             .collect::<Vec<_>>();
+        let mut grants = Vec::new();
+        if matches!(
+            &operation,
+            Capture {
+                verified_user_message: Some(_),
+                ..
+            }
+        ) {
+            requests.push(phy_request(session, Permission::OperatePhy));
+            grants.push(OwnerGrant::OperatePhylactery(session.phy()));
+        }
         self.catalog
             .authorize(&session.actor, &requests)
             .map_err(policy_error)?;
         self.ensure_mounted(target.owner)?;
-        let write = matches!(operation, GovernedRelOperation::CreateMemory(_));
-        let grant = if write {
+        grants.push(if host_write {
+            OwnerGrant::OperateRel(target.owner)
+        } else if write {
             OwnerGrant::ManageRel(target.owner)
         } else {
             OwnerGrant::ViewRel(target.owner)
+        });
+        let instance = self.instance(session, grants, source)?;
+        let run = || {
+            operation.run(
+                &instance,
+                target.owner,
+                self.profile(),
+                session.phy().as_bytes(),
+            )
         };
-        let instance = self.instance(session, [grant])?;
         if write {
             let _writes = self.writes.lock().map_err(|_| unavailable())?;
-            self.check_session(session)?;
-            self.catalog
-                .with_authorized_publication(&session.actor, &requests, |_| {
-                    operation.run(&instance, target.owner).map(publish)
-                })
-                .map_err(policy_error)?
+            self.publish(session, &requests, || run().map(publish))?
         } else {
-            let value = operation.run(&instance, target.owner)?;
-            self.check_session(session)?;
-            self.catalog
-                .with_authorized_publication(&session.actor, &requests, |_| publish(value))
-                .map_err(policy_error)
+            let value = run()?;
+            self.publish(session, &requests, || publish(value))
         }
+    }
+
+    fn publish<T>(
+        &self,
+        session: &GovernedPhySession,
+        requests: &[AccessRequest],
+        publish: impl FnOnce() -> T,
+    ) -> Result<T, ProductError> {
+        self.catalog
+            .with_authorized_publication(&session.actor, requests, |_| {
+                if session.is_unexpired() {
+                    Ok(publish())
+                } else {
+                    Err(crate::governance_handoff::revoked())
+                }
+            })
+            .map_err(policy_error)?
     }
 
     fn instance(
         &self,
         session: &GovernedPhySession,
         grants: impl IntoIterator<Item = OwnerGrant>,
+        source: bool,
     ) -> Result<Instance, ProductError> {
         let token = Uuid::new_v4().to_string();
         let binding = HostCredentialBinding::new(
             format!(
                 "governed:{}",
-                Uuid::from_bytes(session.actor.member().as_bytes())
+                if source {
+                    self.profile().to_string()
+                } else {
+                    Uuid::from_bytes(session.actor.member().as_bytes()).to_string()
+                }
             ),
             &token,
             grants,
@@ -249,6 +503,17 @@ impl GovernedService {
             return Ok(());
         }
         self.mount_registered(owner)
+    }
+}
+
+fn copied_scope(profile: ProfileId, conversation: String) -> Result<HermesCopyScope, ProductError> {
+    Ok(HermesCopyScope::new(profile.to_string(), conversation)?)
+}
+
+fn phy_request(session: &GovernedPhySession, permission: Permission) -> AccessRequest {
+    AccessRequest::Phy {
+        owner: PhyOwnerId::from_bytes(session.phy().as_bytes()),
+        permission,
     }
 }
 

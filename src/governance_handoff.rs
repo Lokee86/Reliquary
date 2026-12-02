@@ -35,6 +35,12 @@ pub struct SignedHostHandoff {
 pub struct HostHandoffKey(Zeroizing<[u8; 32]>);
 
 impl HostHandoffKey {
+    pub fn generate() -> Result<Self, ProductError> {
+        let mut bytes = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *bytes).map_err(|_| unavailable())?;
+        Ok(Self(bytes))
+    }
+
     pub fn from_bytes(key: [u8; 32]) -> Self {
         Self(Zeroizing::new(key))
     }
@@ -113,7 +119,7 @@ impl GovernedHostAdmission {
             .catalog
             .resolve_registered_identity(identity)
             .map_err(policy_error)?;
-        self.session(actor)
+        self.session(actor, None)
     }
 
     pub fn begin(&self) -> Result<HostHandoffChallenge, ProductError> {
@@ -161,15 +167,20 @@ impl GovernedHostAdmission {
                 handoff.subject,
             ))
             .map_err(policy_error)?;
-        self.session(actor)
+        self.session(actor, Some(handoff.login))
     }
 
-    fn session(&self, actor: PolicyActor) -> Result<GovernedPhySession, ProductError> {
+    fn session(
+        &self,
+        actor: PolicyActor,
+        host_login: Option<[u8; 16]>,
+    ) -> Result<GovernedPhySession, ProductError> {
         let phy = actor.phy().ok_or_else(denied)?;
         Ok(GovernedPhySession {
             catalog: self.catalog.clone(),
             issuer: Arc::clone(&self.issuer),
             actor,
+            host_login,
             phy: OwnerId::from_bytes(phy.as_bytes()),
             expires: Instant::now() + SESSION_LIFETIME,
         })
@@ -182,6 +193,7 @@ impl GovernedHostAdmission {
 pub struct GovernedPhySession {
     pub(crate) catalog: PolicyCatalog,
     pub(crate) actor: PolicyActor,
+    pub(crate) host_login: Option<[u8; 16]>,
     issuer: Arc<()>,
     phy: OwnerId,
     expires: Instant,
@@ -192,8 +204,12 @@ impl GovernedPhySession {
         self.phy
     }
 
+    pub(crate) fn is_unexpired(&self) -> bool {
+        self.expires > Instant::now()
+    }
+
     pub fn current_revision(&self) -> Result<PolicyRevision, ProductError> {
-        if self.expires <= Instant::now() {
+        if !self.is_unexpired() {
             return Err(revoked());
         }
         match self.catalog.session_revision(&self.actor) {
@@ -227,7 +243,10 @@ pub(crate) fn revoked() -> ProductError {
 
 pub(crate) fn policy_error(error: PolicyError) -> ProductError {
     match error {
-        PolicyError::Denied | PolicyError::WrongProfile => denied(),
+        PolicyError::Denied | PolicyError::WrongProfile => ProductError::new(
+            ProductErrorKind::Unauthorized,
+            "the governing profile refused this operation",
+        ),
         PolicyError::StaleRevision { .. } => {
             ProductError::new(ProductErrorKind::Stale, "the governance policy was updated")
         }

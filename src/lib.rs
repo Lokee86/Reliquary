@@ -42,7 +42,10 @@ pub use governance_ipc::{GovernanceIpcEndpoint, GovernanceIpcError};
 pub use governance_oauth::{
     CompanionOAuthCallback, CompanionOAuthError, CompanionOAuthLoopback, CompanionOAuthStart,
 };
-pub use governance_service::{GovernedRelOperation, GovernedRelTarget, GovernedService};
+pub use governance_service::{
+    GovernedClient, GovernedClientSession, GovernedDaemon, GovernedRelOperation, GovernedRelTarget,
+    GovernedService,
+};
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
     HostAdmissionControl, HostCredentialBinding, Instance, OwnerGrant, PhyPerceptionWorker,
