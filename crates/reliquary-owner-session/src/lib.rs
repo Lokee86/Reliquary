@@ -42,11 +42,12 @@ pub use session::{
 };
 pub use session::{
     DreamBatchCut, DreamCandidatePool, DreamLifecyclePublication, DreamPairPublication,
-    InitialDreamSnapshot, NativeImportFreshnessInput, NativeImportHistoricalEvent,
-    NativeImportMemoryAvailability, NativeImportRetainedEvent, OwnerFailureKind, OwnerScope,
-    OwnerSessionError, PhySession, PhyWriter, PrunedOwnerCopyReport, RelInsomniaClaimInput,
-    RelRetrievalMemory, RelRetrievalSnapshot, RelSession, RelWriter, RoutedUserMemoryProof,
-    RoutedUserMemoryReceipt, promote_terminal_memory_copy, prune_terminal_memory_copy,
+    InitialDreamSnapshot, MAX_INITIAL_DREAM_FRESHNESS_RECIPIENTS, NativeImportFreshnessInput,
+    NativeImportHistoricalEvent, NativeImportMemoryAvailability, NativeImportRetainedEvent,
+    OwnerFailureKind, OwnerScope, OwnerSessionError, PhySession, PhyWriter, PrunedOwnerCopyReport,
+    RelInsomniaClaimInput, RelRetrievalMemory, RelRetrievalSnapshot, RelSession, RelWriter,
+    RoutedUserMemoryProof, RoutedUserMemoryReceipt, promote_terminal_memory_copy,
+    prune_terminal_memory_copy,
 };
 pub use session::{
     FreshHistoryArchive, FreshHistoryFreshness, FreshHistoryIdentity, FreshHistoryLineage,

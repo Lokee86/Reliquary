@@ -1180,7 +1180,7 @@ mod dream_empty;
 mod dream_initial;
 mod dream_initial_replay;
 mod dream_population;
-pub use dream_initial::InitialDreamSnapshot;
+pub use dream_initial::{InitialDreamSnapshot, MAX_INITIAL_DREAM_FRESHNESS_RECIPIENTS};
 mod dream_group;
 mod dream_no_link;
 mod dream_supersession;
