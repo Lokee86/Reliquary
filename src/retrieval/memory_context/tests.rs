@@ -3,8 +3,8 @@ use super::*;
 use crate::diagnostics;
 use crate::diagnostics::{OperationReference, with_operation_reference};
 use crate::{
-    CorrectMemoryRequest, EarlierMemoryContextPackage, MemoryAssociationAction,
-    MemoryAssociationRequest, MemoryBodyId, MemoryContextClock,
+    ContextSourceReference, CorrectMemoryRequest, EarlierMemoryContextPackage,
+    MemoryAssociationAction, MemoryAssociationRequest, MemoryBodyId, MemoryContextClock,
     MemoryContextDeliveryOutcome as Delivery, MemoryContextFollowUp, MemoryDeliveryStatus,
     OwnerKind, Phylactery, RelDependencyScope,
 };
@@ -156,6 +156,28 @@ impl GeneralEndpoint for Script {
             ("earlier", 1) => {
                 json!({"claims": [], "gaps": ["One source from the earlier package is unavailable."], "follow_up": []})
             }
+            ("standalone", 0) => action(
+                "search_archive",
+                json!("quasar after 2026-11-22"),
+                Value::Null,
+                json!("source"),
+            ),
+            ("standalone", 1) => {
+                reference("archive", "accepted release rule");
+                heads(json!([]))
+            }
+            ("standalone follow-up", 0) => {
+                reference("archive", "accepted release rule");
+                heads(json!([]))
+            }
+            ("standalone", 2) | ("standalone follow-up", 1) => json!({
+                "claims": [{
+                    "text": "The marker belongs on the outbound packet.",
+                    "references": [reference("archive", "accepted release rule")],
+                }],
+                "gaps": [],
+                "follow_up": [],
+            }),
             ("selected project", 0) => action(
                 "search_memories",
                 json!("approved beacon"),
@@ -669,6 +691,56 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         .publish_archive_vectors(owner, &runtime, None)
         .unwrap()
         .unwrap();
+    // The standalone route can read a known source before any Context call,
+    // then reuse checked evidence from a prior package without a delivery receipt.
+    drop((instance, admission, gateway));
+    let before_inspection = fs::read(&rel_path).unwrap();
+    let (gateway, admission, instance) = mount(&rel, &phy);
+    let mut inspection = instance
+        .begin_context_inspection(owner, Some(active.clone()), RelDependencyScope::All)
+        .unwrap();
+    let archive = ContextSourceReference::Archive {
+        owner_id: owner,
+        conversation: "history".into(),
+        start_node: "source-10".into(),
+        end_node: "source-10".into(),
+        generation: None,
+        archive_version: None,
+        start_byte: Some(4),
+        end_byte: Some(25),
+    };
+    let exact = inspection
+        .exact(MemoryContextFollowUp::Archive, &archive)
+        .unwrap();
+    assert_eq!(
+        exact["result"]["data"][0]["content"],
+        "accepted release rule"
+    );
+    let clock = || MemoryContextClock {
+        request_time_ns: NOW,
+        calendar_zone: "UTC",
+    };
+    let initial = inspection
+        .retrieve("standalone", &[], 0, clock(), &runtime, || true)
+        .unwrap();
+    let citation = &initial.claims[0].references[0];
+    let evidence = initial.evidence[citation].clone();
+    let follow_up = inspection
+        .retrieve(
+            "standalone follow-up",
+            &[evidence],
+            0,
+            clock(),
+            &runtime,
+            || true,
+        )
+        .unwrap();
+    assert_eq!(follow_up.claims[0].text, initial.claims[0].text);
+    drop((inspection, instance, admission, gateway));
+    assert_eq!(fs::read(&rel_path).unwrap(), before_inspection);
+    assert_eq!(fs::read(&phy_path).unwrap(), before_phy);
+    let (gateway, admission, instance) = mount(&rel, &phy);
+
     let status = Arc::new(Mutex::new(BTreeMap::new()));
     let connect = |admission: &crate::HostAdmissionAdapter| {
         let status = status.clone();

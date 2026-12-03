@@ -22,6 +22,9 @@ Protected REL operations go through the governing service. The readable header i
 
 | Family / syntax | Options and defaults | Contract and common diagnostics |
 | --- | --- | --- |
+| `setup [--config FILE]` | Interactive terminal prompts. `--config` selects an existing CVCFG for a plain workspace. | Opens or creates the chosen workspace, sets up routes when requested, and prints the MCP launch entry on stdout. |
+| `mcp --rel PATH [--phy PATH] [--mount-rel PATH]… [--config FILE] [--read-only]` | Explicit selected owners. Omitted `--config` means no model runtime. Parent paths are admitted read-only. | Stdio tool server with scoped inspection and mutations. |
+| `mcp --rel PROTECTED_PATH --governance-config FILE --scope ID [--read-only]` | Service configuration and scope are required together. | Opens through the governing service and uses its registered PHY and model routes. |
 | `rel create PATH` | No creation flags | Creates a REL 2.1 with a fresh owner ID and `unspecified` header scope. Requires a new path. The former `--scope` flag returns `invalid_input`. |
 | `rel info PATH`, `rel verify PATH` | No flags | Read metadata or fully verify a current REL, including the original owner ID and stored scope. The info command uses a scoped reader and may restore a verified checkpoint. For a locked protected REL it reports only the readable protection header. Exactly one path required. |
 | `phy create PATH`, `phy info PATH`, `phy verify PATH` | no flags | Create/open/verify current PHY. Exactly one path required. |
@@ -83,6 +86,12 @@ Use `governance <CONFIG> backup <DEST>` for a verified encrypted profile backup.
 
 The normal `rel info` command can read the protected header and report its profile, owner and locked status. Owner data and authenticated status require a service request. [Profile governance](../architecture/governance.md)
 
+
+## Standalone setup and MCP
+
+`setup` sends prompts and import follow-up commands to stderr. Its stdout JSON contains the absolute command and arguments for the selected workspace. It displays a read-only or writable choice, and stages an explicitly selected export using the existing import command. The real import ID is included in the follow-up commands.
+
+`mcp` starts the MCP stdio transport directly. Stdout is reserved for JSON-RPC. The process keeps its admitted local scope until disconnect. Exact tool references are usable immediately when the selected owner authorizes them. Tool errors carry the same safe diagnostic and operation reference fields as the CLI. A protected launch signs in through the service in the browser. [MCP workflow](../operator-workflow.md#connect-a-standalone-mcp-client) · [Standalone product operations](../public-product-api.md#standalone-tool-operations)
 
 ## Configuration commands
 

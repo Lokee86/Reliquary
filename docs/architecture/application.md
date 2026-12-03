@@ -81,6 +81,8 @@ Audit discovery and draft preparation retain a content-free provider failure thr
 
 Put an operation here when it coordinates distinct owners, translates semantic results into named product policy, or needs to validate provenance across a workflow. Put a single-store replay invariant in that store or owner-session; put provider routing in Switchboard; put host authorization and process lifecycle in Gateway.
 
+A standalone user-origin Memory uses the selected REL or PHY cut and the principal's stable request ID. A replay reuses the timestamp from the accepted revision so the writer can compare the original draft after reopening.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

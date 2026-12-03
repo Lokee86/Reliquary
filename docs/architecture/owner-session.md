@@ -128,6 +128,8 @@ Add a session operation when the invariant is inherently owner-local: it must ch
 
 Storage reclamation preserves the replay-validated historical Freshness snapshots emitted by native imports. These snapshots carry the settled Freshness history through a verified same-owner copy.
 
+Both the REL and PHY writers can commit a direct user-origin Memory under the owner writer lease. A PHY write checks user scope and principal-bound provenance, syncs the accepted revision, and refreshes its Dream index. The checked user-origin record is immediately eligible for exact reads and ordinary recall.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

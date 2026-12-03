@@ -149,7 +149,7 @@ fn credential(args: &[String], input: impl Read) -> Result<Value, ProductError> 
     Ok(json!({"operation":operation,"credential_id":id.as_str(),"saved":true}))
 }
 
-fn read_key(stdin: bool, input: impl Read) -> Result<SecretString, ProductError> {
+pub(crate) fn read_key(stdin: bool, input: impl Read) -> Result<SecretString, ProductError> {
     const LIMIT: usize = 64 * 1024;
     let read_error = |_| ProductError::new(ProductErrorKind::Io, "could not read API key");
     let key = if stdin {

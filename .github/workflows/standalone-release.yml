@@ -1,0 +1,172 @@
+name: Standalone Reliquary release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "release/**"
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  # Core main merged governed REL storage and access at this revision.
+  GOVERNANCE_LANDING_REVISION: a48335b3866ac368de05b00b01672223aa439c03
+
+jobs:
+  governance-gate:
+    runs-on: ubuntu-22.04
+    outputs:
+      revision: ${{ steps.gate.outputs.revision }}
+      candidate: ${{ steps.gate.outputs.candidate }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - name: Check out candidate source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+      - name: Verify governance landing before any build
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$(git rev-parse HEAD^{commit})"
+          git remote add core-main https://github.com/Lokee86/Reliquary.git
+          git fetch --no-tags core-main +refs/heads/main:refs/remotes/core-main/main
+          revision="$GOVERNANCE_LANDING_REVISION"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Record the governance landing SHA before building." >&2; exit 1; }
+          test "$(git rev-parse "$revision^{commit}")" = "$revision"
+          git cat-file -e "$revision":src/governance_service.rs
+          git cat-file -e "$revision":cli/src/governance_command.rs
+          git cat-file -e "$revision":docs/acceptance/governance-acceptance-2026-12-02.md
+          git merge-base --is-ancestor "$revision" refs/remotes/core-main/main || { echo "Governance revision is not in Core main ancestry." >&2; exit 1; }
+          git merge-base --is-ancestor "$revision" "$candidate" || { echo "Selected build checkout does not contain governance revision." >&2; exit 1; }
+          version="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            version="manual-${GITHUB_SHA::12}"
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: governance-gate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            ext: .exe
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            ext: ""
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            ext: ""
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            ext: ""
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            ext: ""
+    runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/standalone-release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out verified candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.governance-gate.outputs.candidate }}
+          fetch-depth: 0
+      - name: Recheck gate in selected build checkout
+        shell: bash
+        env:
+          GOVERNANCE_REVISION: ${{ needs.governance-gate.outputs.revision }}
+          CANDIDATE_REVISION: ${{ needs.governance-gate.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^{commit})" = "$CANDIDATE_REVISION"
+          git fetch --no-tags https://github.com/Lokee86/Reliquary.git +refs/heads/main:refs/remotes/core-main/main
+          git merge-base --is-ancestor "$GOVERNANCE_REVISION" refs/remotes/core-main/main
+          git merge-base --is-ancestor "$GOVERNANCE_REVISION" HEAD
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.100.0
+          targets: ${{ matrix.target }}
+      - name: Set up packaging Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Set macOS deployment target
+        if: startsWith(matrix.target, 'aarch64-apple') || startsWith(matrix.target, 'x86_64-apple')
+        shell: bash
+        run: echo MACOSX_DEPLOYMENT_TARGET=15.0 >> "$GITHUB_ENV"
+      - name: Fetch locked dependencies
+        run: cargo fetch --manifest-path cli/Cargo.toml --locked
+      - name: Build locked release binary offline
+        run: cargo build --manifest-path cli/Cargo.toml --target ${{ matrix.target }} --release --locked --offline
+      - name: Package, checksum, and smoke unpacked binary
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          BINARY_EXT: ${{ matrix.ext }}
+          RELEASE_VERSION: ${{ needs.governance-gate.outputs.version }}
+          SOURCE_REVISION: ${{ needs.governance-gate.outputs.candidate }}
+          GOVERNANCE_REVISION: ${{ needs.governance-gate.outputs.revision }}
+        run: python scripts/standalone_release.py package --binary "$CARGO_TARGET_DIR/$TARGET/release/reliquary$BINARY_EXT" --target "$TARGET" --version "$RELEASE_VERSION" --revision "$SOURCE_REVISION" --governance-revision "$GOVERNANCE_REVISION" --output-dir dist
+      - name: Attest release archive
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/reliquary-${{ needs.governance-gate.outputs.version }}-${{ matrix.target }}.*
+      - name: Upload release archive and checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: reliquary-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [governance-gate, build]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - name: Download all verified packages
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify release checksums and provenance
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REVISION: ${{ needs.governance-gate.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(*.zip *.tar.gz)
+          test "${#archives[@]}" -eq 5
+          for archive in "${archives[@]}"; do
+            sha256sum --check "$archive.sha256"
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$SOURCE_REVISION" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/standalone-release.yml" \
+              --deny-self-hosted-runners
+          done
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*

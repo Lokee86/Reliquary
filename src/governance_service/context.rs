@@ -16,7 +16,7 @@ mod seal;
 #[cfg(test)]
 mod tests;
 
-const CONTEXT_PERMISSIONS: &[Permission] = &[
+pub(super) const CONTEXT_PERMISSIONS: &[Permission] = &[
     Permission::Recall,
     Permission::Browse,
     Permission::ReadMemory,

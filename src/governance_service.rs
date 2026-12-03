@@ -10,7 +10,7 @@ use crate::{
     HostHandoffChallenge, HostHandoffKey, InspectionCursor, InspectionCut, InspectionQuery,
     Instance, MemoryAssociationAction, MemoryAssociationRequest, MemoryRetirementRequest,
     NativeImportPlan, OwnerGrant, OwnerId, OwnerKind, ProductError, ProductErrorKind,
-    RelationshipRetirementRequest, SignedHostHandoff, TrustedHostAdmission,
+    RelationshipRetirementRequest, SignedHostHandoff, StandaloneOperation, TrustedHostAdmission,
 };
 use reliquary_governance::{
     AccessRequest, Permission, PhyOwnerId, PolicyCatalog, ProfileId, RelOwnerId, ScopeId,
@@ -32,6 +32,7 @@ mod processing;
 mod protocol;
 mod prune;
 mod recall;
+mod standalone;
 mod storage;
 
 pub use controls::{GovernedEntityPair, GovernedManagementOperation};
@@ -72,6 +73,7 @@ pub enum GovernedRelOperation {
     RepairTail,
     Copy,
     Management(GovernedManagementOperation),
+    Standalone(StandaloneOperation),
     Inspect {
         query: InspectionQuery,
         cursor: Option<InspectionCursor>,
@@ -207,7 +209,9 @@ impl GovernedRelOperation {
             Self::Verify => vec![Permission::VerifyOwner],
             Self::RepairTail => vec![Permission::RepairOwner],
             Self::Copy => vec![Permission::CopyOwner],
-            Self::Management(_) => unreachable!("management has its own scoped preparation"),
+            Self::Management(_) | Self::Standalone(_) => {
+                unreachable!("operation has its own scoped preparation")
+            }
             Self::Inspect { query, .. } => match query {
                 Memory { .. } | MemoryHistory { .. } => vec![Permission::ReadMemory],
                 Provenance { .. } => {
@@ -275,6 +279,9 @@ impl GovernedRelOperation {
         phy: OwnerId,
     ) -> Result<Value, ProductError> {
         match self {
+            Self::Standalone(_) => {
+                unreachable!("standalone tools have their own scoped preparation")
+            }
             Self::SearchArchive { .. } => {
                 unreachable!("archive search has scoped runtime preparation")
             }
@@ -635,6 +642,9 @@ impl GovernedService {
     ) -> Result<T, ProductError> {
         self.check_session(session)?;
 
+        if let GovernedRelOperation::Standalone(operation) = operation {
+            return self.operate_standalone(session, target, operation, publish);
+        }
         if let GovernedRelOperation::Management(operation) = operation {
             return self.operate_management(session, target, operation, publish);
         }

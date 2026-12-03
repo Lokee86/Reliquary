@@ -26,7 +26,9 @@ use uuid::Uuid;
 
 mod evidence;
 mod host;
+mod inspection;
 use evidence::{Binding, ContextInvestigation};
+pub use inspection::{ContextInspection, ContextInspectionResult, ContextSourceReference};
 
 pub const MEMORY_CONTEXT_TOOL: &str = "memory_context_retrieval";
 pub const MEMORY_CONTEXT_NOTICE: &str =
@@ -94,6 +96,12 @@ pub struct MemoryContextTurn {
 struct ContextResult {
     projection: MemoryContextProjection,
     package: bool,
+    bindings: BTreeMap<String, Binding>,
+    used_memories: BTreeSet<String>,
+}
+
+struct InvestigatedContext {
+    answer: ContextAnswer,
     bindings: BTreeMap<String, Binding>,
     used_memories: BTreeSet<String>,
 }
@@ -314,11 +322,7 @@ impl MemoryContextTurn {
         }
         self.instance.validate_retrieval(self.chat.session())?;
         self.validate_dependencies()?;
-        let endpoint = runtime.memory_context_endpoint().ok_or_else(|| {
-            unavailable("Context requires a Memory Context or General endpoint")
-                .with_diagnostic(DiagnosticDetail::new(DiagnosticCode::RouteUnconfigured))
-        })?;
-        let endpoint = self.status.context_endpoint(endpoint);
+        let endpoint = Self::investigation_endpoint(runtime)?;
         let mut previous = Vec::new();
         let mut missing = 0;
         for locator in earlier {
@@ -346,6 +350,63 @@ impl MemoryContextTurn {
                 missing += 1;
             }
         }
+        let InvestigatedContext {
+            answer,
+            bindings,
+            used_memories,
+        } = self.investigate_sources(
+            question,
+            runtime,
+            clock,
+            endpoint,
+            previous,
+            missing,
+            continue_work,
+        )?;
+        let id = new_reference();
+        let evidence = bindings
+            .iter()
+            .map(|(reference, binding)| binding.descriptor(reference))
+            .collect::<Vec<_>>();
+        let projection = projection(
+            id.clone(),
+            json!({
+                "package_id": id, "claims": answer.claims, "gaps": answer.gaps, "evidence": evidence,
+            }),
+        );
+        self.results.insert(
+            id.clone(),
+            ContextResult {
+                projection,
+                package: true,
+                bindings,
+                used_memories,
+            },
+        );
+        Ok(id)
+    }
+
+    fn investigation_endpoint(
+        runtime: &ConfiguredRuntime,
+    ) -> Result<Arc<dyn reliquary_switchboard::GeneralEndpoint>, ProductError> {
+        runtime.memory_context_endpoint().ok_or_else(|| {
+            unavailable("Context requires a Memory Context or General endpoint")
+                .with_diagnostic(DiagnosticDetail::new(DiagnosticCode::RouteUnconfigured))
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn investigate_sources(
+        &mut self,
+        question: &str,
+        runtime: &ConfiguredRuntime,
+        clock: MemoryContextClock<'_>,
+        endpoint: Arc<dyn reliquary_switchboard::GeneralEndpoint>,
+        previous: Vec<(String, Binding)>,
+        mut missing: usize,
+        continue_work: impl Fn() -> bool,
+    ) -> Result<InvestigatedContext, ProductError> {
+        let endpoint = self.status.context_endpoint(endpoint);
         let mut investigation = ContextInvestigation::new(
             &self.instance,
             &mut self.chat,
@@ -400,27 +461,12 @@ impl MemoryContextTurn {
         }
         let (bindings, used_memories) = investigation.answer_bindings(&answer)?;
         self.validate_dependencies()?;
-        let id = new_reference();
-        let evidence = bindings
-            .iter()
-            .map(|(reference, binding)| binding.descriptor(reference))
-            .collect::<Vec<_>>();
-        let projection = projection(
-            id.clone(),
-            json!({
-                "package_id": id, "claims": answer.claims, "gaps": answer.gaps, "evidence": evidence,
-            }),
-        );
-        self.results.insert(
-            id.clone(),
-            ContextResult {
-                projection,
-                package: true,
-                bindings,
-                used_memories,
-            },
-        );
-        Ok(id)
+        self.instance.validate_retrieval(self.chat.session())?;
+        Ok(InvestigatedContext {
+            answer,
+            bindings,
+            used_memories,
+        })
     }
 
     pub fn exact(

@@ -13,13 +13,15 @@ Once that history has been processed, open another chat in the same workspace an
 
 ### Standalone CLI
 
-Build the CLI from the repository root with a Rust toolchain that supports edition 2024.
+Download the **Reliquary executable** for your platform from the standalone release assets. Run `reliquary setup` to connect an existing REL or create a workspace for work you want to keep. Setup prints the launch configuration for an MCP client. [Releases](https://github.com/Lokee86/Reliquary/releases) · [Standalone setup](docs/operator-workflow.md#connect-a-standalone-mcp-client)
+
+For a source build, use a Rust toolchain that supports edition 2024.
 
 ```powershell
 cargo build --manifest-path cli/Cargo.toml --locked
 ```
 
-The executable is in `cli/target/debug` by default. Add that directory to your PATH or use the executable's full path.
+The source-built executable is in `cli/target/debug` by default. Use its full path or add that directory to your PATH.
 
 - **Already have a REL?** Search it for something you want to pick up again and follow a result back to its source. [Search and inspect](docs/operator-workflow.md#search-and-inspect)
 - **Bringing history from ChatGPT?** Create a REL for the work, configure your models, and import a date range from your conversation export. Once processing finishes, search that history. [Create an owner](docs/operator-workflow.md#create-and-check-owners) · [Configure providers](docs/operator-workflow.md#configure-providers) · [Import and process](docs/operator-workflow.md#import-and-process-a-source)
