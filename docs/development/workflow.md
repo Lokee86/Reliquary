@@ -50,6 +50,8 @@ For changes to REL creation or scope metadata, the [homogeneity execution plan](
 
 For REL checkpoint changes, run the owner-session suffix and cache recovery case, the Container and store tests affected by leased reads, and the separate locked CLI and native host builds. Use verified copies for the [startup proof workloads](../planning/rel-checkpoint-open-plan-2026-11-20.md). Record the build profile and whether the open used a checkpoint. The Core and CLI development profiles optimize SHA-256 so Archive digest verification does not dominate local startup measurements. Bump the private checkpoint format marker when changing a retained projection or its replay interpretation.
 
+Use the opt-in local performance runners to compare owner admission, configured native startup and recall without live inference. [Local performance workflow](../../tools/local-performance/README.md)
+
 For host mount lifecycle changes, exercise the public Root admission and quiescence tests in `tests/public_api.rs`. Focus on the target mount, grant checks and unaffected owners.
 
 Run the detached writer and reader on verified copies for offline owner history migration. Freeze a source witness for each named REL and PHY pair, then verify both owners together and record a separate receipt per pair. [Execution plan](../planning/owner-history-migration-plan-2026-11-18.md) · [Paired verifier](../../tools/d02-parity/README.md)

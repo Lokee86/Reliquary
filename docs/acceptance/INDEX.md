@@ -23,6 +23,7 @@ Dated measurements and review reports. These records are evidence for their stat
 - [g5-owner-open-and-recovery-2026-11-20.md](g5-owner-open-and-recovery-2026-11-20.md) - Matched 2.0 and 2.1 owner-open measurements and incomplete-tail recovery.
 - [governance-acceptance-2026-12-02.md](governance-acceptance-2026-12-02.md) - Protected REL, policy, identity, recovery and Mercury integration evidence.
 - [leiden-community-recomputation-2026-11-18.md](leiden-community-recomputation-2026-11-18.md) - Copied REL preview, publication, and reopen results.
+- [local-performance-2026-12-02.md](local-performance-2026-12-02.md) - Matched Core, Hermes, Mercury, and recall timings on disposable copies.
 - [owner-history-migration-first28d-2026-11-18.md](owner-history-migration-first28d-2026-11-18.md) - Original 28-day REL and PHY offline migration evidence.
 - [owner-history-migration-other-pairs-2026-11-19.md](owner-history-migration-other-pairs-2026-11-19.md) - Separate offline migration evidence for the original 14-day and Ellis pairs.
 - [perception-host-integration-2026-11-24.md](perception-host-integration-2026-11-24.md) - Native Jev and exact Observation recall across Hermes and Mercury.

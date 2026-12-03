@@ -93,6 +93,10 @@ windows-sys = { version = "0.61", features = [
 [dev-dependencies]
 reliquary-container = { path = "crates/reliquary-container" }
 
+[[example]]
+name = "local_performance_open"
+required-features = ["profile-diagnostics"]
+
 [profile.dev.package.sha2]
 opt-level = 3
 

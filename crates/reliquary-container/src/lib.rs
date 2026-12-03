@@ -1206,7 +1206,8 @@ impl PhysicalCursor<'_> {
                 && entry.object.offset == self.next_offset
             {
                 self.directory = rest;
-                if !replay_scan::needs_payload(select, &entry.prefix, clock.as_deref_mut())? {
+                let n = entry.object.length.min(REPLAY_PREFIX_BYTES as u64) as usize;
+                if !replay_scan::needs_payload(select, &entry.prefix[..n], clock.as_deref_mut())? {
                     self.next_offset += FRAME_HEADER_LEN + entry.object.length;
                     continue;
                 }
@@ -1614,6 +1615,7 @@ mod tests {
         let d = Dir::new();
         let p = d.0.join("directory.rel");
         let mut writer = Container::create(&p, rel(), [5; 16]).unwrap();
+        writer.append(b"short unselected frame").unwrap();
         writer.append(&vec![5; 128 * 1024]).unwrap();
         writer.append(&vec![6; 256 * 1024]).unwrap();
         drop(writer);

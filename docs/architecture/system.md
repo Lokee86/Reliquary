@@ -10,6 +10,8 @@ Explain the responsibilities and call direction of the current Reliquary workspa
 
 The workspace has 27 Cargo packages, including the `reliquary-memory` root facade and 26 focused crates. The root facade exposes owner handles, immutable product values, configured runtime types, maintenance and management operations, and host interfaces from [`src/lib.rs`](../../src/lib.rs). The checked production edges are recorded in the [approved package DAG](../../architecture/target-crate-dag-2026-11-03.json) and guarded by [`scripts/check_architecture.py`](../../scripts/check_architecture.py). The guard resolves Cargo dependency aliases to package names, verifies known workspace packages point to their inventoried canonical manifests and declared package names match their local target, includes target-conditioned runtime dependencies and workspace-inherited declarations, and checks the resulting production edges against the approved graph. Development dependencies are reported separately as test-only edges and do not authorize production imports. The approved graph has 84 production edges. Future changes update the DAG, guard and owner documentation together.
 
+The opt-in owner-open probe exercises the normal Root mount API and records observed admission and historical read timings. [Local performance workflow](../../tools/local-performance/README.md)
+
 ## Responsibilities and non-owners
 
 The Graph crate pins `leiden-rs` 0.8.1 for deterministic Community calculation. Application uses the immutable owner-session input and the typed writer interface for recompute.

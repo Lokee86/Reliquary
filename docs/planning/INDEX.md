@@ -25,6 +25,7 @@ The roadmap tracks open work and implementation status. The dated plans preserve
 - [leiden-community-recomputation-spec-2026-11-18.md](leiden-community-recomputation-spec-2026-11-18.md) - Leiden recomputation contract and compatibility.
 - [live-recovery-and-controls-spec-2026-12-01.md](live-recovery-and-controls-spec-2026-12-01.md) - Host pause, resume and exact retry, plus a verified REL/PHY profile restore.
 - [live-status-spec-2026-12-01.md](live-status-spec-2026-12-01.md) - Live worker status, diagnostic correlation and focused Core, Hermes and Mercury acceptance.
+- [local-performance-spec-2026-12-01.md](local-performance-spec-2026-12-01.md) - Windows Core open, native host startup, Archive search, and recall during local processing.
 - [memory-context-retrieval-design-2026-11-28.md](memory-context-retrieval-design-2026-11-28.md) - Context package handoff, confirmed Freshness, and direct recall.
 - [memory-context-retrieval-spec-2026-11-28.md](memory-context-retrieval-spec-2026-11-28.md) - Context inference, exact recall, confirmed Freshness, and the Hermes and Mercury implementation plan.
 - [memory-web-audit-call-trial-2026-11-24.md](memory-web-audit-call-trial-2026-11-24.md) - Paired inference trial and manual ranking for Ego and Perception extraction.

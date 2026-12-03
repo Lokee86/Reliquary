@@ -973,3 +973,6 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[path = "tests/local_performance.rs"]
+mod local_performance;
