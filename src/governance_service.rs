@@ -70,6 +70,7 @@ pub enum GovernedRelOperation {
     Info,
     Verify,
     RepairTail,
+    Copy,
     Management(GovernedManagementOperation),
     Inspect {
         query: InspectionQuery,
@@ -198,6 +199,7 @@ impl GovernedRelOperation {
             Self::Info => vec![Permission::Browse],
             Self::Verify => vec![Permission::VerifyOwner],
             Self::RepairTail => vec![Permission::RepairOwner],
+            Self::Copy => vec![Permission::CopyOwner],
             Self::Management(_) => unreachable!("management has its own scoped preparation"),
             Self::Inspect { query, .. } => match query {
                 Memory { .. } | MemoryHistory { .. } => vec![Permission::ReadMemory],
@@ -287,6 +289,7 @@ impl GovernedRelOperation {
             Self::PruneMemory { .. } => {
                 unreachable!("pruning stages a separate protected artifact")
             }
+            Self::Copy => unreachable!("copy stages a separate protected artifact"),
             Self::Management(_) => unreachable!("management has its own scoped preparation"),
             Self::ResumeCapture { .. } => {
                 unreachable!("receipt processing is routed before owner operations")
@@ -646,6 +649,9 @@ impl GovernedService {
         }
         if matches!(operation, GovernedRelOperation::RepairTail) {
             return self.repair_registered(session, target, publish);
+        }
+        if matches!(operation, GovernedRelOperation::Copy) {
+            return self.copy_registered(session, target, publish);
         }
         if matches!(
             operation,

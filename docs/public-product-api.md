@@ -295,6 +295,8 @@ Direct inspection, Memory and Pin edits, ranked recall, and copied-source operat
 
 `GovernedRelOperation::PruneMemory` accepts up to 128 exact terminal Memory IDs and requires Prune Memory for that REL. The receipt identifies a verified encrypted maintenance artifact by its service-generated ID and includes the prune manifest digest. The active REL and its mount stay in use.
 
+`GovernedRelOperation::Copy` requires Copy Owner and returns the service artifact ID and logical proof of an authenticated encrypted snapshot. The service supplies the destination in its private artifact directory.
+
 Hosted chat uses `GovernedClient::begin_memory_context` and the typed Context operations on a service-issued turn. The service applies the registered PHY, scoped sources, and exact follow-up access. Freshness can be awarded when the trusted host confirms consumption of the exact prepared operation. [Profile governance](architecture/governance.md)
 
 ## Related docs

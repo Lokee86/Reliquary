@@ -291,7 +291,7 @@ fn new_file(path: &Path) -> Result<File, ProductError> {
         .map_err(io_error)
 }
 
-fn copy_file(from: &Path, to: &Path) -> Result<(), ProductError> {
+pub(super) fn copy_file(from: &Path, to: &Path) -> Result<(), ProductError> {
     let mut source = open_regular(from)?;
     let mut destination = new_file(to)?;
     io::copy(&mut source, &mut destination).map_err(io_error)?;

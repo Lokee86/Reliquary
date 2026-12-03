@@ -127,7 +127,12 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
             definition: RoleDefinition {
                 name: "Member".into(),
                 tier: 1,
-                permissions: [Permission::Access, Permission::CreateMemory].into(),
+                permissions: [
+                    Permission::Access,
+                    Permission::CreateMemory,
+                    Permission::CopyOwner,
+                ]
+                .into(),
                 scopes: [allowed].into(),
             },
         },
@@ -212,6 +217,20 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
             .windows(new.content.len())
             .any(|bytes| bytes == new.content.as_bytes())
     );
+    assert!(
+        server
+            .operate_rel(&team, denied_target, GovernedRelOperation::Copy, |_| ())
+            .is_err()
+    );
+    let copy = server
+        .operate_rel(&team, target, GovernedRelOperation::Copy, |value| value)
+        .unwrap();
+    let artifact = Uuid::parse_str(copy["artifact_id"].as_str().unwrap()).unwrap();
+    let copy = server
+        .directory
+        .join("artifacts")
+        .join(format!("{artifact}.rel"));
+    assert_eq!(fs::read(copy).unwrap(), fs::read(&path).unwrap());
 
     drop(server);
     let server = service(&catalog, temp.path(), store);

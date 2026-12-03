@@ -33,12 +33,7 @@ impl GovernedService {
             .owner_key(registration.header)
             .map_err(custody_error)?;
         let instance = self.instance(session, [OwnerGrant::OperateRel(target.owner)], None)?;
-        let directory = self.directory.join("artifacts");
-        fs::create_dir_all(&directory).map_err(io_error)?;
-        let stage = tempfile::Builder::new()
-            .prefix(".prune-")
-            .tempdir_in(&directory)
-            .map_err(io_error)?;
+        let stage = self.stage_artifact()?;
         let candidate = stage.path().join("owner.rel");
         let report = instance
             .inner
@@ -55,23 +50,15 @@ impl GovernedService {
                     "protected terminal Memory prune could not be verified",
                 )
             })?;
-        let artifact_id = Uuid::new_v4();
-        let destination = directory.join(format!("{artifact_id}.rel"));
-        let receipt = serde_json::json!({
-            "artifact_id": artifact_id,
-            "owner_id": target.owner,
-            "pruned_memories": report.pruned_memories,
-            "source_bytes": report.source_bytes,
-            "transformed_bytes": report.transformed_bytes,
-            "manifest_digest": report.manifest_digest,
-        });
-        self.publish(session, &requests, || {
-            fs::hard_link(candidate, destination).map_err(io_error)?;
-            #[cfg(unix)]
-            fs::File::open(&directory)
-                .and_then(|directory| directory.sync_all())
-                .map_err(io_error)?;
-            Ok(publish(receipt))
-        })?
+        self.publish_artifact(session, &requests, &candidate, |artifact_id| {
+            publish(serde_json::json!({
+                "artifact_id": artifact_id,
+                "owner_id": target.owner,
+                "pruned_memories": report.pruned_memories,
+                "source_bytes": report.source_bytes,
+                "transformed_bytes": report.transformed_bytes,
+                "manifest_digest": report.manifest_digest,
+            }))
+        })
     }
 }

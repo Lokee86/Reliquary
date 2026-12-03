@@ -238,6 +238,65 @@ impl GovernedService {
         self.publish(session, &requests, || publish(value))
     }
 
+    pub(super) fn copy_registered<T>(
+        &self,
+        session: &GovernedPhySession,
+        target: GovernedRelTarget,
+        publish: impl FnOnce(Value) -> T,
+    ) -> Result<T, ProductError> {
+        let requests = [target.request(Permission::CopyOwner)];
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        self.ensure_mounted(target.owner)?;
+        let stage = self.stage_artifact()?;
+        let candidate = stage.path().join("owner.rel");
+        let (header, key) = {
+            let _writes = self.writes.lock().map_err(|_| unavailable())?;
+            let record = self
+                .keys
+                .owner_file(target.owner.as_bytes())
+                .map_err(custody_error)?
+                .filter(|record| record.installed)
+                .ok_or_else(locked)?;
+            let key = self.keys.owner_key(record.header).map_err(custody_error)?;
+            super::backup::copy_file(&self.owner_path(target.owner), &candidate)?;
+            (record.header, key)
+        };
+        let proof = RelWriter::verify_protected_copy(&candidate, header, &key)?;
+        self.publish_artifact(session, &requests, &candidate, |id| {
+            publish(
+                serde_json::json!({"artifact_id": id, "owner_id": target.owner, "proof": proof}),
+            )
+        })
+    }
+
+    pub(super) fn stage_artifact(&self) -> Result<tempfile::TempDir, ProductError> {
+        let directory = self.directory.join("artifacts");
+        fs::create_dir_all(&directory).map_err(io_error)?;
+        tempfile::Builder::new()
+            .prefix(".staged-")
+            .tempdir_in(directory)
+            .map_err(io_error)
+    }
+
+    pub(super) fn publish_artifact<T>(
+        &self,
+        session: &GovernedPhySession,
+        requests: &[AccessRequest],
+        candidate: &Path,
+        publish: impl FnOnce(Uuid) -> T,
+    ) -> Result<T, ProductError> {
+        let artifact_id = Uuid::new_v4();
+        let directory = self.directory.join("artifacts");
+        let destination = directory.join(format!("{artifact_id}.rel"));
+        self.publish(session, requests, || {
+            fs::hard_link(candidate, destination).map_err(io_error)?;
+            sync_owner_directory(&directory)?;
+            Ok(publish(artifact_id))
+        })?
+    }
+
     pub(super) fn repair_registered<T>(
         &self,
         session: &GovernedPhySession,
