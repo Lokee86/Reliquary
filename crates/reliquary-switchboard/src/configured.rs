@@ -505,15 +505,17 @@ impl ConfiguredRoutes {
     pub(super) fn bind(
         config: RuntimeConfig,
         credentials: &CredentialsConfig,
+        completion_limited: bool,
     ) -> Result<Self, ConfiguredRuntimeError> {
         let processing_route_identity = identity::processing_routes(&config, credentials);
         let bind_general = |name, route: Option<&GeneralRoute>| {
             route
                 .map(|route| {
-                    ConfiguredGeneralEndpoint::from_route_with_reasoning_effort(
+                    ConfiguredGeneralEndpoint::from_route_with_completion_limits(
                         &route.endpoint,
                         credentials,
                         route.reasoning_effort,
+                        completion_limited,
                     )
                     .map(|endpoint| Arc::new(endpoint) as Arc<dyn GeneralEndpoint>)
                 })
@@ -537,16 +539,24 @@ impl ConfiguredRoutes {
             .embedding
             .as_ref()
             .map(|route| {
-                ConfiguredEmbeddingEndpoint::from_route(route, credentials)
-                    .map(|endpoint| Arc::new(endpoint) as Arc<dyn EmbeddingEndpoint>)
+                ConfiguredEmbeddingEndpoint::from_route_with_completion_limits(
+                    route,
+                    credentials,
+                    completion_limited,
+                )
+                .map(|endpoint| Arc::new(endpoint) as Arc<dyn EmbeddingEndpoint>)
             })
             .transpose()
             .map_err(|_| ConfiguredRuntimeError::Setup { route: EMBEDDING })?;
         let bind_direct = |name, route: Option<&DecisionModelEndpoint>| {
             route
                 .map(|route| {
-                    ConfiguredDecisionEndpoint::from_route(route, credentials)
-                        .map(|endpoint| Arc::new(endpoint) as Arc<dyn DecisionEndpoint>)
+                    ConfiguredDecisionEndpoint::from_route_with_completion_limits(
+                        route,
+                        credentials,
+                        completion_limited,
+                    )
+                    .map(|endpoint| Arc::new(endpoint) as Arc<dyn DecisionEndpoint>)
                 })
                 .transpose()
                 .map_err(|_| ConfiguredRuntimeError::Setup { route: name })

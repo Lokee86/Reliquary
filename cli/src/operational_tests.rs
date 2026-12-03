@@ -754,7 +754,13 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     );
     assert!(stages.iter().all(|stage| stage["state"] == "complete"));
     assert_eq!(stages[0]["completed"], 2);
+    assert_eq!(stages[2]["completed"], 2);
     assert_eq!(stages[3]["completed"], 1);
+    let settled_phy = cli.json(&["phy", "memory", "list", phy]);
+    assert!(matches!(
+        only(&settled_phy["page"]["items"])["value"]["lifecycle_state"].as_str(),
+        Some("knowledge" | "canonical")
+    ));
     assert_eq!(
         cli.json(&["rel", "source", "status", rel, "--import", import_id])["status"]["state"],
         "staged"
@@ -794,6 +800,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);
     assert_eq!(sealed_entity["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(sealed_entity["report"]["stages"][2]["completed"], 2);
     assert_eq!(sealed_entity["report"]["stages"][3]["state"], "complete");
     assert_eq!(tracked_calls(), sealed_requests);
     assert_eq!(cli.json(&process)["report"]["state"], "ready");

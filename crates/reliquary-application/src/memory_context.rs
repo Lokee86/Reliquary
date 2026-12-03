@@ -17,8 +17,9 @@ evidence when a hit is insufficient. Stop when the evidence answers the question
 or there is no concrete new lead. A repeated lookup or the same results under a \
 different query do not constitute a new lead. Declare the Memory references you will \
 cite, or an empty list. In the final response cite exact references for every claim. \
-Report what remains unresolved as gaps. Follow-ups may include additional known \
-references the receiving agent can inspect.";
+Report what remains unresolved as gaps. When evidence is unavailable, leave claims \
+empty and explain the gap. Follow-ups are exact known evidence references only. \
+Use an empty follow-up list when there are none.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -184,13 +185,14 @@ pub fn investigate_memory_context(
             return Err(ContextInvestigationError::Interrupted);
         }
         if let Some(memories) = declared.take() {
-            if let Ok(answer) = serde_json::from_value::<ContextAnswer>(result) {
+            if let Ok(mut answer) = serde_json::from_value::<ContextAnswer>(result) {
+                normalize_answer(&mut answer, &evidence);
                 if valid_answer(&answer, &memories, &evidence) {
                     return Ok(answer);
                 }
             }
             history.push(json!({"status": "invalid_response", "instruction":
-                "Use known exact references. Declare any Memory you intend to cite before responding."}));
+                "Every claim needs an exact reference. Put unsupported statements in gaps. Declare any Memory you intend to cite before responding."}));
             continue;
         }
         let Ok(step) = serde_json::from_value::<ContextStep>(result) else {
@@ -234,6 +236,21 @@ pub fn investigate_memory_context(
         match outcome {
             Ok(result) => remember(result, &mut evidence, &mut history),
             Err(status) => history.push(json!({"status": status})),
+        }
+    }
+}
+
+fn normalize_answer(answer: &mut ContextAnswer, evidence: &BTreeMap<String, ContextEvidenceKind>) {
+    answer
+        .follow_up
+        .retain(|reference| evidence.contains_key(reference));
+    if evidence.is_empty() && !answer.claims.is_empty() {
+        answer.claims.clear();
+        answer.gaps.retain(|gap| !gap.trim().is_empty());
+        if answer.gaps.is_empty() {
+            answer
+                .gaps
+                .push("The searches returned no usable source evidence.".into());
         }
     }
 }
@@ -293,12 +310,17 @@ fn step_schema(search_required: bool) -> Value {
             "declare",
         ]
     };
+    let query_type = if search_required {
+        json!("string")
+    } else {
+        json!(["string", "null"])
+    };
     json!({
         "type": "object", "additionalProperties": false,
         "required": ["action","query","reference","time_basis","memories"],
         "properties": {
             "action": {"type": "string", "enum": actions},
-            "query": {"type": ["string","null"]},
+            "query": {"type": query_type},
             "reference": {"type": ["string","null"]},
             "time_basis": {"type": ["string","null"], "enum": [null,"source","mentioned"]},
             "memories": {"type": "array", "items": {"type": "string"}}
@@ -381,7 +403,11 @@ mod tests {
                 }
                 4 => {
                     assert_eq!(name, "memory_context_response");
-                    json!({"claims": [], "gaps": ["The search found no evidence."], "follow_up": []})
+                    json!({
+                        "claims": [{"text": "Nothing happened.", "references": []}],
+                        "gaps": ["The search found no evidence."],
+                        "follow_up": ["Try asking for a date."]
+                    })
                 }
                 _ => panic!("unexpected Context Agent round {round}"),
             })
@@ -406,6 +432,23 @@ mod tests {
         )
         .unwrap();
         assert_eq!(searches, 1);
+        assert!(result.claims.is_empty());
+        assert!(result.follow_up.is_empty());
         assert_eq!(result.gaps, ["The search found no evidence."]);
+    }
+
+    #[test]
+    fn normalizing_follow_ups_preserves_sourced_claims() {
+        let evidence = BTreeMap::from([("archive-ref".into(), ContextEvidenceKind::Archive)]);
+        let mut answer: ContextAnswer = serde_json::from_value(json!({
+            "claims": [{"text": "A video was requested.", "references": ["archive-ref"]}],
+            "gaps": [],
+            "follow_up": ["Try asking for a date.", "archive-ref"]
+        }))
+        .unwrap();
+        normalize_answer(&mut answer, &evidence);
+        assert!(valid_answer(&answer, &[], &evidence));
+        assert_eq!(answer.claims[0].text, "A video was requested.");
+        assert_eq!(answer.follow_up, ["archive-ref"]);
     }
 }

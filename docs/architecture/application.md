@@ -62,6 +62,8 @@ Context preparation prepends attributed dependency-synthesis messages before the
 
 The Context Agent uses the Memory Context structured endpoint for investigation, Memory declaration and the final sourced package. General serves those calls when Memory Context is unset. An investigation begins with the revalidated earlier evidence available to the turn. With an empty evidence set, the agent must invoke a Memory or Archive search with a nonempty query before it can declare evidence or report gaps. The agent invokes existing read-only lookups through an authorized adapter and sees when a real search added no evidence. The Memory Retrieval decision endpoint filters Memory candidates. [Context investigation](../../crates/reliquary-application/src/memory_context.rs)
 
+The final package requires known references for factual claims and accepts only known references as follow-ups. An investigation that found no usable evidence can finish with its gaps even if the model attempted an uncited claim. Free text in the optional follow-up list is discarded without rejecting otherwise valid claims or gaps.
+
 Copied-source preparation binds explicit retention to the verified completed user message. The plan ends that Episode at the user node and sends later rows to the next normal Episode. The import key freezes that split and the request binding with the accepted snapshot. The same Insomnia ledger and bounded evidence retrieval handle the requested proposition. [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
 
 ## Failure, recovery, and invariants
