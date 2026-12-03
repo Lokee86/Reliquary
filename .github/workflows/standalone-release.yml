@@ -3,6 +3,8 @@ name: Standalone Reliquary release
 on:
   workflow_dispatch:
   push:
+    branches:
+      - "release/**"
     tags:
       - "v*"
 
