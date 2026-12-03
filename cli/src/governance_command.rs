@@ -3,8 +3,8 @@
 use super::*;
 use reliquary_memory::{
     CompanionOAuthLoopback, ConfiguredRuntime, GovernanceProfileId, GovernanceScopeId,
-    GovernedClient, GovernedClientSession, GovernedDaemon, GovernedRelOperation, GovernedRelTarget, GovernedService,
-    HostHandoffKey, OwnerId,
+    GovernedClient, GovernedClientSession, GovernedDaemon, GovernedRelOperation, GovernedRelTarget,
+    GovernedService, HostHandoffKey, OwnerId,
 };
 use std::{collections::BTreeMap, path::PathBuf};
 use zeroize::Zeroizing;
@@ -222,7 +222,10 @@ fn inspect(
     operation: GovernedRelOperation,
 ) -> Result<Value, ProductError> {
     let (client, target) = validate_target(config, file, scope)?;
-    let session = sign_in(&client, open_login)?;
+    let session = sign_in(&client, |url| {
+        open_login(url);
+        Ok(())
+    })?;
     client.operate_rel(&session, target, operation)
 }
 
@@ -247,7 +250,13 @@ fn validate_target(
         .parse::<GovernanceScopeId>()
         .map_err(|_| invalid("invalid governance scope ID"))?;
     let client = GovernedClient::for_profile(&config.directory, config.profile_id)?;
-    Ok((client, GovernedRelTarget { scope, owner: header.owner_id }))
+    Ok((
+        client,
+        GovernedRelTarget {
+            scope,
+            owner: header.owner_id,
+        },
+    ))
 }
 
 pub(crate) fn sign_in(
@@ -264,10 +273,9 @@ pub(crate) fn sign_in(
     client.complete_standalone(start.request, proof)
 }
 
-fn open_login(url: &str) -> Result<(), ProductError> {
+fn open_login(url: &str) {
     eprintln!("Open this sign-in URL in your browser.");
     eprintln!("{url}");
-    Ok(())
 }
 
 fn recovery_secret(prompt: &str) -> Result<Zeroizing<String>, ProductError> {

@@ -137,7 +137,7 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::default().with_tools(tools::definitions()))
+        Ok(ListToolsResult::with_all_items(tools::definitions()))
     }
 
     async fn call_tool(
