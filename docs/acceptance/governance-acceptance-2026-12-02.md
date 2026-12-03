@@ -14,12 +14,14 @@ The fixtures use a policy profile with scoped members, a disposable REL and a re
 
 - The policy catalog passed 11 focused tests and the child-process fence test. A save rechecks delegation, membership and operation grants. Restored entries require approval of the current policy revision before either login route opens.
 - The Container suite passed 23 tests. The protected cases covered authenticated logical ranges, existing offsets, writable reopen, corrupt framing and a torn append. Owner-session passed 17 checkpoint tests, including encrypted startup state and recovery through authoritative replay.
-- Core `2f921da8` passed all 14 focused governance tests. The service fixture recovered an interrupted conversion of a populated plain REL. It compared stable identity and history, added a Memory, reopened it, then rejected a write after Teams access was revoked. IPC exercised an authorized client on the restored mount.
+- Core `e8bdcc9e` passed all 15 focused governance tests. The service fixture recovered an interrupted conversion of a populated plain REL. It compared stable identity and history, added a Memory, reopened it, and produced a verified encrypted copy under a separate grant. IPC exercised an authorized client on the restored mount and rejected a write after Teams access was revoked.
 - The signed standalone OAuth and hosted handoff fixtures selected the same registered PHY. The service rejected replay and policy revocation. The backup fixture verified protected owner and policy recovery. Context tests exercised opaque retained packages and authorized delivery confirmation.
+- The protected terminal Memory prune fixture verified an encrypted result while keeping the input ciphertext byte-identical. The existing plain prune cases also passed. The governed management fixture verified Community recomputation and cross-REL Entity separation. It withdrew a peer's access during scripted evaluation and confirmed that the attempted comparison did not publish.
+- The processing fixture kept a copied import paused across service restart, resumed its original receipt, and withdrew the exact copied source after processing. The durable retry fixture passed both interruption boundaries and confirmed that an unrelated resume leaves a pending retry for its original authorized request.
 
 ## Mercury evidence
 
-Mercury's disposable gateway fixture with sealed Core `4288bd10` used an actual enrolled Bot REL and a separate Group REL. It found the seeded Bot Memory via scripted inference, committed a Group copy to its registered owner, and refused General access and a submission after membership revocation. The service ran using isolated key custody and local IPC.
+The three governed gateway tests passed on the Mercury integration pinned to Core `0201b849`. The disposable gateway fixture opened the enrolled Bot's existing protected REL and a separate Group REL. It recalled a seeded Bot Memory and captured native turns in both owners. It withdrew Group scope access while keeping the Bot source available. Group rewind, archive and delete were driven through the gateway. The corresponding copied source lost its suffix, stayed readable under archive, and became unavailable under deletion. The service ran using isolated key custody and local IPC.
 
 ## Related docs
 
@@ -29,4 +31,4 @@ Mercury's disposable gateway fixture with sealed Core `4288bd10` used an actual 
 
 ## Notes
 
-The fixtures use disposable files and local synthetic OAuth and inference. Release preparation qualifies configured production sign-in, installed Inspector clients and platform packages.
+The fixtures use disposable files, synthetic OAuth and scripted inference. Release preparation qualifies the production Google registration, the installed Inspector's protected open and the platform packages.
