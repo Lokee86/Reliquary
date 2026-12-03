@@ -74,6 +74,20 @@ impl EmbeddingEndpoint for LocalEmbedding {
         EmbeddingNormalization::L2
     }
 
+    fn supports_bounded_embedding(&self) -> bool {
+        true
+    }
+
+    fn embed_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        assert!(inputs.len() <= max_response_bytes / (2 * size_of::<f32>()));
+        self.embed(mode, inputs)
+    }
+
     fn embed(
         &self,
         _: EmbeddingMode,

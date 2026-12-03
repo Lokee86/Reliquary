@@ -35,7 +35,7 @@ impl GeneralEndpoint for Script {
         _: &str,
         _: &str,
         schema: &str,
-        _: &Value,
+        contract: &Value,
     ) -> Result<Value, GeneralEndpointError> {
         self.completion_calls.fetch_add(1, Ordering::Relaxed);
         let clause = |category, kind, text| {
@@ -68,6 +68,20 @@ impl GeneralEndpoint for Script {
                 candidate("fact", "project", "project", "Amber checklist", PROJECT),
                 candidate("preference", "communication", "user", "Meeting window", PRIVATE)
             ]}),
+            "insomnia_memory_entity_mentions" => {
+                let rows = contract["properties"]["memories"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|key| {
+                        (
+                            key.as_str().unwrap().to_owned(),
+                            json!({"entity_mentions": []}),
+                        )
+                    })
+                    .collect::<serde_json::Map<_, _>>();
+                json!({"memories": rows})
+            }
             other => panic!("unexpected fixture schema {other}"),
         })
     }
