@@ -146,6 +146,24 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Verify release checksums and provenance
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REVISION: ${{ needs.governance-gate.outputs.candidate }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(*.zip *.tar.gz)
+          test "${#archives[@]}" -eq 5
+          for archive in "${archives[@]}"; do
+            sha256sum --check "$archive.sha256"
+            gh attestation verify "$archive" --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$SOURCE_REVISION" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/standalone-release.yml" \
+              --deny-self-hosted-runners
+          done
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
