@@ -53,6 +53,8 @@ REL COMMANDS:
     archive branches <PATH> <CONVERSATION_ID> [--limit <N>] [--cursor <JSON>]
     archive show <PATH> <CONVERSATION_ID> <LEAF_NODE_ID> [--cursor <JSON>] [--limit <N>]
     archive turn <PATH> <CONVERSATION_ID> <NODE_ID>
+    archive build <PATH> [--config <FILE>] [--import <ID>]
+    archive status <PATH>
     archive index <PATH>
     graph <neighbors|edge> <PATH> ...
     <entity|relationship|community> <list|get> <PATH> ...

@@ -54,6 +54,8 @@ Protected REL operations go through the governing service. The readable header i
 
 At the `entity-resolution` cutoff an open import returns `ok: true`, a complete `entity` stage, and `report.state: "incomplete"`. The source remains staged and can later resume the full plan with `--until ready`.
 
+For local file imports that need Archive search, run `rel archive build PATH --config FILE`. Include `--import ID` when the source is staged in an open import epoch. The command embeds accepted Archive fragments and returns the active generation. `rel archive status PATH` lists active generations at the current Archive cut and uses no provider calls. An empty `generations` list means the current cut still needs Archive vector publication.
+
 A retryable dependency failure returns `report.state: "deferred"` and a `retry` diagnostic. A subsequent processing invocation reuses the saved checkpoints and can claim a delayed Insomnia Episode when `next_retry_ms` has elapsed.
 
 `rel process` and `rel work resume` accept `--live-status`. The process emits `live_status` JSON lines to stderr at its progress interval and at completion. Each line includes a `status` snapshot for the REL job it owns. The usual `processing_progress` records and final stdout JSON report remain available. Inspect a hosted job from its host's operator view. [Live work API](../public-product-api.md#live-work)

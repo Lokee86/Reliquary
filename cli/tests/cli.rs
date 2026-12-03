@@ -61,6 +61,11 @@ fn archive_index_reports_empty_active_generations_without_writes() {
     let indexed: Value = serde_json::from_slice(&indexed.stdout).unwrap();
     assert_eq!(indexed["operation"], "archive_index");
     assert_eq!(indexed["indexes"], serde_json::json!([]));
+    let status = command(&["rel", "archive", "status", args_path]);
+    assert!(status.status.success(), "{:?}", status.stderr);
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["operation"], "archive_status");
+    assert_eq!(status["generations"], serde_json::json!([]));
     assert!(
         !command(&["rel", "archive", "index", args_path, "--unexpected"])
             .status

@@ -100,6 +100,24 @@ pub(crate) fn memory(args: &[String]) -> Result<Value, ProductError> {
 pub(crate) fn archive(args: &[String]) -> Result<Value, ProductError> {
     match args.first().map(String::as_str) {
         Some("branches") => semantic_inspection::branches(args),
+        Some("build") => archive_build(args),
+        Some("status") => {
+            validate_options(args, 2, &[])?;
+            let host = LocalHost::open(&args[1], None, RelAccess::View)?;
+            let generations: Vec<_> = host
+                .instance
+                .current_archive_vector_generations(host.rel)?
+                .into_iter()
+                .map(|generation| {
+                    archive_generation(
+                        generation.compatibility_profile_id,
+                        generation.generation_id,
+                        generation.source_archive_version,
+                    )
+                })
+                .collect();
+            Ok(json!({"operation":"archive_status","generations":generations}))
+        }
         Some("index") => {
             validate_options(args, 2, &[])?;
             let host = LocalHost::open(&args[1], None, RelAccess::Operate)?;
@@ -150,9 +168,43 @@ pub(crate) fn archive(args: &[String]) -> Result<Value, ProductError> {
             )
         }
         _ => Err(invalid(
-            "archive requires conversations, branches, show, turn, or index",
+            "archive requires conversations, branches, show, turn, build, status, or index",
         )),
     }
+}
+
+fn archive_build(args: &[String]) -> Result<Value, ProductError> {
+    validate_options(args, 2, &[("--config", false), ("--import", false)])?;
+    let runtime = operational::runtime(operational::config_path(args))?;
+    let host = LocalHost::open(&args[1], None, RelAccess::Operate)?;
+    let generation = if let Some(import_id) = option(args, "--import") {
+        let publication = host
+            .instance
+            .publish_configured_native_import_archive_vectors(host.rel, import_id, &runtime)?;
+        let mut generation = archive_generation(
+            publication.profile_id,
+            publication.generation_id,
+            publication.source_archive_version,
+        );
+        generation["fragment_count"] = json!(publication.fragment_count);
+        generation
+    } else {
+        host.instance
+            .publish_archive_vectors(host.rel, &runtime, None)?
+            .map(|publication| {
+                archive_generation(
+                    publication.compatibility_profile_id,
+                    publication.generation_id,
+                    publication.source_archive_version,
+                )
+            })
+            .unwrap_or(Value::Null)
+    };
+    Ok(json!({"operation":"archive_build","generation":generation}))
+}
+
+fn archive_generation(profile: CompatibilityProfileId, generation: [u8; 32], cut: u64) -> Value {
+    json!({"profile_id":hex(&profile.0),"generation_id":hex(&generation),"source_archive_version":cut})
 }
 
 pub(crate) fn memory_id(value: &str) -> Result<MemoryId, ProductError> {
