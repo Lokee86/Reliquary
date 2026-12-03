@@ -101,3 +101,5 @@ Cross-project session transfers, agent-to-agent authority, encrypted PHY migrati
 ## Notes
 
 Local implementation and fixture evidence is recorded in the acceptance notes. Production sign-in and Inspector client qualification are release checks. [Governance acceptance](../acceptance/governance-acceptance-2026-12-02.md)
+
+The follow-up design covers standalone REL encryption and gateway policy for plain and encrypted RELs. [Storage and governance design](roadmap.md#rel-encryption-and-gateway-governance)
