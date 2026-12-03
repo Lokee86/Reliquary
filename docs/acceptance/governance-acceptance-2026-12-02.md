@@ -1,0 +1,34 @@
+# Governance and protected REL acceptance
+
+Parent index: [Acceptance evidence](INDEX.md)
+
+## Purpose
+
+Record the disposable Windows evidence for governing RELs and accepting Mercury's verified user identity.
+
+## Overview
+
+The fixtures use a policy profile with scoped members, a disposable REL and a registered PHY. They exercise the service from an independent client and from the native Mercury gateway.
+
+## Protected owner evidence
+
+- The policy catalog passed 11 focused tests and the child-process fence test. A save rechecks delegation, membership and operation grants. Restored entries require approval of the current policy revision before either login route opens.
+- The Container suite passed 23 tests. The protected cases covered authenticated logical ranges, existing offsets, writable reopen, corrupt framing and a torn append. Owner-session passed 17 checkpoint tests, including encrypted startup state and recovery through authoritative replay.
+- Core `e8bdcc9e` passed all 15 focused governance tests. The service fixture recovered an interrupted conversion of a populated plain REL. It compared stable identity and history, added a Memory, reopened it, and produced a verified encrypted copy under a separate grant. IPC exercised an authorized client on the restored mount and rejected a write after Teams access was revoked.
+- The signed standalone OAuth and hosted handoff fixtures selected the same registered PHY. The service rejected replay and policy revocation. The backup fixture verified protected owner and policy recovery. Context tests exercised opaque retained packages and authorized delivery confirmation.
+- The protected terminal Memory prune fixture verified an encrypted result while keeping the input ciphertext byte-identical. The existing plain prune cases also passed. The governed management fixture verified Community recomputation and cross-REL Entity separation. It withdrew a peer's access during scripted evaluation and confirmed that the attempted comparison did not publish.
+- The processing fixture kept a copied import paused across service restart, resumed its original receipt, and withdrew the exact copied source after processing. The durable retry fixture passed both interruption boundaries and confirmed that an unrelated resume leaves a pending retry for its original authorized request.
+
+## Mercury evidence
+
+The three governed gateway tests passed on the Mercury integration pinned to Core `0201b849`. The disposable gateway fixture opened the enrolled Bot's existing protected REL and a separate Group REL. It recalled a seeded Bot Memory and captured native turns in both owners. It withdrew Group scope access while keeping the Bot source available. Group rewind, archive and delete were driven through the gateway. The corresponding copied source lost its suffix, stayed readable under archive, and became unavailable under deletion. The service ran using isolated key custody and local IPC.
+
+## Related docs
+
+- [Protected owner and policy specification](../planning/reliquary-governance-spec-2026-12-02.md)
+- [Profile governance](../architecture/governance.md)
+- [CLI reference](../reference/cli.md)
+
+## Notes
+
+The fixtures use disposable files, synthetic OAuth and scripted inference. Release preparation qualifies the production Google registration, the installed Inspector's protected open and the platform packages.

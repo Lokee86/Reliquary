@@ -8,7 +8,8 @@ use crate::records::{
 };
 use reliquary_archive::{Archive, EchoStore, Node};
 use reliquary_container::{
-    Container, ContainerError, ContainerIdentity, FileKind, LeasedFrameReader, WriterLeaseProof,
+    Container, ContainerError, ContainerIdentity, FileKind, LeasedFrameReader, ProtectedOwner,
+    ProtectionKey, WriterLeaseProof,
 };
 use reliquary_ego_store::{
     EgoAnchor, EgoAnchorId, EgoError, EgoIdentity, EgoIdentityId, EgoPersonality, EgoStore,
@@ -80,6 +81,7 @@ pub enum OwnerSessionError {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnerFailureKind {
     Io,
+    ProtectionRequired,
     UnsupportedFormat,
     WrongFileKind,
     Admission,
@@ -103,10 +105,14 @@ impl OwnerSessionError {
                 OwnerFailureKind::WrongFileKind
             }
             Self::Container(ContainerError::Io(_)) => OwnerFailureKind::Io,
+            Self::Container(ContainerError::ProtectionRequired) => {
+                OwnerFailureKind::ProtectionRequired
+            }
             Self::Container(
                 ContainerError::InvalidSignature
                 | ContainerError::UnsupportedFormatSignature
-                | ContainerError::UnsupportedVersion(_),
+                | ContainerError::UnsupportedVersion(_)
+                | ContainerError::UnsupportedProtectionVersion(_),
             ) => OwnerFailureKind::UnsupportedFormat,
             Self::Container(
                 ContainerError::WriterConflict | ContainerError::WriteRecoveryRequired,
@@ -1181,6 +1187,7 @@ mod rel_writer;
 pub use management::{
     ManagementRead, RelConversationSummary, RelImportedSource, RelSourceTurn, RelTranscriptTurn,
 };
+pub use rel_writer::ProtectedCopyWitness;
 
 mod replay;
 mod validation;

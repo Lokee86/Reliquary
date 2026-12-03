@@ -76,6 +76,14 @@ impl Gateway {
         &self,
         runtime: Option<&crate::ConfiguredRuntime>,
     ) -> Result<(), ProductError> {
+        self.set_identity_runtime(runtime)?;
+        self.set_perception_runtime(runtime)
+    }
+
+    pub(crate) fn set_identity_runtime(
+        &self,
+        runtime: Option<&crate::ConfiguredRuntime>,
+    ) -> Result<(), ProductError> {
         let endpoint = runtime.and_then(crate::ConfiguredRuntime::entity_endpoint);
         let route = runtime
             .map(|runtime| {
@@ -84,8 +92,7 @@ impl Gateway {
                     .to_string()
             })
             .unwrap_or_default();
-        self.identity.set_route(endpoint, route)?;
-        self.set_perception_runtime(runtime)
+        Ok(self.identity.set_route(endpoint, route)?)
     }
 
     /// Bind the managed Perception routes for authorized REL and active PHY work.
@@ -226,6 +233,43 @@ impl Gateway {
                 kind,
                 writable,
                 shared_phy,
+                mounted: true,
+            },
+        );
+        Ok(id)
+    }
+
+    pub(crate) fn mount_protected_rel(
+        &self,
+        path: &Path,
+        owner: reliquary_owner_session::ProtectedOwner,
+        key: &reliquary_owner_session::ProtectionKey,
+    ) -> Result<OwnerId, ProductError> {
+        let mut mounted = self.mounted.lock().map_err(|_| {
+            ProductError::new(
+                ProductErrorKind::Unavailable,
+                "mounted owner registry is unavailable",
+            )
+        })?;
+        let id: OwnerId = OwnerId::from_bytes(owner.owner_id);
+        if let Some(record) = mounted.get(&id).filter(|record| record.mounted) {
+            if record.path != path || record.kind != OwnerKind::Rel {
+                return Err(ProductError::new(
+                    ProductErrorKind::Conflict,
+                    "owner has a different active mount",
+                ));
+            }
+            return Ok(id);
+        }
+        let prepared = runtime::Gateway::prepare_protected_rel_mount(path, owner, key)?;
+        self.inner.install_owner_mount(prepared)?;
+        mounted.insert(
+            id,
+            MountedOwnerRecord {
+                path: path.to_path_buf(),
+                kind: OwnerKind::Rel,
+                writable: true,
+                shared_phy: false,
                 mounted: true,
             },
         );

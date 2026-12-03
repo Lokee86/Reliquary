@@ -30,6 +30,8 @@ Perception binds the configured general, native decision and embedding choices t
 
 Credentials and their protected configuration are managed by Switchboard's protected-config boundary. Secret-bearing credential values are redacted from Debug output and protected key lifecycle is isolated from ordinary route data. Credentials are mutable configuration state, not part of REL/PHY owner files. Do not log or expose secrets through product objects, errors, or diagnostics.
 
+The governance service shares Switchboard's native platform credential backend. Profile wrapping keys have a separate credential namespace keyed by profile and wrapping generation. The service owns provision, rotation and recovery. [Protected REL key custody](storage.md#protected-rel-key-custody)
+
 ## Failure and recovery
 
 Invalid/reserved keys, missing route adapters, failed authentication/device flow, endpoint status failures, invalid responses, and backpressure are explicit errors. Failure to resolve the configured adapter does not silently substitute an unrelated provider. Configuration reopening reconstructs typed route and credential state; a missing protected key or invalid credential state must be surfaced as an error rather than repaired by an endpoint consumer.

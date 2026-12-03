@@ -431,6 +431,17 @@ impl RelSession {
         Ok(read(&session))
     }
 
+    pub fn with_protected_scoped_read<T>(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+        read: impl FnOnce(&Self) -> T,
+    ) -> Result<T, OwnerSessionError> {
+        let (_lease, session, _) =
+            super::checkpoint::open_protected(path.as_ref(), false, owner, key)?;
+        Ok(read(&session))
+    }
+
     pub(super) fn bind_checkpoint_reader(
         &mut self,
         container: &Container,

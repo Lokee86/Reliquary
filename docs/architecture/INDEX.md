@@ -14,6 +14,7 @@ Navigate the current Reliquary architecture by responsibility. These pages descr
 - [Application workflows](application.md) — cross-owner product workflows and publication coordination.
 - [Semantic processing](semantic-processing.md) — bounded semantic proposals and derived decisions.
 - [Gateway and host lifecycle](gateway.md) — mounted owners, principal-scoped Instances, queues, host contracts, and recovery.
+- [Profile governance](governance.md) — shared policy, identity and owner registrations, delegated roles, and publication fencing.
 - [Switchboard](switchboard.md) — runtime configuration, protected credentials, and provider routing.
 
 ## Related implementation contracts
@@ -30,6 +31,7 @@ Navigate the current Reliquary architecture by responsibility. These pages descr
 
 - [application.md](application.md) - Application documentation.
 - [gateway.md](gateway.md) - Gateway documentation.
+- [governance.md](governance.md) - Governance documentation.
 - [maintainer-map.md](maintainer-map.md) - Maintainer Map documentation.
 - [owner-session.md](owner-session.md) - Owner Session documentation.
 - [semantic-processing.md](semantic-processing.md) - Semantic Processing documentation.

@@ -257,7 +257,9 @@ impl EntityStages<'_> {
                 writer.validate_live_processing()?;
             }
             self.instance.authorize_routed_owners(self.source, target)?;
-            Ok(self.instance.with_entity_phy_writer(target, phy)??)
+            Ok(self
+                .instance
+                .with_entity_phy_writer_in_fence(target, phy)??)
         })?
     }
 }

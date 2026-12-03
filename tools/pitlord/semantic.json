@@ -6,6 +6,7 @@
       "type": "forbid_dependency",
       "message": "Foundation and semantic-service areas must not depend on Application or Gateway in any Cargo dependency category; place cross-owner integration tests at higher layers.",
       "from_areas": [
+        "governance",
         "container",
         "switchboard",
         "chronos",
@@ -55,6 +56,7 @@
         "cli"
       ],
       "to_areas": [
+        "governance",
         "container",
         "switchboard",
         "chronos",

@@ -111,6 +111,22 @@ impl Instance {
         Ok(destination)
     }
 
+    /// Inspect an already accepted copied receipt for the trusted service's exact namespace.
+    pub fn accepted_copied_import(
+        &self,
+        owner: OwnerId,
+        import_id: Option<&str>,
+        namespace: &str,
+    ) -> Result<Option<(String, Option<OwnerId>, bool)>, GatewayError> {
+        let receipt = self.with_reliquary(owner, |rel| {
+            rel.accepted_copied_import(import_id, namespace)
+        })??;
+        if let Some((_, Some(phy), _)) = &receipt {
+            self.authorize_ego_phy(OwnerId::from_bytes(*phy))?;
+        }
+        Ok(receipt.map(|(id, phy, complete)| (id, phy.map(OwnerId::from_bytes), complete)))
+    }
+
     pub fn stage_native_import(
         &self,
         owner: OwnerId,

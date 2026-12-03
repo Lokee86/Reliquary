@@ -19,6 +19,7 @@ Supported Reliquary 2.1 operator CLI
 USAGE:
     reliquary rel <COMMAND> [OPTIONS]
     reliquary phy <COMMAND> [OPTIONS]
+    reliquary governance <CONFIG> <COMMAND> [OPTIONS]
     reliquary [--config <FILE>] config show
     reliquary [--config <FILE>] config verify [--online [--route <ROUTE>]]
     reliquary [--config <FILE>] config credential <list|add-api-key|login-codex|refresh-codex|remove>
@@ -129,6 +130,9 @@ fn run(args: Vec<String>, input: impl BufRead) -> Result<Value, ProductError> {
     if family == Some("config") {
         return config_command::run(&args[1..], input);
     }
+    if family == Some("governance") {
+        return governance_command::run(&args[1..]);
+    }
     if family == Some("phy") {
         return run_phy(&args[1..]);
     }
@@ -221,6 +225,7 @@ mod commands;
 mod config_command;
 mod context_source;
 mod conversation;
+mod governance_command;
 mod import_command;
 mod inspection;
 mod interaction_input;

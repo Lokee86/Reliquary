@@ -28,6 +28,8 @@ reliquary phy verify private.phy
 
 Each create command requires a new path and returns the owner kind, fresh identity and current metadata. New RELs report `unspecified`. Existing REL 2.1 files can be opened directly. Their stored scope and original owner ID appear in `info` and `verify`. If verification reports wrong format or corruption, preserve the file and consult the configured recovery or backup procedures.
 
+Use the local profile service for protected REL access. Run the client and service under the same operating-system account. On Unix, give the account exclusive access to the profile directory. On Windows, use the same desktop session and elevation level. [Local service transport](architecture/governance.md#local-service-transport)
+
 ## Configure providers
 
 Start with a standard local config and routes, then add protected credentials and verify:
