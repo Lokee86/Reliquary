@@ -245,7 +245,7 @@ impl Gateway {
         owner: reliquary_owner_session::ProtectedOwner,
         key: &reliquary_owner_session::ProtectionKey,
     ) -> Result<OwnerId, ProductError> {
-        let mut mounted = self.mounted.lock().map_err(|_| {
+        let mounted = self.mounted.lock().map_err(|_| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
                 "mounted owner registry is unavailable",
@@ -261,7 +261,16 @@ impl Gateway {
             }
             return Ok(id);
         }
+        // The service serializes mount changes. Keep the registry available
+        // to other owners while opening and verifying this protected file.
+        drop(mounted);
         let prepared = runtime::Gateway::prepare_protected_rel_mount(path, owner, key)?;
+        let mut mounted = self.mounted.lock().map_err(|_| {
+            ProductError::new(
+                ProductErrorKind::Unavailable,
+                "mounted owner registry is unavailable",
+            )
+        })?;
         self.inner.install_owner_mount(prepared)?;
         mounted.insert(
             id,

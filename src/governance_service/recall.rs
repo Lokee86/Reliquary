@@ -146,30 +146,15 @@ impl GovernedService {
         )?;
         let mut hits = Vec::with_capacity(found.hits.len());
         for hit in found.hits {
-            let rows = instance.read_hermes_archive_range(
-                target.owner,
-                &hit.conversation_id,
-                &hit.start_node_id,
-                &hit.end_node_id,
-                found.source_archive_version,
-            )?;
-            let copied = rows.and_then(|rows| {
-                let source = &rows.first()?.source;
-                if source.profile_id != expected_profile
-                    || rows
-                        .iter()
-                        .any(|row| row.source.session_id != source.session_id)
-                {
-                    return None;
-                }
-                let mut text = rows
-                    .iter()
-                    .map(|row| row.archive.content.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                text.truncate(text.floor_char_boundary(text.len().min(2000)));
-                Some(serde_json::json!({"session_id": source.session_id, "text": text}))
-            });
+            let copied = instance
+                .inner
+                .read_hermes_archive_excerpt(
+                    target.owner.into(),
+                    hit.fragment_id,
+                    found.source_archive_version,
+                )?
+                .filter(|(source, _)| source.profile_id == expected_profile)
+                .map(|(source, text)| serde_json::json!({"session_id": source.session_id, "text": text}));
             hits.push(serde_json::json!({
                 "fragment_id": hit.fragment_id,
                 "conversation_id": hit.conversation_id,

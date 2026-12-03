@@ -123,6 +123,12 @@ The limit still applies to the typed projection. Exact reopen also reads the com
 
 Full replay on the same copy spent 1.51–1.53 s of 4.98 s verifying the Graph prefix, which includes 2,256 historical Dream Frontiers. Their carriers account for 300,246,766 bytes of the REL. In a separate diagnostic sample, decoding those Frontier JSON records took 1.112 s of the 1.480 s Graph prefix phase. Embedded Begin decoding and population construction took 0.042 s. The diagnostic ran alongside compile checks, completed in 5.018 s, and reproduced the owner's hash and restored cuts.
 
+## Archive preparation review
+
+A Windows review compared optimized builds based on Core `9c07d3d4` on the same disposable 28-day REL with its Archive fragment definitions already accepted. Preparing Archive vector input took 79.03 s before the change and 24.41 s after it. Both builds reported the same Archive cut and source counts. The fragment IDs and redacted text awaiting embeddings produced the same digest. The prepared REL's SHA-256 agreed before and after the comparison. This was one matched pair on a machine with a concurrent build and measured local preparation only.
+
+The change removes the combined redaction prepass and reuses verified pages when reading adjacent rows in the same packed matrix. Reopen also uses the row reader when checking accepted Archive vectors. The updated probe successfully restored verified checkpoints on disposable copies of the 28-day, Space Rocks and synthetic year RELs. Publication of a changed generation rechecks the source cut and assembles the full packed matrix. The matched timing covers input preparation only.
+
 ## Recovery and focused tests
 
 The owner-session checkpoint test crosses a signed standalone reservation and a grouped Memory correction. It compares the exact historical proof with full admission, exercises a vector row spanning two verified pages, checks an interrupted checkpoint staging operation and a damaged page, rejects a same-owner copy's checkpoint, and refuses a torn tail. Container tests also exercise equal-length prefix changes, timestamp continuity, and explicit tail repair. Archive and Memory tests cover digest-checked ranges, detached reads, and grouped payload retry.

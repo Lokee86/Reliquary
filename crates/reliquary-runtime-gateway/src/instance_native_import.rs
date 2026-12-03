@@ -6,9 +6,10 @@ use crate::{
     live_status::work_failure,
 };
 use reliquary_application::native_import_source::{
-    HermesCopiedSourceTurn, HermesCopyScope, HermesCopySourceChange, HermesCopySourceChangeReceipt,
-    NativeImportPlan, NativeImportStageError, NativeImportStageResult, NativeImportStatus,
-    apply_hermes_copy_source_change, native_import_status, read_hermes_archive_range,
+    HermesCopiedSource, HermesCopiedSourceTurn, HermesCopyScope, HermesCopySourceChange,
+    HermesCopySourceChangeReceipt, NativeImportPlan, NativeImportStageError,
+    NativeImportStageResult, NativeImportStatus, apply_hermes_copy_source_change,
+    native_import_status, read_hermes_archive_excerpt, read_hermes_archive_range,
     read_hermes_copy_active_message_uids, read_hermes_copy_source, tombstone_hermes_copy,
 };
 use reliquary_owner_session::{MemoryRetentionBinding, MemoryRetentionStatus};
@@ -191,6 +192,29 @@ impl Instance {
                     conversation_id,
                     start_node_id,
                     end_node_id,
+                    source_archive_version,
+                    self.principal(),
+                ),
+                session.archive_source_removal_version(),
+            )
+        })?;
+        self.recheck_archive_removal_version(owner, &mount, removal_version)?;
+        Ok(result?)
+    }
+
+    pub fn read_hermes_archive_excerpt(
+        &self,
+        owner: OwnerId,
+        fragment: [u8; 32],
+        source_archive_version: u64,
+    ) -> Result<Option<(HermesCopiedSource, String)>, GatewayError> {
+        self.authorize_rel_access(owner)?;
+        let mount = RelMount::capture(self, owner)?;
+        let (result, removal_version) = self.with_reliquary(owner, |session| {
+            (
+                read_hermes_archive_excerpt(
+                    session,
+                    fragment,
                     source_archive_version,
                     self.principal(),
                 ),
