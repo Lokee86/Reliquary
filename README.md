@@ -4,24 +4,25 @@ Reliquary lets AI assistants recall past conversations, decisions, and preferenc
 
 ## Quickstart
 
-Build the standalone CLI from the repository root with a Rust toolchain that supports edition 2024. You'll save a Memory to a file and find it from a new process, entirely offline after the build.
+Connect Reliquary to a workspace you want to keep using.
+
+- **Hermes** — Install the plugin and connect your profile in **Setup**. Use **Sources → Import Existing Sessions** to bring over a conversation, or let the plugin capture eligible new chats as you work. [Hermes setup](https://github.com/Lokee86/reliquary-hermes#overview-and-installation)
+- **Mercury** — Select Reliquary for your profile, configure its model routes, and start a chat in your project. Mercury captures eligible new chats in the project's memory file. [Mercury setup](https://github.com/itsflownium/mercury-hermes-rust-rewrite/blob/main/crates/gateway/README.md#reliquary-enrollment-and-capture)
+
+Once that history has been processed, open another chat in the same workspace and pick up a real decision or task from the earlier conversation.
+
+### Standalone CLI
+
+Build the CLI from the repository root with a Rust toolchain that supports edition 2024.
 
 ```powershell
 cargo build --manifest-path cli/Cargo.toml --locked
 ```
 
-The executable is in `cli/target/debug` by default. Add that directory to your PATH or use the executable's full path. Run these commands in a directory where `demo.rel` is a new filename.
+The executable is in `cli/target/debug` by default. Add that directory to your PATH or use the executable's full path.
 
-```text
-reliquary rel create demo.rel
-reliquary rel memory add demo.rel --title "Release checklist" --content "Use the amber checklist for releases." --category fact --type project
-reliquary rel search demo.rel --query "amber checklist" --mode lexical
-reliquary rel verify demo.rel
-```
-
-The search finds “Use the amber checklist for releases.” in `result.memories`.
-
-To use Reliquary inside an assistant, see the integration for your host. [Hermes setup](https://github.com/Lokee86/reliquary-hermes#overview-and-installation) · [Mercury](https://github.com/itsflownium/mercury-hermes-rust-rewrite)
+- **Already have a REL?** Search it for something you want to pick up again and follow a result back to its source. [Search and inspect](docs/operator-workflow.md#search-and-inspect)
+- **Bringing history from ChatGPT?** Create a REL for the work, configure your models, and import a date range from your conversation export. Once processing finishes, search that history. [Create an owner](docs/operator-workflow.md#create-and-check-owners) · [Configure providers](docs/operator-workflow.md#configure-providers) · [Import and process](docs/operator-workflow.md#import-and-process-a-source)
 
 ## Glossary
 
