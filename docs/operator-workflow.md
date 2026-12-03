@@ -12,10 +12,18 @@ The CLI is a local trusted host that opens owner paths and requests only the acc
 
 ## Prerequisites
 
-- Build `reliquary` with `cargo build --manifest-path cli/Cargo.toml --locked`.
+- Unpack the standalone release archive for your platform or build `reliquary` with `cargo build --manifest-path cli/Cargo.toml --locked`. [Releases](https://github.com/Lokee86/Reliquary/releases)
 - Choose protected paths for `.rel` and `.phy` owner files and back them up with the documented verified copy workflow.
 - For provider work, set up OS credential storage and route credentials in [configured runtime](configured-runtime.md). Run offline `config verify` before an import/process/query workflow.
 - Keep a durable copy of the import ID printed after staging; it identifies resumable processing state.
+
+## Connect a standalone MCP client
+
+Run `reliquary setup` in a terminal. Choose an existing REL or create a workspace and, for a plain workspace, choose optional private PHY and read-only parent REL files. Choose the tool access, then confirm the existing model config or enter the settings needed for recall or import. Setup prints the local stdio launch configuration as JSON. Paste the `reliquary` entry into your client's MCP server settings or copy its absolute `command` and `args` fields. [CLI options](reference/cli.md#standalone-setup-and-mcp)
+
+For a protected REL, enter its governing service configuration and scope ID. Run that service with its registered owners and model settings. The first tool call opens browser sign-in and reports that admission is pending. Retry after sign-in. The service owns the current policy and active registered PHY. [Standalone sign-in](architecture/governance.md#standalone-sign-in)
+
+Start with a workspace you already use. If you have a ChatGPT or normalized conversation export, setup can stage the range you choose and print the processing and resume commands for its saved import ID. An already populated REL can be queried directly. In a fresh workspace, use the tools on your next real project and save information you want to carry forward. Connecting the MCP client completes setup. Once the history is available, ask about one of your own decisions and open a returned citation. [Import and process](#import-and-process-a-source)
 
 ## Create and check owners
 

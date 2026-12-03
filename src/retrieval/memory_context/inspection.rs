@@ -3,10 +3,10 @@
 use super::{
     ActivePhyRecall, Binding, ConfiguredRuntime, ContextClaim, Instance, LiveStage,
     MemoryContextClock, MemoryContextFollowUp, MemoryContextTurn, OperationReference, OwnerId,
-    OwnerKind, ProductError, ProductErrorKind, RelDependencyScope, new_reference, stale,
+    ProductError, ProductErrorKind, RelDependencyScope, new_reference, stale,
     validate_text, with_operation_reference,
 };
-use crate::ObservationCitation;
+use crate::{ObservationCitation, OwnerKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;

@@ -120,6 +120,12 @@ Governed turns use the same Context controller through their profile service. Th
 
 A governed delivery operation retains its `stable_id` and `payload_digest`. The profile service seals its payload for host storage. Keep that payload opaque and return the operation unchanged when reconciling a confirmed delivery. [Governed memory context](architecture/governance.md#governed-memory-context)
 
+### Standalone tool operations
+
+`Instance::begin_context_inspection` runs Context over an admitted primary REL, optional active PHY and mounted parents. It returns structured claims, gaps and owner-qualified source references. A caller can resolve a known `ContextSourceReference` directly using the same range, revision and source-visibility checks that protect hosted evidence. Previous packages can supply validated references for a later inspection. Inspection responses carry no confirmed-use receipt. [Context inspection](../src/retrieval/memory_context/inspection.rs)
+
+`StandaloneOperation` shares inspection, open-scope exact reads, direct Memory saves and Pin controls between the local CLI and governing service. The caller selects scope through admission. Tool inputs identify the authorized owner and source, and the service checks current policy before disclosure or publication. `Instance::save_timed_memory_at_cut` writes a REL or active PHY Memory through the checked owner writer. The first successful request sets the original time and an exact replay uses that time from the original mutation record. [CLI transport](reference/cli.md#standalone-setup-and-mcp) · [Governed access](architecture/governance.md)
+
 ## Checked user-origin Memory mutations
 
 These mutations require a mounted REL `Instance` with `ManageRel`. The caller first obtains an `InspectionCut`; a cut binds the owner and history generation plus the current Archive, Memory, Perception, Relationship, Graph, and Community versions. A new request must match the current cut at publication. Request identity is derived from the operation, authenticated principal, and caller request ID; its receipt is recorded in the specific owner history. Exact retries replay where the operation supports replay. Reusing an ID with changed evidence or a stale cut is rejected according to that operation's contract.

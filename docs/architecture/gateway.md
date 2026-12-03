@@ -77,6 +77,8 @@ Ego's managed worker uses the PHY owner lease. It resumes a destination-specific
 
 ## External host contracts
 
+Standalone MCP uses the authorized Context inspection and exact evidence paths alongside the hosted delivery controller. Local mounts use the ordinary owner grants. Protected mounts use the governing service, with a fresh policy check at result publication and at each requested mutation. Standalone Memory writes use the checked owner publication path for the selected REL or active PHY. [Standalone tool operations](../public-product-api.md#standalone-tool-operations)
+
 The public `TrustedHostAdapter` contract supplies configured capabilities, authenticated `connect`, declared per-capability queue guarantees, reconciliation, stable-id handoff/status/cancel, and optional confirmed memory delivery/status. `HostQueueGuarantees::complete` requires durable acceptance, stable submission IDs, linearizable cancel/dequeue, queryable operation status, and idempotent handoff before Gateway treats the capability as executable. Host-reported capability declarations are not proof that an adapter honors them; production host conformance requires independent integration verification.
 
 Typed retrieval delivery distinguishes a newly completed exact operation from a replay. Observation-only delivery confirms consumption through the trusted host and advances the turn frontier without a Memory-use receipt. Mixed delivery records the selected Memory use once through the REL writer and retains the selected Observations in the same turn frontier.

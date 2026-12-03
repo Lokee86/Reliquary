@@ -36,6 +36,8 @@ The public Root crate reexports the endpoint traits and errors, `HostedInference
 
 ## Create and validate configuration
 
+`reliquary setup` can open a selected CVCFG or configure a new General and Embedding route for standalone recall. For import through `ready`, it can configure the explicit Entity Resolution slot with the selected General model and credential. The MCP launch uses the selected file and preserves the no-model mode when the path is omitted. For protected owners, the running governing service supplies its configured routes. [Standalone setup](operator-workflow.md#connect-a-standalone-mcp-client)
+
 Prerequisites: a writable config location and a supported OS credential service. For the standard local profile, `ReliquaryConfig::new(path)` prepares product defaults and route definitions in memory; it creates no credential objects, API keys or OAuth tokens until a credential is added and saved.
 
 ```text

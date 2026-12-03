@@ -2,17 +2,16 @@ name: Standalone Reliquary release
 
 on:
   workflow_dispatch:
-    inputs:
-      governance_revision:
-        description: Full governance landing commit SHA (required until pinned as a repository variable)
-        required: true
-        type: string
   push:
     tags:
       - "v*"
 
 permissions:
   contents: read
+
+env:
+  # Replace this value with the recorded integration commit after it lands in Core main.
+  GOVERNANCE_LANDING_REVISION: pending
 
 jobs:
   governance-gate:
@@ -29,28 +28,22 @@ jobs:
           fetch-depth: 0
       - name: Verify governance landing before any build
         id: gate
-        env:
-          INPUT_REVISION: ${{ inputs.governance_revision }}
-          # After landing, pin this repository variable to the recorded 40-character commit SHA.
-          PINNED_REVISION: ${{ vars.RELIQUARY_GOVERNANCE_REVISION }}
-          EVENT_NAME: ${{ github.event_name }}
         shell: bash
         run: |
           set -euo pipefail
           candidate="$(git rev-parse HEAD^{commit})"
-          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            revision="$INPUT_REVISION"
-          else
-            revision="$PINNED_REVISION"
-          fi
-          [[ "$revision" =~ ^[0-9a-fA-F]{40}$ ]] || { echo "A full governance landing SHA is required." >&2; exit 1; }
-          revision="$(git rev-parse "$revision^{commit}")"
           git remote add core-main https://github.com/Lokee86/Reliquary.git
           git fetch --no-tags core-main +refs/heads/main:refs/remotes/core-main/main
+          revision="$GOVERNANCE_LANDING_REVISION"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Record the governance landing SHA before building." >&2; exit 1; }
+          test "$(git rev-parse "$revision^{commit}")" = "$revision"
+          git cat-file -e "$revision":src/governance_service.rs
+          git cat-file -e "$revision":cli/src/governance_command.rs
+          git cat-file -e "$revision":docs/acceptance/governance-acceptance-2026-12-02.md
           git merge-base --is-ancestor "$revision" refs/remotes/core-main/main || { echo "Governance revision is not in Core main ancestry." >&2; exit 1; }
           git merge-base --is-ancestor "$revision" "$candidate" || { echo "Selected build checkout does not contain governance revision." >&2; exit 1; }
           version="${GITHUB_REF_NAME}"
-          if [[ "$EVENT_NAME" == "workflow_dispatch" && ! "$version" =~ ^v[0-9] ]]; then
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             version="manual-${GITHUB_SHA::12}"
           fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
@@ -79,6 +72,8 @@ jobs:
             target: aarch64-apple-darwin
             ext: ""
     runs-on: ${{ matrix.runner }}
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/standalone-release
     permissions:
       contents: read
       id-token: write
@@ -101,9 +96,14 @@ jobs:
           git merge-base --is-ancestor "$GOVERNANCE_REVISION" refs/remotes/core-main/main
           git merge-base --is-ancestor "$GOVERNANCE_REVISION" HEAD
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
         with:
+          toolchain: 1.100.0
           targets: ${{ matrix.target }}
+      - name: Set up packaging Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Set macOS deployment target
         if: startsWith(matrix.target, 'aarch64-apple') || startsWith(matrix.target, 'x86_64-apple')
         shell: bash
@@ -120,7 +120,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.governance-gate.outputs.version }}
           SOURCE_REVISION: ${{ needs.governance-gate.outputs.candidate }}
           GOVERNANCE_REVISION: ${{ needs.governance-gate.outputs.revision }}
-        run: python scripts/standalone_release.py package --binary "target/$TARGET/release/reliquary$BINARY_EXT" --target "$TARGET" --version "$RELEASE_VERSION" --revision "$SOURCE_REVISION" --governance-revision "$GOVERNANCE_REVISION" --output-dir dist
+        run: python scripts/standalone_release.py package --binary "$CARGO_TARGET_DIR/$TARGET/release/reliquary$BINARY_EXT" --target "$TARGET" --version "$RELEASE_VERSION" --revision "$SOURCE_REVISION" --governance-revision "$GOVERNANCE_REVISION" --output-dir dist
       - name: Attest release archive
         uses: actions/attest-build-provenance@v2
         with:

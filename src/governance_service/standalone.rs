@@ -18,8 +18,8 @@ impl GovernedService {
                 (scope.requests, scope.grants)
             }
             Exact { kind, reference } => {
-                let permissions = if reference.owner() == session.phy() {
-                    &[Permission::Browse][..]
+                let permissions: &[Permission] = if reference.owner() == session.phy() {
+                    &[Permission::Browse]
                 } else {
                     match kind {
                         MemoryContextFollowUp::Memory => &[Permission::ReadMemory],

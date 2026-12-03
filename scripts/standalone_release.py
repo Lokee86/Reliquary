@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import json
 from pathlib import Path
@@ -18,10 +19,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def run(command: list[str], *, timeout: int = 90, stdin: str | None = None) -> str:
+def run(command: list[str], *, timeout: int = 90) -> str:
     result = subprocess.run(
         command,
-        input=stdin,
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -46,52 +46,70 @@ def json_object(output: str, label: str) -> dict:
     return value
 
 
-def smoke(binary: Path, stage: Path) -> None:
+def smoke(binary: Path, stage: Path, package_version: str) -> None:
     binary = binary.resolve()
-    version = run([str(binary), "--version"]).strip()
-    if not version.startswith("reliquary "):
-        raise RuntimeError(f"Unexpected version output: {version!r}")
+    version = json_object(run([str(binary), "--version"]), "reliquary --version")
+    if version.get("name") != "reliquary" or not isinstance(version.get("version"), str):
+        raise RuntimeError("Unexpected Reliquary version output")
+    if not package_version.startswith("manual-") and package_version != f"v{version['version']}":
+        raise RuntimeError("Release tag and binary version differ")
 
     owner = stage / "smoke-owner.rel"
     json_object(run([str(binary), "rel", "create", str(owner)]), "rel create")
     if not owner.is_file():
         raise RuntimeError("rel create reported success without creating the REL")
     json_object(run([str(binary), "rel", "info", str(owner)]), "rel info")
+    asyncio.run(smoke_mcp(binary, owner, version["version"]))
 
-    request = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": "2025-03-26",
+async def smoke_mcp(binary: Path, owner: Path, version: str) -> None:
+    child = await asyncio.create_subprocess_exec(
+        str(binary), "mcp", "--rel", str(owner), "--read-only",
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+    )
+
+    async def send(method: str, request_id: int | None = None, params: dict | None = None) -> None:
+        message = {"jsonrpc": "2.0", "method": method}
+        if request_id is not None:
+            message["id"] = request_id
+        if params is not None:
+            message["params"] = params
+        child.stdin.write((json.dumps(message) + "\n").encode())
+        await child.stdin.drain()
+
+    async def receive(request_id: int) -> dict:
+        async with asyncio.timeout(15):
+            while line := await child.stdout.readline():
+                response = json_object(line.decode(), "MCP stdout")
+                if response.get("id") == request_id:
+                    if isinstance(response.get("result"), dict):
+                        return response["result"]
+                    raise RuntimeError(f"MCP request {request_id} failed")
+        raise RuntimeError(f"MCP closed before response {request_id}")
+
+    try:
+        await send("initialize", 1, {
+            "protocolVersion": "2025-06-18",
             "capabilities": {},
             "clientInfo": {"name": "reliquary-packaging-smoke", "version": "1"},
-        },
-    }
-    list_tools = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}
-    messages = json.dumps(request) + "\n" + json.dumps(
-        {"jsonrpc": "2.0", "method": "notifications/initialized"}
-    ) + "\n" + json.dumps(list_tools) + "\n"
-    output = run(
-        [str(binary), "mcp", "--rel", str(owner), "--read-only"],
-        timeout=30,
-        stdin=messages,
-    )
-    responses = []
-    for line in output.splitlines():
+        })
+        initial = await receive(1)
+        if initial.get("serverInfo", {}).get("version") != version:
+            raise RuntimeError("MCP and CLI versions differ")
+        await send("notifications/initialized")
+        await send("tools/list", 2, {})
+        tools = (await receive(2)).get("tools", [])
+        expected = {"memory_context_retrieval", "archive_read", "echo_read", "memory_read",
+                    "memory_traverse", "create_memory", "lookup_anchors",
+                    "pin_anchor", "modify_anchor", "delete_anchor"}
+        if {tool.get("name") for tool in tools} != expected:
+            raise RuntimeError("MCP tool list differs from the standalone contract")
+    finally:
+        child.stdin.close()
         try:
-            item = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"MCP stdout included a non-JSON line: {line!r}") from exc
-        if isinstance(item, dict) and "id" in item:
-            responses.append(item)
-    by_id = {item.get("id"): item for item in responses}
-    for request_id in (1, 2):
-        if request_id not in by_id or "error" in by_id[request_id]:
-            raise RuntimeError(f"MCP request {request_id} failed: {by_id.get(request_id)!r}")
-    tools = by_id[2].get("result", {}).get("tools")
-    if not isinstance(tools, list):
-        raise RuntimeError("MCP tools/list returned no tools array")
+            await asyncio.wait_for(child.wait(), timeout=10)
+        except TimeoutError:
+            child.kill()
+            await child.wait()
 
 
 def package(args: argparse.Namespace) -> None:
@@ -104,7 +122,7 @@ def package(args: argparse.Namespace) -> None:
     stem = f"reliquary-{args.version}-{args.target}"
     archive = output / f"{stem}{suffix}"
 
-    with tempfile.TemporaryDirectory(prefix="reliquary-release-") as temporary:
+    with tempfile.TemporaryDirectory(dir=output, prefix="reliquary-release-") as temporary:
         stage = Path(temporary) / "reliquary"
         stage.mkdir()
         executable = "reliquary.exe" if "windows" in args.target else "reliquary"
@@ -112,19 +130,21 @@ def package(args: argparse.Namespace) -> None:
         shutil.copy2(binary, staged_binary)
         if "windows" not in args.target:
             staged_binary.chmod(staged_binary.stat().st_mode | 0o111)
-        shutil.copy2(ROOT / "README.md", stage / "QUICKSTART.md")
         shutil.copy2(ROOT / "LICENSE", stage / "LICENSE")
-        source_archive = stage / f"reliquary-{args.revision}-source.tar.gz"
-        run(
-            [
-                "git", "-C", str(ROOT), "archive", "--format=tar.gz",
-                "--output", str(source_archive), args.revision,
-            ]
+        (stage / "QUICKSTART.md").write_text(
+            "# Standalone Reliquary\n\n"
+            "Run `reliquary setup` using the executable in this folder. "
+            "Choose an existing REL or create a workspace for your next project. "
+            "Setup prints the configuration for your MCP client.\n\n"
+            f"[Standalone operator guide](https://github.com/Lokee86/Reliquary/blob/{args.revision}/docs/operator-workflow.md#connect-a-standalone-mcp-client)\n",
+            encoding="utf-8",
         )
         (stage / "BUILD.txt").write_text(
             f"version={args.version}\ntarget={args.target}\n"
             f"source_revision={args.revision}\n"
-            f"governance_revision={args.governance_revision}\n",
+            f"source=https://github.com/Lokee86/Reliquary/archive/{args.revision}.tar.gz\n"
+            f"governance_revision={args.governance_revision}\n"
+            f"toolchain={run(['rustc', '--version']).strip()}\n",
             encoding="utf-8",
         )
         if suffix == ".zip":
@@ -136,15 +156,15 @@ def package(args: argparse.Namespace) -> None:
                 for path in sorted(stage.iterdir()):
                     package_file.add(path, arcname=f"reliquary/{path.name}")
 
-    with tempfile.TemporaryDirectory(prefix="reliquary-unpacked-") as temporary:
+    with tempfile.TemporaryDirectory(dir=output, prefix="reliquary-unpacked-") as temporary:
         unpacked = Path(temporary)
         if suffix == ".zip":
             with zipfile.ZipFile(archive) as package_file:
                 package_file.extractall(unpacked)
         else:
             with tarfile.open(archive, "r:gz") as package_file:
-                package_file.extractall(unpacked)
-        smoke(unpacked / "reliquary" / executable, unpacked / "reliquary")
+                package_file.extractall(unpacked, filter="data")
+        smoke(unpacked / "reliquary" / executable, unpacked / "reliquary", args.version)
 
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (output / f"{archive.name}.sha256").write_text(
