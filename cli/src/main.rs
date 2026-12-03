@@ -17,6 +17,9 @@ const HELP: &str = r#"
 Supported Reliquary 2.1 operator CLI
 
 USAGE:
+    reliquary setup [--config <FILE>]
+    reliquary mcp --rel <PATH> [--phy <PATH>] [--config <FILE>] [--mount-rel <PATH>]... [--read-only]
+    reliquary mcp --rel <PROTECTED_PATH> --governance-config <FILE> --scope <ID> [--read-only]
     reliquary rel <COMMAND> [OPTIONS]
     reliquary phy <COMMAND> [OPTIONS]
     reliquary governance <CONFIG> <COMMAND> [OPTIONS]
@@ -89,6 +92,15 @@ fn main() -> ExitCode {
         print!("reliquary {}{HELP}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    if args.first().is_some_and(|argument| argument == "mcp") {
+        return match mcp::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("{}", json!({"error":error_json(&error)}));
+                ExitCode::FAILURE
+            }
+        };
+    }
     match run_cli(args, io::stdin().lock(), io::stdout().lock()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
@@ -127,6 +139,9 @@ fn run(args: Vec<String>, input: impl BufRead) -> Result<Value, ProductError> {
         return Ok(json!({"name":"reliquary","version":env!("CARGO_PKG_VERSION")}));
     }
     let family = args.first().map(String::as_str);
+    if family == Some("setup") {
+        return setup::run(&args[1..], input);
+    }
     if family == Some("config") {
         return config_command::run(&args[1..], input);
     }
@@ -231,12 +246,14 @@ mod inspection;
 mod interaction_input;
 mod interruption;
 mod local_host;
+mod mcp;
 mod operational;
 #[cfg(test)]
 mod operational_tests;
 mod rel_dependencies;
 mod retrieval_command;
 mod semantic_inspection;
+mod setup;
 use commands::{create, history, info, prune, reclaim, reconcile, repair, rewrite};
 #[path = "parse.rs"]
 mod parse;

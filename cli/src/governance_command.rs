@@ -3,7 +3,7 @@
 use super::*;
 use reliquary_memory::{
     CompanionOAuthLoopback, ConfiguredRuntime, GovernanceProfileId, GovernanceScopeId,
-    GovernedClient, GovernedDaemon, GovernedRelOperation, GovernedRelTarget, GovernedService,
+    GovernedClient, GovernedClientSession, GovernedDaemon, GovernedRelOperation, GovernedRelTarget, GovernedService,
     HostHandoffKey, OwnerId,
 };
 use std::{collections::BTreeMap, path::PathBuf};
@@ -221,6 +221,24 @@ fn inspect(
     scope: &str,
     operation: GovernedRelOperation,
 ) -> Result<Value, ProductError> {
+    let (client, target) = validate_target(config, file, scope)?;
+    let session = sign_in(&client, open_login)?;
+    client.operate_rel(&session, target, operation)
+}
+
+pub(crate) fn target(
+    config: &Path,
+    file: &str,
+    scope: &str,
+) -> Result<(GovernedClient, GovernedRelTarget), ProductError> {
+    validate_target(&ServiceConfig::load(config)?, file, scope)
+}
+
+fn validate_target(
+    config: &ServiceConfig,
+    file: &str,
+    scope: &str,
+) -> Result<(GovernedClient, GovernedRelTarget), ProductError> {
     let header = Rel::protected_info(file)?.ok_or_else(|| invalid("expected a protected REL"))?;
     if header.governing_profile_id != config.profile_id.to_string() {
         return Err(invalid("REL and configured governing profile differ"));
@@ -229,27 +247,27 @@ fn inspect(
         .parse::<GovernanceScopeId>()
         .map_err(|_| invalid("invalid governance scope ID"))?;
     let client = GovernedClient::for_profile(&config.directory, config.profile_id)?;
+    Ok((client, GovernedRelTarget { scope, owner: header.owner_id }))
+}
+
+pub(crate) fn sign_in(
+    client: &GovernedClient,
+    open: impl FnOnce(&str) -> Result<(), ProductError>,
+) -> Result<GovernedClientSession, ProductError> {
     let callback = CompanionOAuthLoopback::bind()
         .map_err(|error| ProductError::new(ProductErrorKind::Unavailable, error.to_string()))?;
     let start = client.begin_standalone(callback.redirect_uri())?;
-    open_login(&start.authorization_url);
+    open(&start.authorization_url)?;
     let proof = callback
         .receive(&start)
         .map_err(|error| ProductError::new(ProductErrorKind::Unauthorized, error.to_string()))?;
-    let session = client.complete_standalone(start.request, proof)?;
-    client.operate_rel(
-        &session,
-        GovernedRelTarget {
-            scope,
-            owner: header.owner_id,
-        },
-        operation,
-    )
+    client.complete_standalone(start.request, proof)
 }
 
-fn open_login(url: &str) {
+fn open_login(url: &str) -> Result<(), ProductError> {
     eprintln!("Open this sign-in URL in your browser.");
     eprintln!("{url}");
+    Ok(())
 }
 
 fn recovery_secret(prompt: &str) -> Result<Zeroizing<String>, ProductError> {

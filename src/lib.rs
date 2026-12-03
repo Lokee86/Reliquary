@@ -19,6 +19,7 @@ mod owner;
 mod processing;
 mod processing_control;
 mod retrieval;
+mod standalone;
 
 pub use configuration::*;
 pub use reliquary_switchboard::{
@@ -74,6 +75,7 @@ pub use reliquary_governance::{ProfileId as GovernanceProfileId, ScopeId as Gove
 #[doc(hidden)]
 pub use reliquary_switchboard::test_support;
 pub use retrieval::*;
+pub use standalone::{StandaloneOperation, StandalonePinAdjustment, StandaloneScope};
 
 pub use reliquary_application::{
     ConversationInspection, MAX_MANAGEMENT_PAGE_BYTES, MAX_MANAGEMENT_PAGE_ITEMS, ManagedBranch,
