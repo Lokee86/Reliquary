@@ -26,7 +26,7 @@ For Community recompute, Gateway captures owned input under the REL read and rel
 
 An Entity identity comparison can start from automatic discovery or an explicitly selected pair. Root requires `ManageRel` on the recording REL and separate read access to the peer. Gateway rechecks both owner grants against the active Instance and captures both mounted sessions. Evaluation runs outside the owner locks. Before publication it rechecks credentials, mount identity, captured cuts and the expected predecessor; only the recording REL writer appends the receipt. Inspection also requires both read grants and classifies the selected receipt against the observed evidence.
 
-The service prepares a protected REL mount before taking the mounted-owner registry lock for installation. Reads of other owners can use the registry while the file is opening and verifying.
+Gateway prepares an encrypted REL mount before taking the registry lock for installation. A trusted local host can unlock a portable REL for a read or write lease. The service uses its custody key for a registered encrypted REL. Reads of other owners can use the registry during preparation.
 
 The identity worker admits pairs of mounted RELs only when one live Instance can manage a writable recording owner and read the other owner. It builds an in-memory index from pages of 32 Entities per owner and scans eight local index rows at a time. An index is reused for a particular mount and evidence cut. Changing either invalidates the index and subsequent work rechecks both versions. Eligible owner pairs take turns. Automatic publication prefers the lower owner ID when both directions are writable and checks both directions for an existing receipt under the same two owner locks. This also prevents a foreground comparison in the other direction from being duplicated by discovery.
 
@@ -48,7 +48,7 @@ Gateway stages a live copied-source PHY binding only through an Instance with op
 
 For a governed processing Instance, Root binds a profile publication callback before starting the existing worker. The callback holds the service write lock, checks current policy and executes the bounded writer operation. A routed publication shares one check across its REL and PHY writers. Provider calls and inference proposal preparation stay outside the profile fence. [Governed copied-source processing](governance.md#copied-source-processing)
 
-Governed terminal Memory prune prepares a verified encrypted candidate from the mounted lease. The service keeps the owner write lock across preparation and publishes the separate artifact only after a fresh Prune Memory check.
+Governed terminal Memory prune prepares a verified candidate in the source's protection mode from the mounted lease. The service keeps the owner write lock across preparation and publishes the separate artifact only after a fresh Prune Memory check.
 
 For a copied Hermes range, Gateway checks the authenticated REL grant and the copy's principal before reading source receipts, Archive rows and attached Echo. The read uses the requested Archive version and exact ancestry. The Root chat controller also checks the current inspection cut and records which references the host disclosed in the turn.
 
@@ -79,7 +79,7 @@ Ego's managed worker uses the PHY owner lease. It resumes a destination-specific
 
 ## External host contracts
 
-Standalone MCP uses the authorized Context inspection and exact evidence paths alongside the hosted delivery controller. Local mounts use the ordinary owner grants. Protected mounts use the governing service, with a fresh policy check at result publication and at each requested mutation. Standalone Memory writes use the checked owner publication path for the selected REL or active PHY. [Standalone tool operations](../public-product-api.md#standalone-tool-operations)
+Standalone MCP uses the authorized Context inspection and exact evidence paths alongside the hosted delivery controller. Local mounts use the ordinary owner grants, including for portable RELs. Governed mounts use the service, with a fresh policy check at result publication and at each requested mutation. Standalone Memory writes use the checked owner publication path for the selected REL or active PHY. [Standalone tool operations](../public-product-api.md#standalone-tool-operations)
 
 The public `TrustedHostAdapter` contract supplies configured capabilities, authenticated `connect`, declared per-capability queue guarantees, reconciliation, stable-id handoff/status/cancel, and optional confirmed memory delivery/status. `HostQueueGuarantees::complete` requires durable acceptance, stable submission IDs, linearizable cancel/dequeue, queryable operation status, and idempotent handoff before Gateway treats the capability as executable. Host-reported capability declarations are not proof that an adapter honors them; production host conformance requires independent integration verification.
 

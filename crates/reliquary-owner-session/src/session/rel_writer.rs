@@ -9,13 +9,13 @@ pub struct ProtectedCopyWitness {
     pub digest: [u8; 32],
 }
 
-/// Lease-bound plan for repairing one protected owner tail.
-pub struct PreparedProtectedTailRepair {
+/// Lease-bound plan for repairing one REL tail.
+pub struct PreparedRelTailRepair {
     container: Container,
     plan: reliquary_container::TailRepairPlan,
 }
 
-impl PreparedProtectedTailRepair {
+impl PreparedRelTailRepair {
     pub fn apply(mut self) -> Result<(), OwnerSessionError> {
         Ok(self.container.repair_incomplete_tail(self.plan)?)
     }
@@ -106,6 +106,17 @@ impl RelWriter {
         )?)
     }
 
+    pub fn create_passphrase_path(
+        path: impl AsRef<Path>,
+        protection: &PassphraseProtection,
+    ) -> Result<Self, OwnerSessionError> {
+        Self::initialize(Container::create_passphrase_rel(
+            path,
+            reliquary_container::ReliquaryScope::Unspecified,
+            protection,
+        )?)
+    }
+
     fn initialize(mut container: Container) -> Result<Self, OwnerSessionError> {
         super::create::initialize_owner(&mut container)?;
         let admission = GraphAdmission::for_replay(container.owner_id(), [], [], [], [], []);
@@ -180,11 +191,27 @@ impl RelWriter {
         path: impl AsRef<Path>,
         owner: ProtectedOwner,
         key: &ProtectionKey,
-    ) -> Result<Option<PreparedProtectedTailRepair>, OwnerSessionError> {
-        let mut container = Container::open_protected_for_repair(path, owner, key)?;
+    ) -> Result<Option<PreparedRelTailRepair>, OwnerSessionError> {
+        Self::prepare_tail_repair(Container::open_protected_for_repair(path, owner, key)?)
+    }
+
+    pub fn prepare_plain_tail_repair(
+        path: impl AsRef<Path>,
+        owner: [u8; 16],
+    ) -> Result<Option<PreparedRelTailRepair>, OwnerSessionError> {
+        let container = Container::open_for_repair(path, FileKind::Reliquary)?;
+        if container.owner_id() != owner {
+            return Err(ContainerError::WrongOwner.into());
+        }
+        Self::prepare_tail_repair(container)
+    }
+
+    fn prepare_tail_repair(
+        mut container: Container,
+    ) -> Result<Option<PreparedRelTailRepair>, OwnerSessionError> {
         Ok(container
             .plan_tail_repair()?
-            .map(|plan| PreparedProtectedTailRepair { container, plan }))
+            .map(|plan| PreparedRelTailRepair { container, plan }))
     }
 
     /// Capture the current logical stream witness under the existing writer lease.
@@ -209,6 +236,26 @@ impl RelWriter {
         let source = self.protected_source_witness()?;
         self.container
             .copy_to_protected(destination.as_ref(), owner, key)?;
+        Self::verify_copy_witness(destination, owner, key, source)
+    }
+
+    pub fn write_passphrase_copy(
+        &self,
+        destination: impl AsRef<Path>,
+        protection: &PassphraseProtection,
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        let source = self.protected_source_witness()?;
+        self.container
+            .copy_to_passphrase(&destination, protection)?;
+        Self::verify_copy_witness(destination, protection.owner(), protection.key(), source)
+    }
+
+    fn verify_copy_witness(
+        destination: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+        source: ProtectedCopyWitness,
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
         let witness = Self::verify_protected_copy(destination, owner, key)?;
         if witness != source {
             return Err(OwnerSessionError::Record(
@@ -227,7 +274,21 @@ impl RelWriter {
     ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
         let (container, _) =
             Container::prepare_protected_checkpoint_open(path, true, owner, key)?.finish(None)?;
-        RelSession::open_leased_current(&container)?;
+        Self::verify_copy(&container)
+    }
+
+    pub fn verify_plain_copy(
+        path: impl AsRef<Path>,
+        owner: [u8; 16],
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        let (container, _) =
+            Container::prepare_checkpoint_open(path, true, FileKind::Reliquary, Some(owner))?
+                .finish(None)?;
+        Self::verify_copy(&container)
+    }
+
+    fn verify_copy(container: &Container) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        RelSession::open_leased_current(container)?;
         let (physical, _) = container.capture_checkpoint(None)?;
         Ok(ProtectedCopyWitness {
             owner_id: physical.owner_id,

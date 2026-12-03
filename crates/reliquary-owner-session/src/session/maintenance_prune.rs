@@ -134,20 +134,19 @@ fn transform_terminal_memory_copy(
 }
 
 impl RelWriter {
-    /// Stage a verified encrypted prune artifact while the source writer remains leased.
+    /// Stage a verified prune artifact with the source's protection mode.
     /// The caller publishes it only after checking its maintenance grant.
-    pub fn stage_protected_terminal_memory_prune(
+    pub fn stage_terminal_memory_prune(
         &self,
         candidate: &Path,
         selected_memory_ids: &[MemoryId],
-        owner: ProtectedOwner,
-        key: &ProtectionKey,
+        protection: Option<(ProtectedOwner, &ProtectionKey)>,
     ) -> Result<PrunedOwnerCopyReport, String> {
         self.session
             .ensure_write_certain()
             .map_err(|error| error.to_string())?;
-        if self.container.protected_owner() != Some(owner) {
-            return Err("protected prune lease does not match the active owner".into());
+        if self.container.protected_owner() != protection.map(|(owner, _)| owner) {
+            return Err("prune protection does not match the active owner".into());
         }
         if selected_memory_ids.is_empty() || selected_memory_ids.len() > 128 {
             return Err("pruning requires between 1 and 128 explicit terminal Memories".into());
@@ -157,7 +156,7 @@ impl RelWriter {
             candidate,
             selected_memory_ids,
             None,
-            Some((owner, key)),
+            protection,
         )
     }
 }
@@ -283,9 +282,7 @@ fn write_terminal_candidate(
         .map_err(|e| e.to_string())?
         .len();
     let mut target = match protection {
-        Some((owner, key)) => {
-            Container::create_protected_rel(candidate, source.identity().scope, owner, key)
-        }
+        Some((owner, key)) => source.create_protected_like(candidate, owner, key),
         None => Container::create(candidate, source.identity(), source.owner_id()),
     }
     .map_err(|e| e.to_string())?;

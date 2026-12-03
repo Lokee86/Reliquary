@@ -42,6 +42,33 @@ struct MountedOwnerRecord {
     writable: bool,
     shared_phy: bool,
     mounted: bool,
+    passphrase: Option<PassphraseMount>,
+}
+
+#[derive(Clone)]
+struct PassphraseMount(Arc<reliquary_owner_session::PassphraseProtection>);
+
+impl PartialEq for PassphraseMount {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for PassphraseMount {}
+
+impl PassphraseMount {
+    fn prepare(
+        &self,
+        path: &Path,
+        writable: bool,
+    ) -> Result<runtime::PreparedOwnerMount, ProductError> {
+        Ok(runtime::Gateway::prepare_protected_rel_mount(
+            path,
+            self.0.owner(),
+            self.0.key(),
+            writable,
+        )?)
+    }
 }
 
 #[derive(Clone)]
@@ -165,7 +192,48 @@ impl Gateway {
     }
 
     pub fn mount_rel(&self, rel: &Rel, writable: bool) -> Result<OwnerId, ProductError> {
+        if let Some(protection) = rel.passphrase_protection() {
+            return self.mount_passphrase_rel(rel.path(), writable, Arc::clone(protection));
+        }
         self.mount_owner_path(rel.path(), OwnerKind::Rel, writable, Some(rel.owner_id()))
+    }
+
+    /// Unlock and mount a portable REL directly under a trusted host lease.
+    pub fn mount_rel_with_passphrase(
+        &self,
+        path: impl AsRef<Path>,
+        passphrase: &str,
+        writable: bool,
+        expected: Option<OwnerId>,
+    ) -> Result<OwnerId, ProductError> {
+        let path = path.as_ref();
+        let protection = reliquary_owner_session::PassphraseProtection::unlock(path, passphrase)
+            .map_err(reliquary_owner_session::OwnerSessionError::from)?;
+        if expected.is_some_and(|owner| owner.as_bytes() != protection.owner().owner_id) {
+            return Err(ProductError::new(
+                ProductErrorKind::Verification,
+                "encrypted REL owner does not match the requested owner",
+            ));
+        }
+        self.mount_passphrase_rel(path, writable, Arc::new(protection))
+    }
+
+    fn mount_passphrase_rel(
+        &self,
+        path: &Path,
+        writable: bool,
+        protection: Arc<reliquary_owner_session::PassphraseProtection>,
+    ) -> Result<OwnerId, ProductError> {
+        let passphrase = PassphraseMount(protection);
+        let prepared = passphrase.prepare(path, writable)?;
+        self.install_mount(
+            path,
+            OwnerKind::Rel,
+            writable,
+            false,
+            prepared,
+            Some(passphrase),
+        )
     }
 
     pub fn mount_phylactery(
@@ -219,6 +287,18 @@ impl Gateway {
         expected_owner: Option<OwnerId>,
     ) -> Result<OwnerId, ProductError> {
         let prepared = prepare_owner_mount(path, kind, writable, shared_phy, expected_owner)?;
+        self.install_mount(path, kind, writable, shared_phy, prepared, None)
+    }
+
+    fn install_mount(
+        &self,
+        path: &Path,
+        kind: OwnerKind,
+        writable: bool,
+        shared_phy: bool,
+        prepared: runtime::PreparedOwnerMount,
+        passphrase: Option<PassphraseMount>,
+    ) -> Result<OwnerId, ProductError> {
         let mut mounted = self.mounted.lock().map_err(|_| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
@@ -234,6 +314,7 @@ impl Gateway {
                 writable,
                 shared_phy,
                 mounted: true,
+                passphrase,
             },
         );
         Ok(id)
@@ -264,25 +345,8 @@ impl Gateway {
         // The service serializes mount changes. Keep the registry available
         // to other owners while opening and verifying this protected file.
         drop(mounted);
-        let prepared = runtime::Gateway::prepare_protected_rel_mount(path, owner, key)?;
-        let mut mounted = self.mounted.lock().map_err(|_| {
-            ProductError::new(
-                ProductErrorKind::Unavailable,
-                "mounted owner registry is unavailable",
-            )
-        })?;
-        self.inner.install_owner_mount(prepared)?;
-        mounted.insert(
-            id,
-            MountedOwnerRecord {
-                path: path.to_path_buf(),
-                kind: OwnerKind::Rel,
-                writable: true,
-                shared_phy: false,
-                mounted: true,
-            },
-        );
-        Ok(id)
+        let prepared = runtime::Gateway::prepare_protected_rel_mount(path, owner, key, true)?;
+        self.install_mount(path, OwnerKind::Rel, true, false, prepared, None)
     }
 
     pub(crate) fn quiesce(&self, owner: OwnerId) -> Result<(), ProductError> {
@@ -349,13 +413,16 @@ impl Gateway {
                 "owner is already mounted",
             ));
         }
-        let prepared = prepare_owner_mount(
-            &record.path,
-            record.kind,
-            record.writable,
-            record.shared_phy,
-            Some(owner),
-        )?;
+        let prepared = match &record.passphrase {
+            Some(key) => key.prepare(&record.path, record.writable)?,
+            None => prepare_owner_mount(
+                &record.path,
+                record.kind,
+                record.writable,
+                record.shared_phy,
+                Some(owner),
+            )?,
+        };
         let mut mounted = self.mounted.lock().map_err(|_| {
             ProductError::new(
                 ProductErrorKind::Unavailable,

@@ -9,17 +9,28 @@ use std::sync::RwLock;
 use zeroize::Zeroizing;
 
 const MAGIC: [u8; 8] = *b"REL\0PE\x1a\n";
-const VERSION: u32 = 1;
+const MANAGED_VERSION: u32 = 1;
+const PASSPHRASE_VERSION: u32 = 2;
 const HEADER: usize = 76;
-const HEADER_END: usize = HEADER + NONCE + TAG;
 const NONCE: usize = 24;
 const TAG: usize = 16;
+
+mod passphrase;
+pub use passphrase::PassphraseProtection;
+use passphrase::WRAP_LEN;
+pub(super) use passphrase::WrappedKey;
 
 pub(super) fn is_signature(bytes: &[u8]) -> bool {
     bytes == MAGIC
 }
 const BLOCK_HEADER: usize = 4 + NONCE + TAG;
 const MAX_CHUNK: usize = 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProtectionMode {
+    Managed,
+    Passphrase,
+}
 
 /// Readable routing information. The service validates it against its
 /// registration and uses a key from that registration to authenticate it.
@@ -32,29 +43,39 @@ pub struct ProtectedOwner {
 
 impl ProtectedOwner {
     pub fn inspect(path: impl AsRef<Path>) -> Result<Option<Self>, ContainerError> {
+        Ok(Self::inspect_with_mode(path)?.map(|(owner, _)| owner))
+    }
+
+    pub fn inspect_with_mode(
+        path: impl AsRef<Path>,
+    ) -> Result<Option<(Self, ProtectionMode)>, ContainerError> {
         let mut file = File::open(path)?;
         let mut magic = [0; MAGIC.len()];
         file.read_exact(&mut magic)?;
         if magic != MAGIC {
             return Ok(None);
         }
-        let (header, _, _) = read_protection_header(&file)?;
-        Ok(Some(Self::decode(&header)?))
+        let header = ProtectionHeader::read(&file)?;
+        Ok(Some((header.owner, header.mode())))
     }
 
-    fn decode(bytes: &[u8; HEADER]) -> Result<Self, ContainerError> {
+    fn decode(bytes: &[u8; HEADER]) -> Result<(Self, ProtectionMode), ContainerError> {
         if bytes[..8] != MAGIC {
             return Err(ContainerError::InvalidSignature);
         }
         let version = u32::from_le_bytes(bytes[8..12].try_into().unwrap());
-        if version != VERSION {
-            return Err(ContainerError::UnsupportedProtectionVersion(version));
-        }
-        Ok(Self {
+        let owner = Self {
             profile_id: bytes[12..28].try_into().unwrap(),
             owner_id: bytes[28..44].try_into().unwrap(),
             key_id: bytes[44..60].try_into().unwrap(),
-        })
+        };
+        let mode = match version {
+            MANAGED_VERSION => ProtectionMode::Managed,
+            PASSPHRASE_VERSION if owner.profile_id == [0; 16] => ProtectionMode::Passphrase,
+            PASSPHRASE_VERSION => return Err(ContainerError::ProtectionMismatch),
+            _ => return Err(ContainerError::UnsupportedProtectionVersion(version)),
+        };
+        Ok((owner, mode))
     }
 }
 
@@ -65,6 +86,11 @@ pub struct ProtectionKey(Zeroizing<[u8; 32]>);
 impl ProtectionKey {
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(Zeroizing::new(bytes))
+    }
+
+    /// Borrow the data key for sealing it into an authorized key custodian.
+    pub fn with_bytes<T>(&self, use_key: impl FnOnce(&[u8; 32]) -> T) -> T {
+        use_key(&self.0)
     }
 
     fn cipher(&self, context: &str) -> XChaCha20Poly1305 {
@@ -167,6 +193,8 @@ pub(super) struct ReadCache {
 
 pub(super) struct ProtectedStream {
     owner: ProtectedOwner,
+    wrapped_key: Option<WrappedKey>,
+    header_end: u64,
     header_digest: [u8; 32],
     metadata_cipher: XChaCha20Poly1305,
     data_cipher: XChaCha20Poly1305,
@@ -175,10 +203,18 @@ pub(super) struct ProtectedStream {
 }
 
 impl ProtectedStream {
-    fn new(owner: ProtectedOwner, header: &[u8; HEADER], key: &ProtectionKey) -> Self {
+    fn new(
+        owner: ProtectedOwner,
+        header: &[u8],
+        wrapped_key: Option<WrappedKey>,
+        key: &ProtectionKey,
+    ) -> Self {
         let header_digest = *blake3::hash(header).as_bytes();
+        let header_end = (header.len() + NONCE + TAG) as u64;
         Self {
             owner,
+            wrapped_key,
+            header_end,
             header_digest,
             checkpoint: CheckpointProtection {
                 cipher: key.cipher("Reliquary protected checkpoint v1"),
@@ -188,7 +224,7 @@ impl ProtectedStream {
             data_cipher: key.cipher("Reliquary protected owner chunks v1"),
             layout: RwLock::new(Layout {
                 chunks: Vec::new(),
-                raw_end: HEADER_END as u64,
+                raw_end: header_end,
                 incomplete: false,
             }),
         }
@@ -198,15 +234,24 @@ impl ProtectedStream {
         file: &mut File,
         owner: ProtectedOwner,
         key: &ProtectionKey,
+        wrapped_key: Option<WrappedKey>,
     ) -> Result<Self, ContainerError> {
-        let mut header = [0; HEADER];
+        let version = if wrapped_key.is_some() {
+            PASSPHRASE_VERSION
+        } else {
+            MANAGED_VERSION
+        };
+        let mut header = vec![0; HEADER];
         header[..8].copy_from_slice(&MAGIC);
-        header[8..12].copy_from_slice(&VERSION.to_le_bytes());
+        header[8..12].copy_from_slice(&version.to_le_bytes());
         header[12..28].copy_from_slice(&owner.profile_id);
         header[28..44].copy_from_slice(&owner.owner_id);
         header[44..60].copy_from_slice(&owner.key_id);
         getrandom::fill(&mut header[60..]).map_err(random_error)?;
-        let stream = Self::new(owner, &header, key);
+        if let Some(wrapped_key) = &wrapped_key {
+            header.extend_from_slice(wrapped_key);
+        }
+        let stream = Self::new(owner, &header, wrapped_key, key);
         let nonce = nonce()?;
         let tag = stream
             .metadata_cipher
@@ -223,22 +268,22 @@ impl ProtectedStream {
         expected: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<Self, ContainerError> {
-        let (header, nonce, tag) = read_protection_header(file)?;
-        let owner = ProtectedOwner::decode(&header)?;
-        if owner != expected {
+        let header = ProtectionHeader::read(file)?;
+        if header.owner != expected {
             return Err(ContainerError::ProtectionMismatch);
         }
-        let mut stream = Self::new(owner, &header, key);
-        stream
-            .metadata_cipher
-            .decrypt_in_place_detached(XNonce::from_slice(&nonce), &header, &mut [], (&tag).into())
-            .map_err(|_| ContainerError::ProtectionAuthentication)?;
+        header.authenticate(key)?;
+        let mut stream = Self::new(header.owner, &header.bytes, header.wrapped_key(), key);
         stream.layout = RwLock::new(stream.scan(file)?);
         Ok(stream)
     }
 
     pub(super) fn owner(&self) -> ProtectedOwner {
         self.owner
+    }
+
+    pub(super) fn wrapped_key(&self) -> Option<WrappedKey> {
+        self.wrapped_key
     }
 
     pub(super) fn checkpoint_protection(&self) -> &CheckpointProtection {
@@ -363,7 +408,7 @@ impl ProtectedStream {
         if boundary == logical_end {
             let raw = layout.chunks[..keep]
                 .last()
-                .map_or(HEADER_END as u64, |chunk| chunk.physical_end());
+                .map_or(self.header_end, |chunk| chunk.physical_end());
             file.set_len(raw)?;
             layout.chunks.truncate(keep);
             layout.raw_end = raw;
@@ -390,7 +435,7 @@ impl ProtectedStream {
             raw_end: file.metadata()?.len(),
             incomplete: false,
         };
-        let mut physical = HEADER_END as u64;
+        let mut physical = self.header_end;
         let mut logical = 0u64;
         let mut header = [0; BLOCK_HEADER];
         while physical < layout.raw_end {
@@ -442,20 +487,64 @@ impl ProtectedStream {
     }
 }
 
-type EncodedHeader = ([u8; HEADER], [u8; NONCE], [u8; TAG]);
+struct ProtectionHeader {
+    owner: ProtectedOwner,
+    bytes: Vec<u8>,
+    nonce: [u8; NONCE],
+    tag: [u8; TAG],
+}
 
-fn read_protection_header(file: &File) -> Result<EncodedHeader, ContainerError> {
-    let mut bytes = [0; HEADER_END];
-    match read_exact_at(file, 0, &mut bytes) {
-        Ok(()) => Ok((
-            bytes[..HEADER].try_into().unwrap(),
-            bytes[HEADER..HEADER + NONCE].try_into().unwrap(),
-            bytes[HEADER + NONCE..].try_into().unwrap(),
-        )),
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-            Err(ContainerError::TruncatedHeader)
+impl ProtectionHeader {
+    fn read(file: &File) -> Result<Self, ContainerError> {
+        let mut prefix = [0; HEADER];
+        read_exact_at(file, 0, &mut prefix).map_err(protection_header_error)?;
+        let (owner, mode) = ProtectedOwner::decode(&prefix)?;
+        let mut bytes = prefix.to_vec();
+        if mode == ProtectionMode::Passphrase {
+            bytes.resize(HEADER + WRAP_LEN, 0);
+            read_exact_at(file, HEADER as u64, &mut bytes[HEADER..])
+                .map_err(protection_header_error)?;
         }
-        Err(error) => Err(error.into()),
+        let mut authenticator = [0; NONCE + TAG];
+        read_exact_at(file, bytes.len() as u64, &mut authenticator)
+            .map_err(protection_header_error)?;
+        Ok(Self {
+            owner,
+            bytes,
+            nonce: authenticator[..NONCE].try_into().unwrap(),
+            tag: authenticator[NONCE..].try_into().unwrap(),
+        })
+    }
+
+    fn mode(&self) -> ProtectionMode {
+        if self.bytes.len() == HEADER {
+            ProtectionMode::Managed
+        } else {
+            ProtectionMode::Passphrase
+        }
+    }
+
+    fn wrapped_key(&self) -> Option<WrappedKey> {
+        self.bytes[HEADER..].try_into().ok()
+    }
+
+    fn authenticate(&self, key: &ProtectionKey) -> Result<(), ContainerError> {
+        key.cipher("Reliquary protected owner metadata v1")
+            .decrypt_in_place_detached(
+                XNonce::from_slice(&self.nonce),
+                &self.bytes,
+                &mut [],
+                (&self.tag).into(),
+            )
+            .map_err(|_| ContainerError::ProtectionAuthentication)
+    }
+}
+
+fn protection_header_error(error: io::Error) -> ContainerError {
+    if error.kind() == io::ErrorKind::UnexpectedEof {
+        ContainerError::TruncatedHeader
+    } else {
+        error.into()
     }
 }
 

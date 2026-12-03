@@ -38,7 +38,7 @@ impl LocalHost {
     ) -> Result<(Self, Vec<OwnerId>), ProductError> {
         let gateway = Gateway::new();
         let writable = !matches!(access, RelAccess::View);
-        let rel = gateway.mount_owner_path(rel_path, OwnerKind::Rel, writable, None)?;
+        let rel = crate::rel_file::mount(&gateway, rel_path, writable)?;
         let phy = phy
             .map(|path| gateway.mount_owner_path(path, OwnerKind::Phylactery, writable, None))
             .transpose()?;
@@ -62,7 +62,7 @@ impl LocalHost {
                 let owner = if let Some(owner) = by_path.get(&path) {
                     *owner
                 } else {
-                    let owner = gateway.mount_owner_path(&path, OwnerKind::Rel, false, None)?;
+                    let owner = crate::rel_file::mount(&gateway, &path, false)?;
                     by_path.insert(path, owner);
                     grants.push(OwnerGrant::ViewRel(owner));
                     owner

@@ -33,6 +33,20 @@ pub(super) fn service(
 
 #[test]
 fn reconciles_prepared_history_and_fences_both_login_routes() {
+    for mode in [Storage::Managed, Storage::Plain, Storage::Portable] {
+        verify_governed_storage(mode);
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Storage {
+    Managed,
+    Plain,
+    Portable,
+}
+
+fn verify_governed_storage(mode: Storage) {
+    const PASSPHRASE: &str = "portable fixture passphrase";
     fs::create_dir_all(".test-tmp").unwrap();
     let temp = tempfile::tempdir_in(".test-tmp").unwrap();
     let profile = ProfileId::new();
@@ -69,8 +83,10 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
 
     let store = Arc::new(TestKeyStore::default());
     let server = service(&catalog, temp.path(), store.clone());
-    let secret = RecoverySecret::generate().unwrap();
-    server.keys.provision(&secret).unwrap();
+    if mode != Storage::Plain {
+        let secret = RecoverySecret::generate().unwrap();
+        server.keys.provision(&secret).unwrap();
+    }
     let source = server.directory.join("custody/history.rel");
     let rel = Rel::create(&source).unwrap();
     let rel_owner = rel.owner_id();
@@ -147,15 +163,34 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
         }),
     ]);
 
-    let writer = RelWriter::open_path_current(&source).unwrap();
-    let witness = writer.protected_source_witness().unwrap();
-    let (reserved, key) = server.prepare_install(rel_owner, Some(&witness)).unwrap();
-    writer
-        .write_protected_copy(server.stage_path(rel_owner), reserved.header, &key)
-        .unwrap();
-    drop(writer);
-    // The protected install was interrupted before the canonical path was published.
-    assert!(!server.owner_path(rel_owner).exists());
+    match mode {
+        Storage::Managed => {
+            let writer = RelWriter::open_path_current(&source).unwrap();
+            let witness = writer.protected_source_witness().unwrap();
+            let (reserved, key) = server.prepare_install(rel_owner, Some(&witness)).unwrap();
+            writer
+                .write_protected_copy(server.stage_path(rel_owner), reserved.header, &key)
+                .unwrap();
+            assert!(!server.owner_path(rel_owner).exists());
+        }
+        Storage::Plain => {
+            assert_eq!(
+                server.enroll_rel_in_custody(&source, None).unwrap(),
+                rel_owner
+            );
+        }
+        Storage::Portable => {
+            let portable = server.directory.join("custody/portable.rel");
+            let encrypted = Rel::encrypt_copy(&source, &portable, PASSPHRASE).unwrap();
+            assert_eq!(encrypted.owner_id(), rel_owner);
+            assert_eq!(
+                server
+                    .enroll_rel_in_custody(&portable, Some(PASSPHRASE))
+                    .unwrap(),
+                rel_owner,
+            );
+        }
+    }
     drop(server);
 
     let server = service(&catalog, temp.path(), store.clone());
@@ -216,12 +251,6 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
         )
         .unwrap();
     assert!(
-        !fs::read(&path)
-            .unwrap()
-            .windows(new.content.len())
-            .any(|bytes| bytes == new.content.as_bytes())
-    );
-    assert!(
         server
             .operate_rel(&team, denied_target, GovernedRelOperation::Copy, |_| ())
             .is_err()
@@ -234,9 +263,25 @@ fn reconciles_prepared_history_and_fences_both_login_routes() {
         .directory
         .join("artifacts")
         .join(format!("{artifact}.rel"));
-    assert_eq!(fs::read(copy).unwrap(), fs::read(&path).unwrap());
-
     drop(server);
+    let owner_bytes = fs::read(&path).unwrap();
+    assert_eq!(fs::read(copy).unwrap(), owner_bytes);
+    let plaintext = owner_bytes
+        .windows(new.content.len())
+        .any(|bytes| bytes == new.content.as_bytes());
+    assert_eq!(plaintext, mode == Storage::Plain);
+    if mode == Storage::Portable {
+        let local = Rel::open_with_passphrase(&path, PASSPHRASE).unwrap();
+        assert_eq!(local.info().unwrap().memory_count, 2);
+    }
+    if mode == Storage::Plain {
+        assert!(
+            !temp
+                .path()
+                .join(crate::governance_keys::CATALOG_NAME)
+                .exists()
+        );
+    }
     let server = service(&catalog, temp.path(), store);
     assert!(
         server

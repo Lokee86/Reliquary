@@ -726,12 +726,12 @@ fn owner_binding(owner: ProtectedOwner, wrapping: Id) -> [u8; 72] {
 fn seal(
     key: &SecretKey,
     binding: &[u8],
-    material: &SecretKey,
+    material: &[u8; KEY_LEN],
 ) -> Result<Envelope, KeyCustodyError> {
     let cipher = XChaCha20Poly1305::new((&**key).into());
     let mut nonce = [0; NONCE_LEN];
     getrandom::fill(&mut nonce).map_err(|_| KeyCustodyError::Entropy)?;
-    let mut data = material.clone();
+    let mut data = Zeroizing::new(*material);
     let tag = cipher
         .encrypt_in_place_detached(XNonce::from_slice(&nonce), binding, &mut *data)
         .map_err(|_| KeyCustodyError::Authentication)?;

@@ -1,4 +1,4 @@
-//! Create-only encrypted terminal pruning of a registered REL history.
+//! Create-only terminal pruning of a registered REL history.
 
 use super::*;
 use crate::MemoryId;
@@ -22,32 +22,22 @@ impl GovernedService {
         }
         self.ensure_mounted(target.owner)?;
         let _writes = self.writes.lock().map_err(|_| unavailable())?;
-        let registration = self
-            .keys
-            .owner_file(target.owner.as_bytes())
-            .map_err(custody_error)?
-            .filter(|record| record.installed)
-            .ok_or_else(locked)?;
-        let key = self
-            .keys
-            .owner_key(registration.header)
-            .map_err(custody_error)?;
+        let protection = self.registered_protection(target.owner)?;
         let instance = self.instance(session, [OwnerGrant::OperateRel(target.owner)], None)?;
         let stage = self.stage_artifact()?;
         let candidate = stage.path().join("owner.rel");
         let report = instance
             .inner
-            .stage_protected_terminal_memory_prune(
+            .stage_terminal_memory_prune(
                 target.owner.into(),
                 &candidate,
                 selected,
-                registration.header,
-                &key,
+                protection.as_ref().map(|(header, key)| (*header, key)),
             )
             .map_err(|_| {
                 ProductError::new(
                     ProductErrorKind::Verification,
-                    "protected terminal Memory prune could not be verified",
+                    "terminal Memory prune could not be verified",
                 )
             })?;
         self.publish_artifact(session, &requests, &candidate, |artifact_id| {

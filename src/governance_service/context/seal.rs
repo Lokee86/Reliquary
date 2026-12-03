@@ -21,11 +21,7 @@ impl GovernedContextTurn {
         if !matches_payload(&operation) {
             return Err(invalid_delivery());
         }
-        let header = self.delivery_header(service)?;
-        let key = service
-            .keys
-            .context_delivery_key(header)
-            .map_err(custody_error)?;
+        let (header, key) = self.delivery_key(service, None)?;
         let binding = associated_data(self.active.scope, header, &operation)?;
         let (cipher, nonce) = encryption(&key, &binding);
         let tag = cipher
@@ -50,14 +46,8 @@ impl GovernedContextTurn {
         if envelope.len() <= HEADER_LEN + TAG_LEN || !envelope.starts_with(MAGIC) {
             return Err(invalid_delivery());
         }
-        let mut header = self.delivery_header(service)?;
-        header
-            .key_id
-            .copy_from_slice(&envelope[MAGIC.len()..HEADER_LEN]);
-        let key = service
-            .keys
-            .context_delivery_key(header)
-            .map_err(custody_error)?;
+        let key_id = envelope[MAGIC.len()..HEADER_LEN].try_into().unwrap();
+        let (header, key) = self.delivery_key(service, Some(key_id))?;
         let binding = associated_data(self.active.scope, header, &operation)?;
         let (cipher, nonce) = encryption(&key, &binding);
         let tag_start = envelope.len() - TAG_LEN;
@@ -84,16 +74,45 @@ impl GovernedContextTurn {
         Ok(operation)
     }
 
-    fn delivery_header(&self, service: &GovernedService) -> Result<ProtectedOwner, ProductError> {
+    fn delivery_key(
+        &self,
+        service: &GovernedService,
+        key_id: Option<[u8; KEY_ID_LEN]>,
+    ) -> Result<(ProtectedOwner, Zeroizing<[u8; 32]>), ProductError> {
         self.authorize(service)?;
         let owner = self.active.owner;
-        let record = service
+        let registration = service
             .keys
             .owner_file(owner.as_bytes())
-            .map_err(custody_error)?
-            .filter(|record| record.installed)
-            .ok_or_else(locked)?;
-        Ok(record.header)
+            .map_err(custody_error)?;
+        if let Some(record) = &registration {
+            if !record.installed {
+                return Err(locked());
+            }
+            if !record.portable {
+                // Existing managed receipts are bound to their data key generation.
+                let mut header = record.header;
+                if let Some(key_id) = key_id {
+                    header.key_id = key_id;
+                }
+                let key = service
+                    .keys
+                    .context_delivery_key(header)
+                    .map_err(custody_error)?;
+                return Ok((header, key));
+            }
+        }
+
+        if key_id.is_some_and(|id| id != [0; KEY_ID_LEN]) {
+            return Err(locked());
+        }
+        // Turn admission already verified the owner mount.
+        let header = ProtectedOwner {
+            profile_id: service.profile().as_bytes(),
+            owner_id: owner.as_bytes(),
+            key_id: [0; KEY_ID_LEN],
+        };
+        Ok((header, service.private_context_key()?))
     }
 }
 

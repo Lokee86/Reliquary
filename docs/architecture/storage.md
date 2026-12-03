@@ -27,11 +27,17 @@ The eight durable domain owners are `reliquary-archive`, `reliquary-memory-core`
 
 `reliquary-owner-session` is the composition boundary that opens these stores for a single REL or PHY owner. Application code does not open containers or compose their mutable handles directly. See [owner sessions](owner-session.md) for writer leases, grouped writes, and replay coordination.
 
+## REL encryption
+
+Core owner storage supports plain REL 2.1 and two encrypted protection headers for the same logical REL stream. A passphrase-protected REL stores the owner ID, the data key ID, a random salt and the wrapped random data key. Protection version 2 fixes Argon2id at 64 MiB, three passes and four lanes. Argon2id derives the key that unwraps the data key. The data key authenticates the header, owner chunks and derived checkpoints. Version 1 identifies the trusted custodian in the header. Both use the same verified owner-session read, append and repair paths. [Owner API](../public-product-api.md)
+
+Local owners can create, unlock and verify a passphrase-protected REL directly. A create-only encrypted copy preserves the source's owner ID and logical history and is independently verified before publication. A portable file can move to another gateway with an owner-authorized unlock. Access to the file and its passphrase grants an owner-local open. The gateway checks its own policy for requests through the service. [CLI reference](../reference/cli.md)
+
 ## Protected REL key custody
 
 The Reliquary service owns a versioned `protected-keys.sqlite3` catalog alongside the governance profile's policy database. The key catalog binds the profile to one active wrapping generation. Each REL key version is generated independently with system entropy and stored as XChaCha20-Poly1305 ciphertext. Associated data binds it to the profile, REL owner ID, data key ID and wrapping generation. The service resolves keys against the registered identity before passing an opaque key to the owner session.
 
-Service operators provision wrapping custody explicitly under the service account. The platform backend uses Windows Credential Manager, macOS Keychain, or Linux Secret Service. A headless deployment must make the service account's native credential store available to that account before provision or enrollment. Keep the profile directory accessible only to trusted service accounts. A missing OS credential, mismatched profile or invalid key authentication leaves the REL locked. Ordinary access requires an existing provisioned key.
+Service operators provision wrapping custody explicitly under the service account for managed encryption and for enrolling portable RELs. The platform backend uses Windows Credential Manager, macOS Keychain, or Linux Secret Service. The service stores the unlocked portable data key under its own wrapping key. The file retains its passphrase envelope. A plain REL can be enrolled directly using the profile policy. Keep the profile directory accessible only to trusted service accounts. A missing OS credential, mismatched profile or invalid key authentication leaves an enrolled encrypted REL locked.
 
 A create-only key catalog snapshot contains the wrapped key versions and a recovery bundle for the active generation. The service seals the bundle with a separately generated 256-bit recovery secret bound to the profile and generation. The owner holds this secret apart from the backup after trusted local delivery. Recovery authenticates the bundle and each wrapped key before installing the wrapping key in the current service account's OS store. The service owns the authority check, review of restored policy and subsequent admission.
 
@@ -39,11 +45,11 @@ Wrapping-key rotation reserves a generation before installing the candidate in t
 
 ### Protected profile backup
 
-An owner-local backup writes a consistent SQLite policy snapshot, an authenticated key-catalog snapshot with wrapped keys and the encrypted recovery bundle, and verified encrypted REL files. It seals the policy snapshot with XChaCha20-Poly1305 before writing it to the backup. An authenticated manifest binds the profile, policy revision and ciphertext digests. It is published last in a create-only destination. The service leaves its plaintext conversion custody and derived caches out of the backup.
+An owner-local backup uses provisioned wrapping custody to protect its policy snapshot, key catalog and any private Context delivery key. It copies verified owner files in their installed protection modes, so a backup of a plain REL contains a plain file. Copy and backup quiesce and reopen a mounted plain REL to respect its exclusive file lease. An authenticated manifest binds the profile, policy revision and file digests. It is published last in a create-only destination. Conversion custody and derived caches stay outside the backup.
 
-Restore uses the independent owner recovery secret in a trusted local flow. It authenticates the manifest, the policy and key catalogs, and each REL's protected history before installing the wrapping credential. The destination must be new and under a directory controlled by the service account. Restore publishes the review-gated policy catalog after the encrypted owners and wrapped keys. The service requires an explicit review of the new policy revision before admitting members. [Restored policy review](governance.md#restored-policy-review)
+Restore uses the independent owner recovery secret in a trusted local flow. It authenticates the manifest and both catalogs and verifies each REL's history before installing the wrapping credential. The destination must be new and under a directory controlled by the service account. Restore publishes the review-gated policy catalog after the verified owners and wrapped keys. The service requires an explicit review of the new policy revision before admitting members. [Restored policy review](governance.md#restored-policy-review)
 
-Withdrawing a REL from policy removes member admission. The backup preserves its protected history while the file stays in custody.
+Withdrawing a REL from policy removes member admission. The backup preserves its history while the file stays in custody.
 
 ## Lifecycle, mutation, and recovery
 

@@ -29,7 +29,7 @@ Owner-session uses MessagePack for its private checkpoint projection. The worksp
 
 The shared auditor receives bounded passages and an authorized lookup callback. Ego and Perception depend on it for their separate candidate contracts. Application composes their inference and the owner writer. Core v0.2.2 updates the audit and synthesis model contracts while retaining REL and PHY 2.1 and the version 1 audit progress format. Core v0.2.3 adds confirmed Memory Context delivery and dedicated RELs for persistent agents. Gateway checks the authorized project REL and active PHY for each chat and applies confirmed-use Freshness to eligible Memories in the receiving turn's primary REL.
 
-Protected REL key custody lives in the service and uses Switchboard's native credential backend. The service passes an opaque protection key and registered identity through owner-session for Container authentication. [Protected REL key custody](storage.md#protected-rel-key-custody)
+Container uses the locked `argon2` crate to derive a wrapping key for a portable REL's data key. Managed key custody uses the service and Switchboard's native credential backend. Both unlock paths pass a protection key and owner identity through owner-session for Container authentication. [REL encryption](storage.md#rel-encryption)
 
 Root uses the standalone policy crate for service identity and authorization. The local service transport exchanges bounded frames over an operating-system-protected endpoint. Client processes link Root and authenticate through the profile service. The detached CLI workspace builds the standalone CLI and MCP server against Root from the same release revision. [Profile governance](governance.md)
 
@@ -67,7 +67,7 @@ The native Freshness store uses SHA-256 to bind retained authority bytes. The of
 
 Add persistent record behavior to the owning store and expose it through a narrow owner-session operation. Add a new product workflow in Application when it combines owners or defines publication policy. Add semantic capabilities as proposal/decision owners; keep provider selection in Switchboard and external host lifecycle in Gateway. Update the DAG and focused owner page whenever package ownership or call direction changes.
 
-Governed RELs use an authorized service that owns the protected mounts and checks the shared governance profile. [Profile governance](governance.md)
+The authorized service mounts registered plain and encrypted RELs and checks the shared governance profile. [Profile governance](governance.md)
 
 ## Related docs
 

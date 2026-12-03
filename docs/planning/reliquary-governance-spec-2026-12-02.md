@@ -12,6 +12,8 @@ This is the Reliquary side of the Mercury `Teams and gateway governance` specifi
 
 One optional governing profile is bound to a REL. A profile manages a set of RELs and registered PHYs. One PHY can be registered with multiple profiles. Current plain REL and PHY 2.1 files remain supported user formats. Governance is opt-in per REL. [Storage architecture](../architecture/storage.md)
 
+The original implementation plan below included gateway-locked encryption. The current storage contract also supports plain RELs and standalone passphrase protection. The gateway catalog governs all registered RELs. An encrypted header supplies key routing for storage. [Storage and governance design](roadmap.md#rel-encryption-and-gateway-governance)
+
 ## Ownership and interfaces
 
 | Owner | Responsibility |
@@ -22,7 +24,7 @@ One optional governing profile is bound to a REL. A profile manages a set of REL
 | Container and owner-session | Read the protected header, seal and read ranges under a key supplied by the service, retain writer leases and repair rules, and verify encrypted checkpoints. Domain stores and Application retain their current record codecs and workflows. |
 | Reliquary service and companion OAuth | The service owns keys and authorized owner operations. The companion sign-in is for direct standalone use. Mercury supplies proof of its existing OAuth login through Teams. Inspector and CLI use the same Reliquary service entry points. |
 
-The database holds roles in full, including Mercury and Reliquary permissions and assignments. A PHY may keep per-profile settings and references. The REL header identifies its governing profile. Both file types keep their stable owner IDs. Policy edits and revocations take effect through database transactions. Teams can administer and evaluate gateway permissions through the library while the memory service is off. Owner operations still use Root and the Gateway. [Owner session architecture](../architecture/owner-session.md)
+The database holds roles in full, including Mercury and Reliquary permissions and assignments. A PHY may keep per-profile settings and references. The gateway catalog associates a REL with its governing profile. A gateway-locked REL header identifies the key custodian. Both file types keep their stable owner IDs. Policy edits and revocations take effect through database transactions. Teams can administer and evaluate gateway permissions through the library while the memory service is off. Owner operations still use Root and the Gateway. [Owner session architecture](../architecture/owner-session.md)
 
 ### Policy model
 
@@ -63,7 +65,7 @@ Admission binds the actor, session, operation and resource to the current policy
 
 ## Migration strategy
 
-The compatibility boundary is the existing plain REL and PHY 2.1 file format and the supported host APIs used for ungoverned installs. Keep compatibility at those boundaries. A governed REL has one protected read and write path.
+The compatibility boundary is the existing plain REL and PHY 2.1 file format and the supported host APIs used for ungoverned installs. Keep compatibility at those boundaries. Governed REL operations use the service's authorized read and write path.
 
 Governing an existing REL is an explicit, create-only conversion under a quiesced owner lease. Verify stable identity, history, source receipts and persisted positions on the encrypted destination. Record a durable conversion intent, sync and verify the candidate, then publish the registered protected destination and governing association. Fence normal opens while the intent is unsettled. On restart, reconcile the intent to the verified registered destination or the uncommitted original. Before acknowledgement, retire the original from normal host routing and place any retained plaintext source in owner-only custody. A previously exported plaintext copy requires the operator's separate handling. For a new owner, create its protected file before admitting data.
 
@@ -102,4 +104,4 @@ Cross-project session transfers, agent-to-agent authority, encrypted PHY migrati
 
 Local implementation and fixture evidence is recorded in the acceptance notes. Production sign-in and Inspector client qualification are release checks. [Governance acceptance](../acceptance/governance-acceptance-2026-12-02.md)
 
-The follow-up design covers standalone REL encryption and gateway policy for plain and encrypted RELs. [Storage and governance design](roadmap.md#rel-encryption-and-gateway-governance)
+The follow-up implemented standalone passphrase protection in Core and gateway policy for plain and encrypted RELs. [Storage and governance design](roadmap.md#rel-encryption-and-gateway-governance)

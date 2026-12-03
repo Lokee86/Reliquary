@@ -47,12 +47,12 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
     let coverage = plan.coverage().clone();
     let source_sha256 = hex(&plan.source_sha256());
     if dry_run {
-        let rel = Rel::open(&args[0])?;
+        let owner = rel_file::read(&args[0], |rel| Ok(rel.owner_id()))?;
         if let Some(path) = option(args, "--phy") {
             Phylactery::open(path)?;
         }
         return Ok(
-            json!({"operation":"import_plan","import_id":plan.import_id(rel.owner_id()),
+            json!({"operation":"import_plan","import_id":plan.import_id(owner),
             "source_sha256":source_sha256,"coverage":coverage}),
         );
     }

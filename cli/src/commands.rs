@@ -1,13 +1,55 @@
 use super::*;
 
-pub(super) fn create(args: &[String]) -> Result<Value, reliquary_memory::ProductError> {
-    validate_options(args, 1, &[])?;
-    let rel = Rel::create(&args[0])?;
+pub(super) fn create(args: &[String], mut input: impl BufRead) -> Result<Value, ProductError> {
+    validate_options(args, 1, &[("--passphrase", false), ("--stdin", false)])?;
+    let stdin = args.iter().any(|arg| arg == "--stdin");
+    let rel = if args.iter().any(|arg| arg == "--passphrase") {
+        Rel::create_with_passphrase(&args[0], &rel_file::passphrase(&mut input, stdin, true)?)?
+    } else {
+        if stdin {
+            return Err(invalid("--stdin requires --passphrase"));
+        }
+        Rel::create(&args[0])?
+    };
     Ok(json!({"operation":"create","owner":rel.info()?}))
 }
-pub(super) fn info(args: &[String], verify: bool) -> Result<Value, reliquary_memory::ProductError> {
-    if args.len() != 1 {
-        return Err(invalid("info/verify requires exactly one path"));
+
+pub(super) fn encrypt(args: &[String], mut input: impl BufRead) -> Result<Value, ProductError> {
+    validate_options(args, 2, &[("--stdin", false)])?;
+    let secret = rel_file::passphrase(&mut input, args.len() == 3, true)?;
+    let rel = Rel::encrypt_copy(&args[0], &args[1], &secret)?;
+    Ok(json!({"operation":"encrypt","owner":rel.info()?}))
+}
+
+pub(super) fn info(
+    args: &[String],
+    verify: bool,
+    mut input: impl BufRead,
+) -> Result<Value, ProductError> {
+    validate_options(
+        args,
+        1,
+        if verify {
+            &[("--stdin", false)]
+        } else {
+            &[("--unlock", false), ("--stdin", false)]
+        },
+    )?;
+    let unlock = args.iter().any(|arg| arg == "--unlock");
+    let stdin = args.iter().any(|arg| arg == "--stdin");
+    let path = Path::new(&args[0]);
+    if (verify || unlock) && rel_file::has_passphrase(path) {
+        let passphrase = rel_file::passphrase(&mut input, stdin, false)?;
+        let owner = if verify {
+            Rel::open_with_passphrase(path, &passphrase)?.info()?
+        } else {
+            Rel::read_with_passphrase(path, &passphrase, |read| read.info())?
+        };
+        let operation = if verify { "verify" } else { "info" };
+        return Ok(json!({"operation":operation,"verified":verify,"owner":owner}));
+    }
+    if unlock || stdin {
+        return Err(invalid("unlock options require a passphrase-protected REL"));
     }
     if verify {
         return Ok(json!({"operation":"verify","verified":true,"owner":Rel::verify(&args[0])?}));
@@ -32,6 +74,17 @@ pub(super) fn info(args: &[String], verify: bool) -> Result<Value, reliquary_mem
         Err(error) => Err(error),
     }
 }
+
+pub(super) fn repair_passphrase_tail(
+    args: &[String],
+    mut input: impl BufRead,
+) -> Result<Value, ProductError> {
+    validate_options(args, 1, &[("--stdin", false)])?;
+    let passphrase = rel_file::passphrase(&mut input, args.len() == 2, false)?;
+    let changed = Rel::repair_tail_with_passphrase(&args[0], &passphrase)?;
+    Ok(json!({"operation":"repair-tail","changed":changed}))
+}
+
 pub(super) fn history(args: &[String]) -> Result<Value, reliquary_memory::ProductError> {
     if args.first().map(String::as_str) == Some("archive") {
         validate_options(args, 2, &[("--offset", false), ("--limit", false)])?;
@@ -44,7 +97,7 @@ pub(super) fn history(args: &[String]) -> Result<Value, reliquary_memory::Produc
             .parse()
             .map_err(|_| invalid("limit must be an unsigned integer"))?;
         return Ok(
-            json!({"operation":"history_archive","page":Rel::read(&args[1], |owner| owner.conversations(offset, limit))?}),
+            json!({"operation":"history_archive","page":rel_file::read(&args[1], |owner| owner.conversations(offset, limit))?}),
         );
     }
     if args.first().map(String::as_str) == Some("proof") {
@@ -52,7 +105,7 @@ pub(super) fn history(args: &[String]) -> Result<Value, reliquary_memory::Produc
             return Err(invalid("history proof requires PATH"));
         }
         return Ok(
-            json!({"operation":"history_proof","proof":Rel::read(&args[1], |owner| owner.current_historical_proof())?}),
+            json!({"operation":"history_proof","proof":rel_file::read(&args[1], |owner| owner.current_historical_proof())?}),
         );
     }
     memory_history(args, false)
@@ -72,7 +125,7 @@ pub(super) fn memory_history(args: &[String], phy: bool) -> Result<Value, Produc
             None => owner.memory_history(id)?,
         }
     } else {
-        Rel::read(&args[1], |owner| match cut {
+        rel_file::read(&args[1], |owner| match cut {
             Some(version) => owner.memory_history_at_cut(id, version),
             None => owner.memory_history(id),
         })?

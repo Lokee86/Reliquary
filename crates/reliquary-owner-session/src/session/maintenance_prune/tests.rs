@@ -124,19 +124,19 @@ fn protected_terminal_prune_is_create_only_and_retains_approved_history() {
     let writer = RelWriter::open_protected_path(&source.0, owner, &key).unwrap();
     assert!(
         writer
-            .stage_protected_terminal_memory_prune(&rejected.0, &[live], owner, &key)
+            .stage_terminal_memory_prune(&rejected.0, &[live], Some((owner, &key)))
             .is_err()
     );
     assert!(!rejected.0.exists());
     let report = writer
-        .stage_protected_terminal_memory_prune(&output.0, &[retired], owner, &key)
+        .stage_terminal_memory_prune(&output.0, &[retired], Some((owner, &key)))
         .unwrap();
     assert_eq!(report.owner_id, owner.owner_id);
     assert_eq!(report.pruned_memories, 1);
     assert_eq!(fs::read(&source.0).unwrap(), original);
     assert!(
         writer
-            .stage_protected_terminal_memory_prune(&output.0, &[retired], owner, &key)
+            .stage_terminal_memory_prune(&output.0, &[retired], Some((owner, &key)))
             .is_err()
     );
     let encrypted = fs::read(&output.0).unwrap();

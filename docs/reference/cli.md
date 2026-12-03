@@ -16,7 +16,7 @@ No arguments, exactly `--help`/`-h`, and exactly `--version`/`-V` are special in
 
 Use a CLI built against a Core revision with live copied-source binding support to verify RELs containing those receipts. Native file import retains its explicit destination options.
 
-Protected REL operations go through the governing service. The readable header identifies the profile and owner for service discovery. [Protected REL key custody](../architecture/storage.md#protected-rel-key-custody)
+An owner can unlock a passphrase-protected REL directly. A managed encrypted REL uses the governing service named by its readable header. Governed commands can use the registered owner ID for any protection mode. [REL encryption](../architecture/storage.md#rel-encryption)
 
 ## Command families
 
@@ -24,9 +24,11 @@ Protected REL operations go through the governing service. The readable header i
 | --- | --- | --- |
 | `setup [--config FILE]` | Interactive terminal prompts. `--config` selects an existing CVCFG for a plain workspace. | Opens or creates the chosen workspace, sets up routes when requested, and prints the MCP launch entry on stdout. |
 | `mcp --rel PATH [--phy PATH] [--mount-rel PATH]… [--config FILE] [--read-only]` | Explicit selected owners. Omitted `--config` means no model runtime. Parent paths are admitted read-only. | Stdio tool server with scoped inspection and mutations. |
-| `mcp --rel PROTECTED_PATH --governance-config FILE --scope ID [--read-only]` | Service configuration and scope are required together. | Opens through the governing service and uses its registered PHY and model routes. |
-| `rel create PATH` | No creation flags | Creates a REL 2.1 with a fresh owner ID and `unspecified` header scope. Requires a new path. The former `--scope` flag returns `invalid_input`. |
-| `rel info PATH`, `rel verify PATH` | No flags | Read metadata or fully verify a current REL, including the original owner ID and stored scope. The info command uses a scoped reader and may restore a verified checkpoint. For a locked protected REL it reports only the readable protection header. Exactly one path required. |
+| `mcp --rel PATH_OR_ID --governance-config FILE --scope ID [--read-only]` | Service configuration and scope are required together. Use the owner ID for a registered plain REL. | Opens through the governing service and uses its registered PHY and model routes. |
+| `rel create PATH [--passphrase [--stdin]]` | `--passphrase` creates an encrypted REL. | Creates a REL 2.1 with a fresh owner ID and `unspecified` header scope at a new path. The former `--scope` flag returns `invalid_input`. |
+| `rel encrypt SOURCE DESTINATION [--stdin]` | Confirm an owner passphrase at the terminal or supply one line on stdin. | Publishes a verified encrypted copy to a new path. Both files carry the same owner ID and logical history. |
+| `rel info PATH [--unlock [--stdin]]`, `rel verify PATH [--stdin]` | `info` reports locked metadata by default. Use `--unlock` to inspect a passphrase-protected REL. `verify` prompts for its passphrase. | Reads metadata or verifies the current REL. The scoped `info` reader can restore a verified checkpoint. |
+| `rel repair-tail PATH [--stdin]` | Provide the owner passphrase. | Applies a lease-bound tail repair to a torn append on a passphrase-protected REL. |
 | `phy create PATH`, `phy info PATH`, `phy verify PATH` | no flags | Create/open/verify current PHY. Exactly one path required. |
 | `rel import PATH --source FILE --format chatgpt\|normalized [--start TIME --end TIME] [--phy FILE] [--dry-run] [--process] [--config FILE]` | `--start` and `--end` must appear together. `--dry-run` and `--process` are mutually exclusive. `--config` requires `--process`. | ChatGPT raw exports may use half-open RFC3339 time selection. Normalized source selection is in its manifest. Dry run returns a plan; default stages import; `--process` also runs configured processing. Import diagnostics are stderr. |
 | `rel process PATH --until idle\|ready\|entity-resolution [--config FILE] [--import ID] [--phy FILE] [--max-episodes N] [--live-status]` | Config defaults to `reliquary.cfg`. The episode cap defaults to 128 and must be 1..=`MAX_PROCESS_EPISODES`. The target is required. `entity-resolution` requires an import ID. | Processes live work or a native import. The Entity Resolution target finishes Insomnia, extracts mention spans before Dream, and resolves them after Dream. |
@@ -64,34 +66,37 @@ For Archive hybrid search, run `rel search PATH --mode hybrid --scope archive --
 
 The CLI accepts explicit RFC3339 bounds for temporal Archive search. Embedded chat hosts can instead resolve natural-language dates using the Root API with an admitted request time and IANA calendar zone. [Temporal search in the Root API](../public-product-api.md#temporal-search)
 
+Owner-local passphrase prompts use the terminal with echo disabled. Commands that accept `--stdin` read one passphrase line from a trusted input stream. The passphrase stays out of the command arguments and JSON responses. Local Memory and Archive commands prompt when mounting a portable REL.
+
 ## Protected RELs and the governing service
 
-The service holds one governance profile, serves its registered PHYs, and opens the protected RELs in that profile. CLI inspection uses the same local service API as host integrations. A plain REL and PHY continue to use the ordinary CLI.
+The service holds one governance profile, serves its registered PHYs, and opens plain, passphrase-protected, and service-managed RELs. CLI inspection uses the same service API as host integrations. Use a registered owner ID or an encrypted REL path to address an owner through the service.
 
 | Command | Behavior |
 | --- | --- |
 | `governance <CONFIG> initialize-standalone <SCOPE_ID> <REL_ID> <PHY_ID>` | Verify the owner's Google sign-in and create a policy catalog for the registered PHY and initial General REL. |
 | `governance <CONFIG> provision-keys` | Provision the profile key and confirm the owner-held recovery secret at the terminal. |
-| `governance <CONFIG> convert <SOURCE>` | Convert a quiesced source in the profile's private `custody` directory. |
-| `governance <CONFIG> create <REL_ID>` | Create a protected REL for an owner already registered in policy. |
+| `governance <CONFIG> convert <SOURCE>` | Install a service-managed encrypted copy of a quiesced source in the profile's private `custody` directory. |
+| `governance <CONFIG> enroll <SOURCE>` | Enroll a registered plain or passphrase-protected REL from custody. For a portable file the owner enters the passphrase once and the service retains its wrapped data key. |
+| `governance <CONFIG> create <REL_ID> [--plain]` | Create a REL for an owner already registered in policy. Choose `--plain` for a plain file. The default uses managed encryption. |
 | `governance <CONFIG> serve` | Start the profile-local service under the account that owns its directory and keys. |
-| `governance <CONFIG> info <REL_PATH> <SCOPE_ID>` | Verify standalone sign-in and inspect the registered REL through the running service. |
-| `governance <CONFIG> verify <REL_PATH> <SCOPE_ID>` | Verify the authenticated stream and accepted logical history with the explicit verify grant. |
-| `governance <CONFIG> repair-tail <REL_PATH> <SCOPE_ID>` | Apply a lease-bound repair of an authenticated torn append with the explicit repair grant. |
-| `governance <CONFIG> operate <REL_PATH> <SCOPE_ID> <JSON_OPERATION>` | Invoke a supported governed operation with the same scope and sign-in checks. |
+| `governance <CONFIG> info <PATH_OR_ID> <SCOPE_ID>` | Verify standalone sign-in and inspect the registered REL through the running service. |
+| `governance <CONFIG> verify <PATH_OR_ID> <SCOPE_ID>` | Verify the owner stream and accepted logical history with the explicit verify grant. |
+| `governance <CONFIG> repair-tail <PATH_OR_ID> <SCOPE_ID>` | Apply a lease-bound repair of a torn append with the explicit repair grant. |
+| `governance <CONFIG> operate <PATH_OR_ID> <SCOPE_ID> <JSON_OPERATION>` | Invoke a supported governed operation with the same scope and sign-in checks. |
 
 The JSON configuration names `profile_id`, `directory` and `policy`. Use a service-account-only directory. Paths are resolved relative to the configuration file. Optional `handoff_key_file` refers to the separate profile key shared with a trusted host for login assertions. Configure `google_client_id` and, if required, `google_client_secret_file` for standalone sign-in. `phys` maps registered PHY owner IDs to their existing files. `runtime_config` selects the service's configured retrieval routes. On Windows, the CLI and service use the same user and login session for the local pipe.
 
-Use `governance <CONFIG> backup <DEST>` for a verified encrypted profile backup. Restore into a new directory with `governance <CONFIG> restore <BACKUP>` and a `policy` path of `policy.sqlite3` inside that directory. Use `review-restored` to inspect the recovered policy and `approve-restored <REVISION>` to reopen admission for the reviewed revision. `rotate-keys` rewraps the profile's existing keys. Recovery uses the separately stored owner secret at the local terminal.
+Use `governance <CONFIG> backup <DEST>` to back up a profile with provisioned wrapping custody. Backup seals the policy and keeps owner files in their installed modes. Restore into a new directory with `governance <CONFIG> restore <BACKUP>` and a `policy` path of `policy.sqlite3` inside that directory. Use `review-restored` to inspect the recovered policy and `approve-restored <REVISION>` to reopen admission for the reviewed revision. `rotate-keys` rewraps the profile's existing keys. Recovery uses the separately stored owner secret at the local terminal.
 
-The normal `rel info` command can read the protected header and report its profile, owner and locked status. Owner data and authenticated status require a service request. [Profile governance](../architecture/governance.md)
+The normal `rel info` command reports the locked header's owner and key IDs. A managed REL also reports its profile and uses the service for authenticated owner access. [Profile governance](../architecture/governance.md)
 
 
 ## Standalone setup and MCP
 
 `setup` sends prompts and import follow-up commands to stderr. Its stdout JSON contains the absolute command and arguments for the selected workspace. It displays a read-only or writable choice, and stages an explicitly selected export using the existing import command. The real import ID is included in the follow-up commands.
 
-`mcp` starts the MCP stdio transport directly. Stdout is reserved for JSON-RPC. The process keeps its admitted local scope until disconnect. Exact tool references are usable immediately when the selected owner authorizes them. Tool errors carry the same safe diagnostic and operation reference fields as the CLI. A protected launch signs in through the service in the browser. [MCP workflow](../operator-workflow.md#connect-a-standalone-mcp-client) · [Standalone product operations](../public-product-api.md#standalone-tool-operations)
+`mcp` starts the MCP stdio transport directly. Stdout is reserved for JSON-RPC. The process keeps its admitted local scope until disconnect. Exact tool references are usable immediately when the selected owner authorizes them. Tool errors carry the same safe diagnostic and operation reference fields as the CLI. A governed launch signs in through the service in the browser. A direct launch with a portable REL needs a terminal for the passphrase prompt. [MCP workflow](../operator-workflow.md#connect-a-standalone-mcp-client) · [Standalone product operations](../public-product-api.md#standalone-tool-operations)
 
 ## Configuration commands
 

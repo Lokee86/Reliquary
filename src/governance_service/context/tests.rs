@@ -69,6 +69,14 @@ impl EmbeddingEndpoint for PausedContext {
 
 #[test]
 fn context_requires_host_confirmation_and_current_source_grants() {
+    use crate::governance_service::tests::Storage;
+    for mode in [Storage::Managed, Storage::Plain, Storage::Portable] {
+        verify_context_admission(mode);
+    }
+}
+
+fn verify_context_admission(mode: crate::governance_service::tests::Storage) {
+    use crate::governance_service::tests::Storage;
     fs::create_dir_all(".test-tmp").unwrap();
     let directory = tempfile::tempdir_in(".test-tmp").unwrap();
     let profile = ProfileId::new();
@@ -141,8 +149,10 @@ fn context_requires_host_confirmation_and_current_source_grants() {
         Arc::new(TestKeyStore::default()),
     )
     .unwrap();
-    keys.provision(&RecoverySecret::generate().unwrap())
-        .unwrap();
+    if mode != Storage::Plain {
+        keys.provision(&RecoverySecret::generate().unwrap())
+            .unwrap();
+    }
     let signer = HostHandoffKey::from_bytes([9; 32]);
     let (entered, wait_for_entry) = sync_channel(0);
     let (resume, wait_for_resume) = sync_channel(0);
@@ -173,7 +183,24 @@ fn context_requires_host_confirmation_and_current_source_grants() {
     .unwrap()
     .with_runtime(runtime);
     let owner = OwnerId::from_bytes(rel.as_bytes());
-    service.create_protected_rel(owner).unwrap();
+    match mode {
+        Storage::Plain => service.create_plain_rel(owner).unwrap(),
+        Storage::Managed => service.create_protected_rel(owner).unwrap(),
+        Storage::Portable => {
+            let source = service.directory.join("custody/context.rel");
+            let passphrase = "portable Context fixture passphrase";
+            let protection =
+                reliquary_owner_session::PassphraseProtection::create(owner.as_bytes(), passphrase)
+                    .unwrap();
+            drop(
+                reliquary_owner_session::RelWriter::create_passphrase_path(&source, &protection)
+                    .unwrap(),
+            );
+            service
+                .enroll_rel_in_custody(&source, Some(passphrase))
+                .unwrap();
+        }
+    }
     service.mount_phylactery(phy, &phy_path).unwrap();
     let target = GovernedRelTarget { owner, scope };
 
@@ -282,6 +309,13 @@ fn context_requires_host_confirmation_and_current_source_grants() {
         payload: source.to_vec(),
     };
     let sealed = context.seal_delivery(&service, operation.clone()).unwrap();
+    assert_eq!(
+        service
+            .directory
+            .join(crate::governance_service::storage::CONTEXT_KEY_FILE)
+            .is_file(),
+        mode != Storage::Managed,
+    );
     assert_eq!(sealed.stable_id, operation.stable_id);
     assert_eq!(sealed.payload_digest, operation.payload_digest);
     assert_eq!(

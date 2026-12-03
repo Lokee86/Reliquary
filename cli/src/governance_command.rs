@@ -1,4 +1,4 @@
-//! Operator commands and authenticated local inspection for protected RELs.
+//! Operator commands and authenticated local inspection for governed RELs.
 
 use super::*;
 use reliquary_memory::{
@@ -196,6 +196,22 @@ pub(super) fn run(args: &[String]) -> Result<Value, ProductError> {
             let owner = config.service()?.convert_rel_in_custody(source)?;
             Ok(json!({"ok":true,"owner_id":owner}))
         }
+        ("enroll", [source]) => {
+            let passphrase = if rel_file::has_passphrase(Path::new(source)) {
+                Some(rel_file::prompt()?)
+            } else {
+                None
+            };
+            let owner = config
+                .service()?
+                .enroll_rel_in_custody(source, passphrase.as_deref().map(String::as_str))?;
+            Ok(json!({"ok":true,"owner_id":owner}))
+        }
+        ("create", [owner, flag]) if flag == "--plain" => {
+            let owner = owner.parse::<OwnerId>()?;
+            config.service()?.create_plain_rel(owner)?;
+            Ok(json!({"ok":true,"owner_id":owner}))
+        }
         ("create", [owner]) => {
             let owner = owner.parse::<OwnerId>()?;
             config.service()?.create_protected_rel(owner)?;
@@ -242,21 +258,24 @@ fn validate_target(
     file: &str,
     scope: &str,
 ) -> Result<(GovernedClient, GovernedRelTarget), ProductError> {
-    let header = Rel::protected_info(file)?.ok_or_else(|| invalid("expected a protected REL"))?;
-    if header.governing_profile_id != config.profile_id.to_string() {
-        return Err(invalid("REL and configured governing profile differ"));
-    }
+    let owner = match file.parse::<OwnerId>() {
+        Ok(owner) => owner,
+        Err(_) => {
+            let header = Rel::protected_info(file)?
+                .ok_or_else(|| invalid("use the registered owner ID for a plain governed REL"))?;
+            if !header.is_passphrase_protected()
+                && header.governing_profile_id != config.profile_id.to_string()
+            {
+                return Err(invalid("REL and configured governing profile differ"));
+            }
+            header.owner_id
+        }
+    };
     let scope = scope
         .parse::<GovernanceScopeId>()
         .map_err(|_| invalid("invalid governance scope ID"))?;
     let client = GovernedClient::for_profile(&config.directory, config.profile_id)?;
-    Ok((
-        client,
-        GovernedRelTarget {
-            scope,
-            owner: header.owner_id,
-        },
-    ))
+    Ok((client, GovernedRelTarget { scope, owner }))
 }
 
 pub(crate) fn sign_in(
