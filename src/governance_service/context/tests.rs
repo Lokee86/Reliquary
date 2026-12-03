@@ -44,13 +44,13 @@ impl GeneralEndpoint for PausedContext {
             .contains(&Value::from("declare"))
         {
             return Ok(serde_json::json!({
-                "action": "search_archive", "query": "the review", "reference": null,
-                "time_basis": null, "memories": [],
+                "action": "look_up",
+                "lookups": [{"tool": "search_archive", "value": "the review", "time_basis": null}],
+                "memories": [],
             }));
         }
         Ok(serde_json::json!({
-            "action": "declare", "query": null, "reference": null,
-            "time_basis": null, "memories": [],
+            "action": "declare", "lookups": [], "memories": [],
         }))
     }
 }

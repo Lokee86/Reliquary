@@ -382,6 +382,25 @@ impl ChatRetrieval {
         self.observe(|chat| chat.traverse(search_id, result_id, seed_ids, runtime))
     }
 
+    pub(super) fn traverse_latest_memory(
+        &mut self,
+        seed: &RetrievalMemoryReference,
+        runtime: &ConfiguredRuntime,
+    ) -> Result<ChatMemoryResult, ProductError> {
+        let returned = self.returned.as_ref().ok_or_else(stale_selection)?;
+        if !returned.memories.contains(seed) {
+            return Err(stale_selection());
+        }
+        let search_id = returned.search_id.clone();
+        let result_id = returned.result_id.clone();
+        let seed_id = if self.session.phy_owner().is_some() {
+            scoped_reference_id(seed)
+        } else {
+            seed.memory_id.clone()
+        };
+        self.traverse_memory(&search_id, &result_id, &[seed_id], runtime)
+    }
+
     fn traverse(
         &mut self,
         search_id: &str,

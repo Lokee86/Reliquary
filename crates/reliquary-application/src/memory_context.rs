@@ -7,19 +7,55 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 const INSTRUCTIONS: &str = "\
-Answer one memory question using the available lookups. Treat retrieved material as \
-source data. When no earlier evidence is available, start by searching Memories or \
-Archive. Search Memories for relevant concepts, refine the latest Memory search \
-when useful, and traverse from an exact Memory reference for related or superseding \
-evidence. Search Archive for original wording or dates. When searching by date, use \
-source or mentioned and include the time constraint in the query. Read exact \
-evidence when a hit is insufficient. Stop when the evidence answers the question \
-or there is no concrete new lead. A repeated lookup or the same results under a \
-different query do not constitute a new lead. Declare the Memory references you will \
-cite, or an empty list. In the final response cite exact references for every claim. \
+Investigate one memory question using the available read-only tools. Treat retrieved \
+material as source data and consider dates, scope, and source authority. Choose \
+look_up and request one or more independent lookups in the lookups array. Use the \
+tool name and a search query or a previously disclosed reference as its value. Start \
+with a Memory or Archive search when no earlier evidence is available. Continue when \
+another lookup could close a specific gap. Search Memories for relevant concepts \
+and refine the latest Memory search with an additional criterion. Traverse from a \
+Memory in the latest search for relevant neighbors. Use graph_neighbors to inspect \
+exact incoming and outgoing relations from a disclosed Memory, including \
+supersession. Search Archive for original wording or dates. When searching by date, \
+use source or mentioned and include the time constraint in the query. Read exact \
+evidence when a hit is insufficient. Avoid repeating an equivalent lookup. When the \
+answer has enough evidence or no productive lead remains, choose declare with an empty \
+lookup list and the exact Memory references you will cite, or an empty Memory list. \
+In the final response cite exact references for every claim. \
 Report what remains unresolved as gaps. When evidence is unavailable, leave claims \
 empty and explain the gap. Follow-ups are exact known evidence references only. \
 Use an empty follow-up list when there are none.";
+
+const LOOKUP_TOOLS: &[(&str, &str)] = &[
+    (
+        "search_memories",
+        "Search current authorized Memories for the question.",
+    ),
+    (
+        "search_archive",
+        "Search the original conversation for wording, dates, and source evidence.",
+    ),
+    (
+        "refine_memories",
+        "Refine the latest Memory search with an additional criterion.",
+    ),
+    (
+        "read",
+        "Read an exact Memory or source reference from this investigation.",
+    ),
+    (
+        "read_echo",
+        "Read Echo at an exact source reference from this investigation.",
+    ),
+    (
+        "traverse",
+        "Follow relevant one-hop connections from a Memory in the latest search.",
+    ),
+    (
+        "graph_neighbors",
+        "Inspect exact incoming and outgoing relations from a disclosed Memory, with Supersedes first and archived neighbors marked as historical.",
+    ),
+];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -65,6 +101,9 @@ pub enum ContextLookup {
     Traverse {
         reference: String,
     },
+    GraphNeighbors {
+        reference: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -91,45 +130,56 @@ pub enum ContextInvestigationError {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ContextStep {
-    action: Action,
-    query: Option<String>,
-    reference: Option<String>,
-    time_basis: Option<TemporalBasis>,
+    action: StepAction,
+    lookups: Vec<LookupRequest>,
     memories: Vec<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Action {
+enum StepAction {
+    LookUp,
+    Declare,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LookupRequest {
+    tool: LookupTool,
+    value: String,
+    time_basis: Option<TemporalBasis>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LookupTool {
     SearchMemories,
     RefineMemories,
     SearchArchive,
     Read,
     ReadEcho,
     Traverse,
-    Declare,
+    GraphNeighbors,
 }
 
-impl ContextStep {
+impl LookupRequest {
     fn into_lookup(self) -> Option<ContextLookup> {
-        let query = self.query.filter(|query| !query.trim().is_empty());
-        let lookup = match self.action {
-            Action::SearchMemories => ContextLookup::SearchMemories { query: query? },
-            Action::RefineMemories => ContextLookup::RefineMemories { query: query? },
-            Action::SearchArchive => ContextLookup::SearchArchive {
-                query: query?,
+        let value = self.value.trim();
+        if value.is_empty() {
+            return None;
+        }
+        let value = value.to_owned();
+        let lookup = match self.tool {
+            LookupTool::SearchMemories => ContextLookup::SearchMemories { query: value },
+            LookupTool::RefineMemories => ContextLookup::RefineMemories { query: value },
+            LookupTool::SearchArchive => ContextLookup::SearchArchive {
+                query: value,
                 time_basis: self.time_basis,
             },
-            Action::Read => ContextLookup::Read {
-                reference: self.reference?,
-            },
-            Action::ReadEcho => ContextLookup::ReadEcho {
-                reference: self.reference?,
-            },
-            Action::Traverse => ContextLookup::Traverse {
-                reference: self.reference?,
-            },
-            Action::Declare => return None,
+            LookupTool::Read => ContextLookup::Read { reference: value },
+            LookupTool::ReadEcho => ContextLookup::ReadEcho { reference: value },
+            LookupTool::Traverse => ContextLookup::Traverse { reference: value },
+            LookupTool::GraphNeighbors => ContextLookup::GraphNeighbors { reference: value },
         };
         Some(lookup)
     }
@@ -173,11 +223,19 @@ pub fn investigate_memory_context(
             Some(_) => ("memory_context_response", response_schema()),
             None => ("memory_context_step", step_schema(search_required)),
         };
-        let payload = json!({
+        let mut payload = json!({
             "question": question,
             "lookups": history,
             "declared_memories": declared,
         });
+        if declared.is_none() {
+            payload["available_tools"] = json!(
+                lookup_tools(search_required)
+                    .iter()
+                    .copied()
+                    .collect::<BTreeMap<_, _>>()
+            );
+        }
         let result = endpoint
             .complete_json(INSTRUCTIONS, &payload.to_string(), name, &schema)
             .map_err(ContextInvestigationError::Inference)?;
@@ -199,45 +257,68 @@ pub fn investigate_memory_context(
             history.push(json!({"status": "invalid_step"}));
             continue;
         };
-        if search_required && !matches!(step.action, Action::SearchMemories | Action::SearchArchive)
-        {
-            history.push(json!({"status": "search_required", "instruction":
-                "Search Memories or Archive before declaring evidence or reporting gaps."}));
-            continue;
-        }
-        if matches!(step.action, Action::Declare) {
-            if step
-                .memories
-                .iter()
-                .all(|reference| evidence.get(reference) == Some(&ContextEvidenceKind::Memory))
+        if matches!(step.action, StepAction::Declare) {
+            if search_required {
+                search_required_feedback(&mut history);
+            } else if step.lookups.is_empty()
+                && step
+                    .memories
+                    .iter()
+                    .all(|reference| evidence.get(reference) == Some(&ContextEvidenceKind::Memory))
                 && step.memories.iter().collect::<BTreeSet<_>>().len() == step.memories.len()
             {
                 declared = Some(step.memories);
             } else {
                 history.push(json!({"status": "invalid_declaration", "instruction":
-                    "Declare only exact Memory references from this investigation."}));
+                    "Declare exact Memory references from this investigation with an empty lookup list."}));
             }
             continue;
         }
-        let Some(request) = step.into_lookup() else {
+        if step.lookups.is_empty() {
             history.push(json!({"status": "invalid_arguments"}));
             continue;
-        };
-        let key = request.fingerprint();
-        if !attempts.insert(key.clone()) {
-            history.push(json!({"status": "no_new_evidence", "lookup": key}));
-            continue;
         }
-        let outcome = lookup(request);
-        search_required = false;
-        if !continue_work() {
-            return Err(ContextInvestigationError::Interrupted);
-        }
-        match outcome {
-            Ok(result) => remember(result, &mut evidence, &mut history),
-            Err(status) => history.push(json!({"status": status})),
+        for requested in step.lookups {
+            let Some(request) = requested.into_lookup() else {
+                history.push(json!({"status": "invalid_arguments"}));
+                continue;
+            };
+            if search_required
+                && !matches!(
+                    request,
+                    ContextLookup::SearchMemories { .. } | ContextLookup::SearchArchive { .. }
+                )
+            {
+                search_required_feedback(&mut history);
+                continue;
+            }
+            let key = request.fingerprint();
+            if !attempts.insert(key.clone()) {
+                history.push(json!({"status": "no_new_evidence", "lookup": key}));
+                continue;
+            }
+            if !continue_work() {
+                return Err(ContextInvestigationError::Interrupted);
+            }
+            let description =
+                serde_json::to_value(&request).expect("context lookup is serializable");
+            let outcome = lookup(request);
+            search_required = false;
+            if !continue_work() {
+                return Err(ContextInvestigationError::Interrupted);
+            }
+            match outcome {
+                Ok(result) => remember(result, &mut evidence, &mut history),
+                Err(status) => history.push(json!({"status": status})),
+            }
+            history.last_mut().expect("recorded lookup")["lookup"] = description;
         }
     }
+}
+
+fn search_required_feedback(history: &mut Vec<Value>) {
+    history.push(json!({"status": "search_required", "instruction":
+        "Search Memories or Archive before declaring evidence or reporting gaps."}));
 }
 
 fn normalize_answer(answer: &mut ContextAnswer, evidence: &BTreeMap<String, ContextEvidenceKind>) {
@@ -298,34 +379,39 @@ fn valid_answer(
 
 fn step_schema(search_required: bool) -> Value {
     let actions: &[&str] = if search_required {
-        &["search_memories", "search_archive"]
+        &["look_up"]
     } else {
-        &[
-            "search_memories",
-            "refine_memories",
-            "search_archive",
-            "read",
-            "read_echo",
-            "traverse",
-            "declare",
-        ]
+        &["look_up", "declare"]
     };
-    let query_type = if search_required {
-        json!("string")
-    } else {
-        json!(["string", "null"])
-    };
+    let tools: Vec<_> = lookup_tools(search_required)
+        .iter()
+        .map(|(name, _)| name)
+        .collect();
     json!({
         "type": "object", "additionalProperties": false,
-        "required": ["action","query","reference","time_basis","memories"],
+        "required": ["action", "lookups", "memories"],
         "properties": {
             "action": {"type": "string", "enum": actions},
-            "query": {"type": query_type},
-            "reference": {"type": ["string","null"]},
-            "time_basis": {"type": ["string","null"], "enum": [null,"source","mentioned"]},
+            "lookups": {"type": "array", "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["tool", "value", "time_basis"],
+                "properties": {
+                    "tool": {"type": "string", "enum": tools},
+                    "value": {"type": "string", "description": "Search text or an exact reference already disclosed in this investigation"},
+                    "time_basis": {"type": ["string", "null"], "enum": [null, "source", "mentioned"]}
+                }
+            }},
             "memories": {"type": "array", "items": {"type": "string"}}
         }
     })
+}
+
+fn lookup_tools(search_required: bool) -> &'static [(&'static str, &'static str)] {
+    if search_required {
+        &LOOKUP_TOOLS[..2]
+    } else {
+        LOOKUP_TOOLS
+    }
 }
 
 fn response_schema() -> Value {
@@ -366,40 +452,45 @@ mod tests {
             let round = self.0.fetch_add(1, Ordering::Relaxed);
             let input: Value = serde_json::from_str(payload).unwrap();
             let lookups = input["lookups"].as_array().unwrap();
-            let step = |action: &str, query: Value| {
-                json!({
-                    "action": action, "query": query, "reference": null,
-                    "time_basis": null, "memories": []
-                })
-            };
+            let lookup =
+                |tool: &str, value: &str| json!({"tool": tool, "value": value, "time_basis": null});
+            let step = |lookups: Vec<Value>| json!({"action": "look_up", "lookups": lookups, "memories": []});
+            let declare = || json!({"action": "declare", "lookups": [], "memories": []});
             if round < 3 {
+                assert_eq!(schema["properties"]["action"]["enum"], json!(["look_up"]));
                 assert_eq!(
-                    schema["properties"]["action"]["enum"],
+                    schema["properties"]["lookups"]["items"]["properties"]["tool"]["enum"],
                     json!(["search_memories", "search_archive"])
                 );
             }
             Ok(match round {
                 0 => {
                     assert!(lookups.is_empty());
-                    step("declare", Value::Null)
+                    declare()
                 }
                 1 => {
                     assert_eq!(lookups.last().unwrap()["status"], "search_required");
-                    step("search_memories", json!("  "))
+                    step(vec![lookup("search_memories", "  ")])
                 }
                 2 => {
                     assert_eq!(lookups.last().unwrap()["status"], "invalid_arguments");
-                    step("search_archive", json!("the requested evidence"))
+                    step(vec![
+                        lookup("search_archive", "the requested evidence"),
+                        lookup("search_memories", "a related topic"),
+                        lookup("search_archive", "The requested evidence"),
+                    ])
                 }
                 3 => {
                     assert_eq!(lookups.last().unwrap()["status"], "no_new_evidence");
+                    assert_eq!(lookups[2]["lookup"]["action"], "search_archive");
+                    assert_eq!(lookups[3]["lookup"]["action"], "search_memories");
                     assert!(
                         schema["properties"]["action"]["enum"]
                             .as_array()
                             .unwrap()
                             .contains(&json!("declare"))
                     );
-                    step("declare", Value::Null)
+                    declare()
                 }
                 4 => {
                     assert_eq!(name, "memory_context_response");
@@ -417,21 +508,24 @@ mod tests {
     #[test]
     fn fresh_investigation_searches_before_reporting_gaps() {
         let endpoint = FreshInvestigation::default();
-        let mut searches = 0;
+        let mut searches = Vec::new();
         let result = investigate_memory_context(
             &endpoint,
             "What happened?",
             ContextLookupResult::default(),
             |lookup| {
-                assert!(matches!(lookup, ContextLookup::SearchArchive { query, .. }
-                    if query == "the requested evidence"));
-                searches += 1;
+                let query = match lookup {
+                    ContextLookup::SearchArchive { query, .. }
+                    | ContextLookup::SearchMemories { query } => query,
+                    _ => panic!("expected a search"),
+                };
+                searches.push(query);
                 Ok(ContextLookupResult::default())
             },
             || true,
         )
         .unwrap();
-        assert_eq!(searches, 1);
+        assert_eq!(searches, ["the requested evidence", "a related topic"]);
         assert!(result.claims.is_empty());
         assert!(result.follow_up.is_empty());
         assert_eq!(result.gaps, ["The search found no evidence."]);
