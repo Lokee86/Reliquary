@@ -293,6 +293,8 @@ Direct inspection, Memory and Pin edits, ranked recall, and copied-source operat
 
 `GovernedRelOperation::ResumeCapture` accepts the exact accepted native import ID and optional original host source identity. It requires Admit Work and uses the receipt's registered PHY when the work is routed. Capture acknowledgement means the source was durably staged. The service owns subsequent processing and recovers open canonical receipts on startup. [Copied-source processing](architecture/governance.md#copied-source-processing)
 
+`GovernedRelOperation::WorkControls` returns the durable revision, pause state and exact retry targets under View Work. `ControlWork` applies a `SourceProcessingRequest` under Pause Work, Resume Work or Retry Work as appropriate. It uses the same request IDs and expected revisions as hosted processing controls. Supply the original attested source identity for a legacy copied receipt. Resume may be retried after an active worker yields. [Copied-source processing](architecture/governance.md#copied-source-processing)
+
 `GovernedRelOperation::PruneMemory` accepts up to 128 exact terminal Memory IDs and requires Prune Memory for that REL. The receipt identifies a verified encrypted maintenance artifact by its service-generated ID and includes the prune manifest digest. The active REL and its mount stay in use.
 
 `GovernedRelOperation::Copy` requires Copy Owner and returns the service artifact ID and logical proof of an authenticated encrypted snapshot. The service supplies the destination in its private artifact directory.

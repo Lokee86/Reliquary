@@ -111,6 +111,11 @@ pub enum GovernedRelOperation {
         import_id: String,
         source_identity: Option<GovernedSourceIdentity>,
     },
+    WorkControls,
+    ControlWork {
+        request: crate::SourceProcessingRequest,
+        source_identity: Option<GovernedSourceIdentity>,
+    },
     ChangeSource {
         source_identity: Option<GovernedSourceIdentity>,
         conversation: String,
@@ -223,6 +228,12 @@ impl GovernedRelOperation {
             Self::Recall { .. } => vec![Permission::Recall],
             Self::Capture { .. } => vec![Permission::CaptureTurn],
             Self::ResumeCapture { .. } => vec![Permission::AdmitWork],
+            Self::WorkControls => vec![Permission::ViewWork],
+            Self::ControlWork { request, .. } => vec![match request.action {
+                crate::SourceProcessingAction::Pause => Permission::PauseWork,
+                crate::SourceProcessingAction::Resume => Permission::ResumeWork,
+                crate::SourceProcessingAction::Retry { .. } => Permission::RetryWork,
+            }],
             Self::ChangeSource { delete: true, .. } => vec![Permission::WithdrawSource],
             Self::ChangeSource { .. } => vec![Permission::RewindSource],
             Self::ReadCopiedSource { .. } => vec![Permission::ReadArchive, Permission::ReadEcho],
@@ -293,6 +304,9 @@ impl GovernedRelOperation {
             Self::Management(_) => unreachable!("management has its own scoped preparation"),
             Self::ResumeCapture { .. } => {
                 unreachable!("receipt processing is routed before owner operations")
+            }
+            Self::WorkControls | Self::ControlWork { .. } => {
+                unreachable!("source processing controls use the service dispatch lock")
             }
             Self::Capture {
                 source_identity: _,
@@ -643,6 +657,12 @@ impl GovernedService {
                 source_identity.as_ref(),
                 publish,
             );
+        }
+        if matches!(operation, GovernedRelOperation::WorkControls) {
+            return self.work_controls(session, target, publish);
+        }
+        if let GovernedRelOperation::ControlWork { request, source_identity } = operation {
+            return self.control_work(session, target, request, source_identity.as_ref(), publish);
         }
         if matches!(operation, GovernedRelOperation::Verify) {
             return self.verify_registered(session, target, publish);

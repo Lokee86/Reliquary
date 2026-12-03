@@ -225,6 +225,32 @@ impl SourceProcessingControls {
         request: SourceProcessingRequest,
         job: Option<&OwnerProcessingJob>,
         follow_up_active: bool,
+        check_source: impl FnMut(&ImportRetryTarget) -> Result<(), ProductError>,
+    ) -> Result<SourceProcessingReceipt, ProductError> {
+        self.command_with_recovery(instance, owner, request, job, follow_up_active, true, check_source)
+    }
+
+    /// Apply only the authorized command. A prior retry can be recovered by
+    /// replaying its exact request, or by the service's restart path.
+    pub(crate) fn command_exact(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+        request: SourceProcessingRequest,
+        job: Option<&OwnerProcessingJob>,
+        check_source: impl FnMut(&ImportRetryTarget) -> Result<(), ProductError>,
+    ) -> Result<SourceProcessingReceipt, ProductError> {
+        self.command_with_recovery(instance, owner, request, job, false, false, check_source)
+    }
+
+    fn command_with_recovery(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+        request: SourceProcessingRequest,
+        job: Option<&OwnerProcessingJob>,
+        follow_up_active: bool,
+        recover_other: bool,
         mut check_source: impl FnMut(&ImportRetryTarget) -> Result<(), ProductError>,
     ) -> Result<SourceProcessingReceipt, ProductError> {
         let phase = match &request.action {
@@ -235,7 +261,7 @@ impl SourceProcessingControls {
         crate::error::observe(OPERATION, phase, || {
             let busy = follow_up_active || job.is_some_and(|job| !job.is_finished());
             let (receipt, paused) =
-                self.apply(instance, owner, request, busy, &mut check_source)?;
+                self.apply(instance, owner, request, busy, recover_other, &mut check_source)?;
             if paused && let Some(job) = job {
                 job.request_stop();
             }
@@ -249,6 +275,7 @@ impl SourceProcessingControls {
         owner: OwnerId,
         request: SourceProcessingRequest,
         busy: bool,
+        recover_other: bool,
         check_source: &mut impl FnMut(&ImportRetryTarget) -> Result<(), ProductError>,
     ) -> Result<(SourceProcessingReceipt, bool), ProductError> {
         if request.request_id.is_empty()
@@ -287,6 +314,12 @@ impl SourceProcessingControls {
                     "processing request ID was already used",
                 ));
             }
+            if !replay && !recover_other {
+                return Err(control_error(
+                    ProductErrorKind::Conflict,
+                    "pending processing retry requires its original request",
+                ));
+            }
             if busy {
                 return Err(control_error(
                     ProductErrorKind::Conflict,
@@ -317,6 +350,12 @@ impl SourceProcessingControls {
                 SourceProcessingOutcome::PauseAccepted
             }
             SourceProcessingAction::Resume => {
+                if busy && !recover_other {
+                    return Err(control_error(
+                        ProductErrorKind::Conflict,
+                        "source processing is yielding",
+                    ));
+                }
                 journal.paused = false;
                 SourceProcessingOutcome::Resumed
             }
@@ -370,6 +409,17 @@ impl SourceProcessingControls {
         }
         require_authority(instance, owner, destination)?;
         Ok(!journal.paused)
+    }
+
+    /// Check the durable dispatch gate without applying a pending retry.
+    pub(crate) fn permits_dispatch_read_only(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+    ) -> Result<bool, ProductError> {
+        let (history, _) = self.binding(instance, owner)?;
+        let journal = self.load(owner, history)?;
+        Ok(!journal.paused && journal.pending.is_none())
     }
 
     fn finish_retry(

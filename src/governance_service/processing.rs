@@ -6,6 +6,7 @@ use reliquary_runtime_gateway::{GatewayError, ProcessingPublicationFence};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+mod controls;
 #[cfg(test)]
 mod tests;
 
@@ -58,8 +59,7 @@ impl GovernedService {
         if source.is_some() && session.host_login.is_none() {
             return Err(denied());
         }
-        let profile = self.profile().to_string();
-        let default_principal = format!("governed:{profile}");
+        let (profile, default_principal) = self.canonical_capture_identity();
         let (profile, principal) = source
             .map(|source| (source.profile.as_str(), source.principal.as_str()))
             .unwrap_or((&profile, &default_principal));
@@ -131,7 +131,7 @@ impl GovernedService {
             .authorize(&session.actor, &requests)
             .map_err(policy_error)?;
         let fence = self.scoped_publication_fence(session, &requests);
-        let result = self.launch_import(target.owner, principal, accepted, fence)?;
+        let result = self.launch_import(target.owner, principal, accepted, fence, false)?;
         Ok((result, requests))
     }
 
@@ -174,8 +174,7 @@ impl GovernedService {
         if policy.recovery_review_required {
             return;
         }
-        let profile = self.profile().to_string();
-        let principal = format!("governed:{profile}");
+        let (profile, principal) = self.canonical_capture_identity();
         let phys: Vec<_> = policy
             .members
             .values()
@@ -219,7 +218,7 @@ impl GovernedService {
                     )
                     .map_err(|_| GatewayError::CredentialRevoked)
             });
-            let _ = self.launch_import(owner, &principal, accepted, fence);
+            let _ = self.launch_import(owner, &principal, accepted, fence, true);
         }
     }
 
@@ -229,6 +228,7 @@ impl GovernedService {
         principal: &str,
         accepted: AcceptedImport,
         fence: ProcessingPublicationFence,
+        recover_retry: bool,
     ) -> Result<Value, ProductError> {
         if accepted.complete {
             return Ok(serde_json::json!({"import_id": accepted.id, "state": "ready"}));
@@ -250,6 +250,7 @@ impl GovernedService {
             ));
         }
         jobs.remove(&owner);
+        self.permit_import_dispatch(owner, &accepted, &fence, recover_retry)?;
         let mut grants = vec![OwnerGrant::OperateRel(owner)];
         if let Some(phy) = accepted.destination {
             grants.push(OwnerGrant::OperatePhylactery(phy));
@@ -292,7 +293,14 @@ impl GovernedService {
                 id,
                 destination: destination.map(Into::into),
                 complete,
+                namespace,
             }))
+    }
+
+    fn canonical_capture_identity(&self) -> (String, String) {
+        let profile = self.profile().to_string();
+        let principal = format!("governed:{profile}");
+        (profile, principal)
     }
 
     fn phy_is_mounted(&self, owner: OwnerId) -> bool {
@@ -306,4 +314,5 @@ struct AcceptedImport {
     id: String,
     destination: Option<OwnerId>,
     complete: bool,
+    namespace: String,
 }
