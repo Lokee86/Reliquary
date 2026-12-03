@@ -14,7 +14,7 @@ tool name and a search query or a previously disclosed reference as its value. S
 with a Memory or Archive search when no earlier evidence is available. Continue when \
 another lookup could close a specific gap. Search Memories for relevant concepts \
 and refine the latest Memory search with an additional criterion. Traverse from a \
-Memory in the latest search for relevant neighbors. Use graph_neighbors to inspect \
+disclosed Memory for neighbors relevant to the active search. Use graph_neighbors to inspect \
 exact incoming and outgoing relations from a disclosed Memory, including \
 supersession. Search Archive for original wording or dates. When searching by date, \
 use source or mentioned and include the time constraint in the query. Read exact \
@@ -49,7 +49,7 @@ const LOOKUP_TOOLS: &[(&str, &str)] = &[
     ),
     (
         "traverse",
-        "Follow relevant one-hop connections from a Memory in the latest search.",
+        "Follow relevant one-hop connections from a disclosed Memory using the active search.",
     ),
     (
         "graph_neighbors",

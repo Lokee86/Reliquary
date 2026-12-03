@@ -39,6 +39,12 @@ impl GeneralEndpoint for Script {
     ) -> Result<Value, GeneralEndpointError> {
         let input: Value = serde_json::from_str(payload).unwrap();
         if schema == "decision_response" {
+            if input["state"]["operation"] == "refine_query_rewrite" {
+                return Ok(json!({"version": 1, "query": "quasar focused"}));
+            }
+            if input["state"]["operation"] == "refine_query" {
+                return Ok(json!({"version": 1, "approved": []}));
+            }
             let candidates = input["state"]["candidates"].as_array().unwrap();
             return Ok(
                 json!({"version": 1, "approved": candidates.iter().map(|row| row["memory"].clone()).collect::<Vec<_>>()}),
@@ -92,11 +98,21 @@ impl GeneralEndpoint for Script {
             ("main", 3) => {
                 assert_eq!(last_status(), "invalid_declaration");
                 step(vec![
+                    lookup(
+                        "refine_memories",
+                        json!("focus on the old note"),
+                        Value::Null,
+                    ),
                     lookup("traverse", primary(), Value::Null),
                     lookup("graph_neighbors", primary(), Value::Null),
                 ])
             }
             ("main", 4) => {
+                assert_eq!(
+                    history[history.len() - 3]["lookup"]["action"],
+                    "refine_memories"
+                );
+                assert_eq!(history[history.len() - 3]["status"], "no_new_evidence");
                 assert_eq!(history[history.len() - 2]["lookup"]["action"], "traverse");
                 assert_eq!(history[history.len() - 2]["status"], "ok");
                 assert_eq!(

@@ -435,11 +435,12 @@ impl<'a> ContextInvestigation<'a> {
         } else {
             self.knowledge.get_mut(&owner).ok_or_else(locked)?
         };
-        let result = chat.traverse_latest_memory(exact, self.runtime)?;
+        let result = chat.traverse_disclosed_memory(exact, self.runtime)?;
         let rel = chat.session().rel_owner();
         let Some(preview) = Self::accept_preview(chat, result)? else {
             return Ok(ContextLookupResult::default());
         };
+        self.exact().read(binding, false)?;
         let evidence = self.memory_evidence(rel, preview)?;
         Ok(self.combine(vec![evidence]))
     }

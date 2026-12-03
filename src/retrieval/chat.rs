@@ -382,23 +382,34 @@ impl ChatRetrieval {
         self.observe(|chat| chat.traverse(search_id, result_id, seed_ids, runtime))
     }
 
-    pub(super) fn traverse_latest_memory(
+    /// A Context investigation revalidates the exact seed it has disclosed.
+    pub(super) fn traverse_disclosed_memory(
         &mut self,
         seed: &RetrievalMemoryReference,
         runtime: &ConfiguredRuntime,
     ) -> Result<ChatMemoryResult, ProductError> {
-        let returned = self.returned.as_ref().ok_or_else(stale_selection)?;
-        if !returned.memories.contains(seed) {
-            return Err(stale_selection());
-        }
-        let search_id = returned.search_id.clone();
-        let result_id = returned.result_id.clone();
-        let seed_id = if self.session.phy_owner().is_some() {
-            scoped_reference_id(seed)
-        } else {
-            seed.memory_id.clone()
-        };
-        self.traverse_memory(&search_id, &result_id, &[seed_id], runtime)
+        self.observe(|chat| {
+            let cut = chat.cut()?;
+            let search_id = chat
+                .pending
+                .as_ref()
+                .or(chat.returned.as_ref())
+                .ok_or_else(|| ProductError::invalid("run a Memory search before traversing"))?
+                .search_id
+                .clone();
+            let outcome = if chat.session.phy_owner().is_some() {
+                chat.instance.traverse_scoped_graph(
+                    &chat.session,
+                    std::slice::from_ref(seed),
+                    runtime,
+                )?
+            } else {
+                let id = parse_memory_id(&seed.memory_id)?;
+                chat.instance
+                    .traverse_graph(&chat.session, &[id], runtime)?
+            };
+            chat.prepare(search_id, cut, outcome.preview)
+        })
     }
 
     fn traverse(
