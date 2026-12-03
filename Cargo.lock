@@ -3383,7 +3383,7 @@ dependencies = [
 
 [[package]]
 name = "reliquary-memory"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "base64 0.22.1",
  "blake3",
