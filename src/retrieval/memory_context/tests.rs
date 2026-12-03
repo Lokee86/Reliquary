@@ -693,7 +693,9 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         .unwrap();
     // The standalone route can read a known source before any Context call,
     // then reuse checked evidence from a prior package without a delivery receipt.
+    drop((instance, admission, gateway));
     let before_inspection = fs::read(&rel_path).unwrap();
+    let (gateway, admission, instance) = mount(&rel, &phy);
     let mut inspection = instance
         .begin_context_inspection(owner, Some(active.clone()), RelDependencyScope::All)
         .unwrap();
@@ -734,9 +736,10 @@ fn context_package_gates_followups_and_recovers_one_rel_award() {
         )
         .unwrap();
     assert_eq!(follow_up.claims[0].text, initial.claims[0].text);
-    drop(inspection);
+    drop((inspection, instance, admission, gateway));
     assert_eq!(fs::read(&rel_path).unwrap(), before_inspection);
     assert_eq!(fs::read(&phy_path).unwrap(), before_phy);
+    let (gateway, admission, instance) = mount(&rel, &phy);
 
     let status = Arc::new(Mutex::new(BTreeMap::new()));
     let connect = |admission: &crate::HostAdmissionAdapter| {
