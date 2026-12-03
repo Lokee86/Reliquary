@@ -52,11 +52,20 @@ pub(crate) fn run_import_stages(
     if stopped() {
         return Ok(ProcessingState::Stopped);
     }
-    let (recovering_seal, copied_phy) = instance.with_writable_reliquary(owner, |session| {
-        let bound =
-            session.validate_copied_import_destination(import_id, phy.map(OwnerId::as_bytes))?;
-        Ok::<_, OwnerSessionError>((session.native_import_settlement(import_id).is_some(), bound))
-    })??;
+    let (recovering_seal, copied_phy, publish_archive) =
+        instance.with_writable_reliquary(owner, |session| {
+            let bound = session
+                .validate_copied_import_destination(import_id, phy.map(OwnerId::as_bytes))?;
+            // The service owns publication for a governed copy. Its existing
+            // processing fence applies to the Archive cut and the vector write.
+            let publish_archive = instance.processing_publication.is_some()
+                && session.copied_import_destination(import_id)?.is_some();
+            Ok::<_, OwnerSessionError>((
+                session.native_import_settlement(import_id).is_some(),
+                bound,
+                publish_archive,
+            ))
+        })??;
     let routed = phy
         .map(|phy| instance.native_import_routed_memory_ids(owner, import_id, phy))
         .transpose()?
@@ -189,6 +198,15 @@ pub(crate) fn run_import_stages(
                             import_id,
                             id,
                             ids,
+                            &rel_embedding,
+                        )?;
+                        live.rel.committed(LiveStage::Vectors, None);
+                    }
+                    if publish_archive && !stopped() {
+                        instance.publish_archive_vectors_for_scope(
+                            owner,
+                            Some(import_id),
+                            id,
                             &rel_embedding,
                         )?;
                         live.rel.committed(LiveStage::Vectors, None);
