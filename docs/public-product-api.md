@@ -10,6 +10,8 @@ This guide describes the supported Rust consumer surface exported by the `reliqu
 
 Root exports opaque owner handles, product workflows, immutable read values and trusted-host interfaces. It does not export mutable Container or store handles. The executable CLI is a separate crate and depends on Root, rather than reaching into implementation crates.
 
+Protected REL admission uses service-held keys. An owner ID and the readable protection descriptor identify the registration. The service verifies authorization and the registered identity before releasing an owner-scoped result. [Protected REL key custody](architecture/storage.md#protected-rel-key-custody)
+
 The current owner formats are REL 2.1 and PHY 2.1. `Rel` and `Phylactery` expose identity, path and `OwnerInfo` for current owners. `OwnerId` is a 16-byte identity displayed as 32 hexadecimal characters.
 
 `Rel::create(path)` requires a new path and allocates a fresh owner ID. The new header uses `Unspecified`. Opening or verifying an existing 2.1 REL reports its stored `Unspecified`, `Organization`, `Project`, or `Connection` value and original owner ID. Hosted authority comes from the authenticated principal's owner grants.
@@ -49,6 +51,12 @@ fn trusted_host_example(token: String) -> Result<(), ProductError> {
 ```
 
 The host passes a credential loaded from its protected configuration as `token`; the example takes it as a function argument so the snippet remains compilable without inventing a host secret-store API. Do not pass the token as a CLI argument, serialize it into requests, or log it. Grants are bound to owner IDs and REL/PHY kinds. `ManageRel` is the management grant; `OperateRel` and `ViewRel` are narrower operation scopes. PHY supports view and operate grants, not REL management. Read-only mounts cannot be used for writes. Revocation fences authorized operations, including publication boundaries.
+
+For a protected REL, `Rel::protected_info` reads the owner, governing profile and key IDs. These fields identify where to request access. Authenticated owner verification still requires the governing service.
+
+`GovernanceIpcEndpoint::for_profile` derives the native control address from an existing trusted profile directory and its expected profile ID. Desktop clients bind a `CompanionOAuthLoopback` before requesting sign-in. The listener receives the provider's code and state for completion by the service. [Profile governance](architecture/governance.md)
+
+The local service operator uses `GovernedService::backup_profile` and `GovernedService::restore_profile` for create-only profile recovery. Inspect the pending policy with `restored_profile_policy` and approve its revision with `review_restored_profile`. [Protected profile backup](architecture/storage.md#protected-profile-backup)
 
 ## API families
 
@@ -107,6 +115,10 @@ Scoped ordinary recall ranks settled PHY Memories, current verified PHY Observat
 `Instance::memory_context_availability_notice` probes the primary REL, the trusted host's connected RELs and their granted parents, and the active PHY. It samples candidates across owners through the existing relevance decision. The notice lists only RELs with approved evidence, using supplied labels or owner IDs. A PHY-only match gets the generic notice. The probe is read-only and earns no delivery credit. `MemoryContextTurn::availability_notice` is available for callers that want a generic signal within their bound turn scope.
 
 `projection` returns the checked content for the final host request. `prepare_delivery` binds the projections that actually fit that request and returns a stable operation. The host persists its status and calls `resolve_delivery` after model receipt. A confirmed package unlocks exact Archive, Echo, Memory and anchored Graph reads for that turn. The REL writer awards eligible Memory content once per receiving turn. `already_delivered` lets a host replay a revalidated same-turn projection without registering another handoff. A resumed turn resolves its trusted retained operations before preparing new deliveries. [Implementation specification](planning/memory-context-retrieval-spec-2026-11-28.md)
+
+Governed turns use the same Context controller through their profile service. The service binds the controller to the attested host session, active PHY and individually permitted REL owners. It rechecks policy before releasing a projection or accepting a delivery receipt. [Governed memory context](architecture/governance.md#governed-memory-context)
+
+A governed delivery operation retains its `stable_id` and `payload_digest`. The profile service seals its payload for host storage. Keep that payload opaque and return the operation unchanged when reconciling a confirmed delivery. [Governed memory context](architecture/governance.md#governed-memory-context)
 
 ## Checked user-origin Memory mutations
 
@@ -272,6 +284,22 @@ Managed Perception, shared audit, Ego, native import staging and owner processin
 ## Protecting evidence
 
 Relevant executable contracts include `tests/public_api.rs` (owner identity, kind isolation, grants, revocation, copy reopen and history); `tests/native_import.rs` (authenticated import replay after reopen); `tests/oc06_inspection.rs` (`hp02_memory_summaries_filter_and_page_without_returning_bodies`, `hp02_memory_graph_expands_active_neighbors_at_one_cut`, and other bounded/cut-bound projections); and `tests/oc06_routed_provenance.rs` (grant requirements and terminal source). The separate Root-only consumer tests cover checked create replay in `tests/external-consumer/tests/checked_memory_creation.rs`, correction/retirement in `tests/external-consumer/tests/user_memory_correction.rs`, link/unlink replay in `tests/external-consumer/tests/memory_association.rs`, and Hermes extension/terminal scope in `tests/external-consumer/tests/operational_processing/hermes_copy.rs`. `tests/community_management.rs` protects cut-bound naming and replay. `tests/entity_identity.rs::{identity_namesakes_revisit_correction_restart_and_grants,identity_paused_evaluation_rechecks_peer_and_revocation,identity_readonly_peer_and_equivalent_concurrent_requests_publish_once}` covers pair receipts, freshness, grants, race rejection, read-only peers, and equivalent concurrent calls. The [operator review tests](../tests/entity_identity/separation.rs) exercise confirmation against a conflicting evaluator judgment, authorized undo after a replacement, and restoration of the effective answer. CLI parity and operational behavior are covered in `cli/tests/cli.rs`, `cli/src/operational_tests.rs`, and `cli/tests/g4_corpus.rs`.
+
+## Governed owners
+
+A trusted launcher opens a `GovernedService` with the profile catalog and service-account directory. `GovernedDaemon` serves the local control endpoint. `GovernedClient` uses the configured profile for hosted handoff or companion OAuth sign-in. A session binds the registered PHY. `GovernedRelTarget` names both the scope and owner for a typed `GovernedRelOperation`.
+
+Direct inspection, Memory and Pin edits, ranked recall, and copied-source operations use the current exact grant. Ranked recall uses the active PHY and authorized parents in the active REL's topology. Ordinary retrieval preview has no delivery credit. A host submits a turn's copied source through verified hosted admission. The saved host binding preserves source namespace and receipts when the REL was converted. [Profile governance](architecture/governance.md)
+
+`GovernedRelOperation::ResumeCapture` accepts the exact accepted native import ID and optional original host source identity. It requires Admit Work and uses the receipt's registered PHY when the work is routed. Capture acknowledgement means the source was durably staged. The service owns subsequent processing and recovers open canonical receipts on startup. [Copied-source processing](architecture/governance.md#copied-source-processing)
+
+`GovernedRelOperation::WorkControls` returns the durable revision, pause state and exact retry targets under View Work. `ControlWork` applies a `SourceProcessingRequest` under Pause Work, Resume Work or Retry Work as appropriate. It uses the same request IDs and expected revisions as hosted processing controls. Supply the original attested source identity for a legacy copied receipt. Resume may be retried after an active worker yields. [Copied-source processing](architecture/governance.md#copied-source-processing)
+
+`GovernedRelOperation::PruneMemory` accepts up to 128 exact terminal Memory IDs and requires Prune Memory for that REL. The receipt identifies a verified encrypted maintenance artifact by its service-generated ID and includes the prune manifest digest. The active REL and its mount stay in use.
+
+`GovernedRelOperation::Copy` requires Copy Owner and returns the service artifact ID and logical proof of an authenticated encrypted snapshot. The service supplies the destination in its private artifact directory.
+
+Hosted chat uses `GovernedClient::begin_memory_context` and the typed Context operations on a service-issued turn. The service applies the registered PHY, scoped sources, and exact follow-up access. Freshness can be awarded when the trusted host confirms consumption of the exact prepared operation. [Profile governance](architecture/governance.md)
 
 ## Related docs
 

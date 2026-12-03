@@ -4,6 +4,7 @@
 //! accepted Episodes are derived from durable owners; Dream first-cycle
 //! populations still require externally supplied admission evidence.
 
+pub use reliquary_container::{ProtectedOwner, ProtectionKey};
 pub use reliquary_ego_store::{
     EgoAnchor, EgoAnchorId, EgoAnchorPriority, EgoCitation, EgoCompletion, EgoEmbedding,
     EgoIdentity, EgoIdentityId, EgoIdentitySelection, EgoItemChange, EgoParagraph,
@@ -33,6 +34,7 @@ pub use reliquary_insomnia_store::MAX_HELD_PAYLOAD_BYTES as MAX_INSOMNIA_CHECKPO
 pub use reliquary_insomnia_store::{
     CompletionCheck, InsomniaLeaseToken, InsomniaWorkState, MemoryRetention, RetainedMemory,
 };
+pub use session::ProtectedCopyWitness;
 pub use session::{
     CommunityRecomputeCut, CommunityRecomputeInput, MemoryRetentionBinding, MemoryRetentionStatus,
 };

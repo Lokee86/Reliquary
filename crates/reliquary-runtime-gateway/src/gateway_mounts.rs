@@ -158,13 +158,9 @@ impl Gateway {
                 (session.owner_id(), MountedOwner::Rel(Arc::new(session)))
             }
             WritableRel => {
-                let writer = RelWriter::open_path_for_owner(path, expected)?;
-                (
-                    writer.owner_id(),
-                    MountedOwner::RelWriter(Arc::new(MountedRelWriter {
-                        writer: std::sync::Mutex::new(writer),
-                    })),
-                )
+                return Ok(Self::prepared_rel_writer(RelWriter::open_path_for_owner(
+                    path, expected,
+                )?));
             }
             ReadOnlyPhy => {
                 let session = PhySession::open_path_for_owner(path, expected)?;
@@ -195,6 +191,27 @@ impl Gateway {
             owner: OwnerId(owner),
             state,
         })
+    }
+
+    /// Admit the owner on its authenticated file lease. The service supplies
+    /// the key after resolving the profile's protected owner registration.
+    pub fn prepare_protected_rel_mount(
+        path: impl AsRef<Path>,
+        owner: reliquary_owner_session::ProtectedOwner,
+        key: &reliquary_owner_session::ProtectionKey,
+    ) -> Result<PreparedOwnerMount, GatewayError> {
+        Ok(Self::prepared_rel_writer(RelWriter::open_protected_path(
+            path, owner, key,
+        )?))
+    }
+
+    fn prepared_rel_writer(writer: RelWriter) -> PreparedOwnerMount {
+        PreparedOwnerMount {
+            owner: OwnerId(writer.owner_id()),
+            state: MountedOwner::RelWriter(Arc::new(MountedRelWriter {
+                writer: Mutex::new(writer),
+            })),
+        }
     }
 
     pub fn install_owner_mount(
@@ -289,6 +306,7 @@ impl Gateway {
             rel_grants: Arc::new(rel_grants),
             phy_grants: Arc::new(phy_grants),
             credential_active,
+            processing_publication: None,
         })
     }
 

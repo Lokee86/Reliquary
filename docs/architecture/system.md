@@ -8,7 +8,7 @@ Explain the responsibilities and call direction of the current Reliquary workspa
 
 ## Overview
 
-The workspace has 26 Cargo packages, including the `reliquary-memory` root facade and 25 focused crates. The root facade exposes owner handles, immutable product values, configured runtime types, maintenance and management operations, and host interfaces from [`src/lib.rs`](../../src/lib.rs). The checked production edges are recorded in the [approved package DAG](../../architecture/target-crate-dag-2026-11-03.json) and guarded by [`scripts/check_architecture.py`](../../scripts/check_architecture.py). The guard resolves Cargo dependency aliases to package names, verifies known workspace packages point to their inventoried canonical manifests and declared package names match their local target, includes target-conditioned runtime dependencies and workspace-inherited declarations, and checks the resulting production edges against the approved graph. Development dependencies are reported separately as test-only edges and do not authorize production imports. The approved graph has 83 production edges. Future changes update the DAG, guard and owner documentation together.
+The workspace has 27 Cargo packages, including the `reliquary-memory` root facade and 26 focused crates. The root facade exposes owner handles, immutable product values, configured runtime types, maintenance and management operations, and host interfaces from [`src/lib.rs`](../../src/lib.rs). The checked production edges are recorded in the [approved package DAG](../../architecture/target-crate-dag-2026-11-03.json) and guarded by [`scripts/check_architecture.py`](../../scripts/check_architecture.py). The guard resolves Cargo dependency aliases to package names, verifies known workspace packages point to their inventoried canonical manifests and declared package names match their local target, includes target-conditioned runtime dependencies and workspace-inherited declarations, and checks the resulting production edges against the approved graph. Development dependencies are reported separately as test-only edges and do not authorize production imports. The approved graph has 84 production edges. Future changes update the DAG, guard and owner documentation together.
 
 ## Responsibilities and non-owners
 
@@ -23,8 +23,13 @@ Owner-session uses MessagePack for its private checkpoint projection. The worksp
 | Semantic proposals and derived results | `reliquary-chronos`, `reliquary-context-engine`, `reliquary-dream`, `reliquary-entity-resolution`, `reliquary-freshness`, `reliquary-insomnia`, `reliquary-retrieval`, `reliquary-vectors`, `reliquary-project-environment` | Computes bounded interpretations, candidates, rankings, context views, and compatibility assessments; does not publish durable state. See [semantic processing](semantic-processing.md). |
 | Product workflows | `reliquary-application` | Validates and coordinates named cross-owner workflows, then asks owner sessions to publish. See [application](application.md). |
 | Runtime access and provider routing | `reliquary-runtime-gateway`, `reliquary-switchboard` | Gateway owns mounted owner access, authorization, workers, queue and host lifecycle; Switchboard owns runtime config and provider adapters. See [Gateway](gateway.md) and [Switchboard](switchboard.md). |
+| Shared profile policy | `reliquary-governance` | Owns the SQLite role and identity catalog and the profile publication fence. It builds independently of the memory engine. See [Profile governance](governance.md). |
 
 The shared auditor receives bounded passages and an authorized lookup callback. Ego and Perception depend on it for their separate candidate contracts. Application composes their inference and the owner writer. Core v0.2.2 updates the audit and synthesis model contracts while retaining REL and PHY 2.1 and the version 1 audit progress format. Core v0.2.3 adds confirmed Memory Context delivery and dedicated RELs for persistent agents. Gateway checks the authorized project REL and active PHY for each chat and applies confirmed-use Freshness to eligible Memories in the receiving turn's primary REL.
+
+Protected REL key custody lives in the service and uses Switchboard's native credential backend. The service passes an opaque protection key and registered identity through owner-session for Container authentication. [Protected REL key custody](storage.md#protected-rel-key-custody)
+
+Root uses the standalone policy crate for service identity and authorization. The local service transport exchanges bounded frames over an operating-system-protected endpoint. Client processes link Root and authenticate through the profile service. [Profile governance](governance.md)
 
 The Rust call direction is intentionally constrained: semantic crates do not own persistence; Application may depend on semantic owners and owner-session value/commit APIs; Gateway composes Application and owner sessions but does not implement semantic policy or encode domain-store records. Container and writable stores do not escape to higher layers. The exact permitted package edges are the DAG contract, not this table.
 
@@ -59,6 +64,8 @@ The native Freshness store uses SHA-256 to bind retained authority bytes. The of
 ## Extension seams
 
 Add persistent record behavior to the owning store and expose it through a narrow owner-session operation. Add a new product workflow in Application when it combines owners or defines publication policy. Add semantic capabilities as proposal/decision owners; keep provider selection in Switchboard and external host lifecycle in Gateway. Update the DAG and focused owner page whenever package ownership or call direction changes.
+
+Governed RELs use an authorized service that owns the protected mounts and checks the shared governance profile. [Profile governance](governance.md)
 
 ## Related docs
 

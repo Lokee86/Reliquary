@@ -2,6 +2,25 @@ use super::*;
 
 mod archive_import;
 
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProtectedCopyWitness {
+    pub owner_id: [u8; 16],
+    pub logical_extent: u64,
+    pub digest: [u8; 32],
+}
+
+/// Lease-bound plan for repairing one protected owner tail.
+pub struct PreparedProtectedTailRepair {
+    container: Container,
+    plan: reliquary_container::TailRepairPlan,
+}
+
+impl PreparedProtectedTailRepair {
+    pub fn apply(mut self) -> Result<(), OwnerSessionError> {
+        Ok(self.container.repair_incomplete_tail(self.plan)?)
+    }
+}
+
 impl Drop for RelWriter {
     fn drop(&mut self) {
         if let Some(checkpoint) = &mut self.checkpoint {
@@ -70,9 +89,26 @@ impl RelWriter {
         scope: reliquary_container::ReliquaryScope,
         owner_id: [u8; 16],
     ) -> Result<Self, OwnerSessionError> {
-        let mut container = Container::create(path, ContainerIdentity::reliquary(scope), owner_id)?;
+        let container = Container::create(path, ContainerIdentity::reliquary(scope), owner_id)?;
+        Self::initialize(container)
+    }
+
+    pub fn create_protected_path(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Self, OwnerSessionError> {
+        Self::initialize(Container::create_protected_rel(
+            path,
+            reliquary_container::ReliquaryScope::Unspecified,
+            owner,
+            key,
+        )?)
+    }
+
+    fn initialize(mut container: Container) -> Result<Self, OwnerSessionError> {
         super::create::initialize_owner(&mut container)?;
-        let admission = GraphAdmission::for_replay(owner_id, [], [], [], [], []);
+        let admission = GraphAdmission::for_replay(container.owner_id(), [], [], [], [], []);
         let session = RelSession::open(&container, &admission, [], [])?;
         Ok(Self {
             container,
@@ -121,6 +157,82 @@ impl RelWriter {
             session,
             checkpoint,
             verified_dream_import: None,
+        })
+    }
+
+    pub fn open_protected_path(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Self, OwnerSessionError> {
+        let (container, session, checkpoint) =
+            super::checkpoint::open_protected(path.as_ref(), true, owner, key)?;
+        Ok(Self {
+            container,
+            session,
+            checkpoint,
+            verified_dream_import: None,
+        })
+    }
+
+    /// Authenticate the protected stream and plan truncation of a torn append.
+    pub fn prepare_protected_tail_repair(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Option<PreparedProtectedTailRepair>, OwnerSessionError> {
+        let mut container = Container::open_protected_for_repair(path, owner, key)?;
+        Ok(container
+            .plan_tail_repair()?
+            .map(|plan| PreparedProtectedTailRepair { container, plan }))
+    }
+
+    /// Capture the current logical stream witness under the existing writer lease.
+    pub fn protected_source_witness(&self) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        self.session.ensure_write_certain()?;
+        let (source, _) = self.container.capture_checkpoint(None)?;
+        Ok(ProtectedCopyWitness {
+            owner_id: source.owner_id,
+            logical_extent: source.covered_end,
+            digest: source.digest,
+        })
+    }
+
+    /// Seal an exact logical copy while the current owner is write leased.
+    /// The service selects the destination only after verifying this witness.
+    pub fn write_protected_copy(
+        &self,
+        destination: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        let source = self.protected_source_witness()?;
+        self.container
+            .copy_to_protected(destination.as_ref(), owner, key)?;
+        let witness = Self::verify_protected_copy(destination, owner, key)?;
+        if witness != source {
+            return Err(OwnerSessionError::Record(
+                "protected conversion changed the logical owner stream".into(),
+            ));
+        }
+        Ok(witness)
+    }
+
+    /// Reopen a staged destination, validate its semantic history, and hash
+    /// the admitted logical stream without exporting its plaintext.
+    pub fn verify_protected_copy(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<ProtectedCopyWitness, OwnerSessionError> {
+        let (container, _) =
+            Container::prepare_protected_checkpoint_open(path, true, owner, key)?.finish(None)?;
+        RelSession::open_leased_current(&container)?;
+        let (physical, _) = container.capture_checkpoint(None)?;
+        Ok(ProtectedCopyWitness {
+            owner_id: physical.owner_id,
+            logical_extent: physical.covered_end,
+            digest: physical.digest,
         })
     }
 

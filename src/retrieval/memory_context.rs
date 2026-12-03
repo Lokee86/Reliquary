@@ -65,7 +65,8 @@ pub struct PreparedMemoryContextDelivery {
     pub opens_exact_tools: bool,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
 pub enum MemoryContextDeliveryOutcome {
     Confirmed { recorded_memory_use: bool },
     Pending,

@@ -390,7 +390,7 @@ fn with_copied_phy_writer<T>(
         rel.validate_native_import_postprocessing(import_id)?;
         rel.read_session()
             .validate_copied_import_destination(import_id, Some(phy.as_bytes()))?;
-        instance.with_entity_phy_writer(phy, |writer| {
+        instance.with_entity_phy_writer_in_fence(phy, |writer| {
             let _publication = instance
                 .credential_publication
                 .read()

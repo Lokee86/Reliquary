@@ -9,12 +9,28 @@ pub(super) fn info(args: &[String], verify: bool) -> Result<Value, reliquary_mem
     if args.len() != 1 {
         return Err(invalid("info/verify requires exactly one path"));
     }
-    let info = if verify {
-        Rel::verify(&args[0])?
-    } else {
-        Rel::read(&args[0], |owner| owner.info())?
-    };
-    Ok(json!({"operation":if verify {"verify"} else {"info"},"verified":verify,"owner":info}))
+    if verify {
+        return Ok(json!({"operation":"verify","verified":true,"owner":Rel::verify(&args[0])?}));
+    }
+    match Rel::read(&args[0], |owner| owner.info()) {
+        Ok(info) => Ok(json!({"operation":"info","verified":false,"owner":info})),
+        Err(error)
+            if matches!(
+                error.kind(),
+                reliquary_memory::ProductErrorKind::Unauthorized
+                    | reliquary_memory::ProductErrorKind::WriterUnavailable
+            ) =>
+        {
+            if let Ok(Some(protection)) = Rel::protected_info(&args[0]) {
+                Ok(
+                    json!({"operation":"info","verified":false,"status":"locked","protection":protection}),
+                )
+            } else {
+                Err(error)
+            }
+        }
+        Err(error) => Err(error),
+    }
 }
 pub(super) fn history(args: &[String]) -> Result<Value, reliquary_memory::ProductError> {
     if args.first().map(String::as_str) == Some("archive") {

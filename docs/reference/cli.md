@@ -16,12 +16,14 @@ No arguments, exactly `--help`/`-h`, and exactly `--version`/`-V` are special in
 
 Use a CLI built against a Core revision with live copied-source binding support to verify RELs containing those receipts. Native file import retains its explicit destination options.
 
+Protected REL operations go through the governing service. The readable header identifies the profile and owner for service discovery. [Protected REL key custody](../architecture/storage.md#protected-rel-key-custody)
+
 ## Command families
 
 | Family / syntax | Options and defaults | Contract and common diagnostics |
 | --- | --- | --- |
 | `rel create PATH` | No creation flags | Creates a REL 2.1 with a fresh owner ID and `unspecified` header scope. Requires a new path. The former `--scope` flag returns `invalid_input`. |
-| `rel info PATH`, `rel verify PATH` | No flags | Read metadata or fully verify a current REL, including the original owner ID and stored scope. The info command uses a scoped reader and may restore a verified checkpoint. Exactly one path required. |
+| `rel info PATH`, `rel verify PATH` | No flags | Read metadata or fully verify a current REL, including the original owner ID and stored scope. The info command uses a scoped reader and may restore a verified checkpoint. For a locked protected REL it reports only the readable protection header. Exactly one path required. |
 | `phy create PATH`, `phy info PATH`, `phy verify PATH` | no flags | Create/open/verify current PHY. Exactly one path required. |
 | `rel import PATH --source FILE --format chatgpt\|normalized [--start TIME --end TIME] [--phy FILE] [--dry-run] [--process] [--config FILE]` | `--start` and `--end` must appear together. `--dry-run` and `--process` are mutually exclusive. `--config` requires `--process`. | ChatGPT raw exports may use half-open RFC3339 time selection. Normalized source selection is in its manifest. Dry run returns a plan; default stages import; `--process` also runs configured processing. Import diagnostics are stderr. |
 | `rel process PATH --until idle\|ready\|entity-resolution [--config FILE] [--import ID] [--phy FILE] [--max-episodes N] [--live-status]` | Config defaults to `reliquary.cfg`. The episode cap defaults to 128 and must be 1..=`MAX_PROCESS_EPISODES`. The target is required. `entity-resolution` requires an import ID. | Processes live work or a native import. The Entity Resolution target finishes Insomnia, extracts mention spans before Dream, and resolves them after Dream. |
@@ -58,6 +60,29 @@ The terminal `live_status` line carries a failed endpoint's safe diagnostic when
 For Archive hybrid search, run `rel search PATH --mode hybrid --scope archive --query TEXT` with a configured embedding route compatible with the REL's active Archive vectors. The response includes the generation, text coverage, lexical and cosine scores, and the conversation and node IDs for each hit. A passage hit also reports `passage.parent_fragment_id` plus the zero-based UTF-8 offsets `passage.start_byte` in the first turn and `passage.end_byte` in the last turn. The end offset is exclusive. Run `rel archive index PATH` on a writable REL to persist indexes for its active Archive generations. It reports `added_bytes` for each generation and needs only the stored Archive data. Search uses a matching persisted index after reopen. A query on an unindexed generation builds in memory.
 
 The CLI accepts explicit RFC3339 bounds for temporal Archive search. Embedded chat hosts can instead resolve natural-language dates using the Root API with an admitted request time and IANA calendar zone. [Temporal search in the Root API](../public-product-api.md#temporal-search)
+
+## Protected RELs and the governing service
+
+The service holds one governance profile, serves its registered PHYs, and opens the protected RELs in that profile. CLI inspection uses the same local service API as host integrations. A plain REL and PHY continue to use the ordinary CLI.
+
+| Command | Behavior |
+| --- | --- |
+| `governance <CONFIG> initialize-standalone <SCOPE_ID> <REL_ID> <PHY_ID>` | Verify the owner's Google sign-in and create a policy catalog for the registered PHY and initial General REL. |
+| `governance <CONFIG> provision-keys` | Provision the profile key and confirm the owner-held recovery secret at the terminal. |
+| `governance <CONFIG> convert <SOURCE>` | Convert a quiesced source in the profile's private `custody` directory. |
+| `governance <CONFIG> create <REL_ID>` | Create a protected REL for an owner already registered in policy. |
+| `governance <CONFIG> serve` | Start the profile-local service under the account that owns its directory and keys. |
+| `governance <CONFIG> info <REL_PATH> <SCOPE_ID>` | Verify standalone sign-in and inspect the registered REL through the running service. |
+| `governance <CONFIG> verify <REL_PATH> <SCOPE_ID>` | Verify the authenticated stream and accepted logical history with the explicit verify grant. |
+| `governance <CONFIG> repair-tail <REL_PATH> <SCOPE_ID>` | Apply a lease-bound repair of an authenticated torn append with the explicit repair grant. |
+| `governance <CONFIG> operate <REL_PATH> <SCOPE_ID> <JSON_OPERATION>` | Invoke a supported governed operation with the same scope and sign-in checks. |
+
+The JSON configuration names `profile_id`, `directory` and `policy`. Use a service-account-only directory. Paths are resolved relative to the configuration file. Optional `handoff_key_file` refers to the separate profile key shared with a trusted host for login assertions. Configure `google_client_id` and, if required, `google_client_secret_file` for standalone sign-in. `phys` maps registered PHY owner IDs to their existing files. `runtime_config` selects the service's configured retrieval routes. On Windows, the CLI and service use the same user and login session for the local pipe.
+
+Use `governance <CONFIG> backup <DEST>` for a verified encrypted profile backup. Restore into a new directory with `governance <CONFIG> restore <BACKUP>` and a `policy` path of `policy.sqlite3` inside that directory. Use `review-restored` to inspect the recovered policy and `approve-restored <REVISION>` to reopen admission for the reviewed revision. `rotate-keys` rewraps the profile's existing keys. Recovery uses the separately stored owner secret at the local terminal.
+
+The normal `rel info` command can read the protected header and report its profile, owner and locked status. Owner data and authenticated status require a service request. [Profile governance](../architecture/governance.md)
+
 
 ## Configuration commands
 

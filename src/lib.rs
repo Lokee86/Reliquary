@@ -6,6 +6,11 @@
 mod configuration;
 mod configured_runtime;
 mod error;
+mod governance_handoff;
+mod governance_ipc;
+mod governance_keys;
+mod governance_oauth;
+mod governance_service;
 mod host;
 mod maintenance;
 mod management;
@@ -29,6 +34,19 @@ pub use configured_runtime::{
     SwitchboardEmbeddingMode, VectorNormalization,
 };
 pub use error::{ProductError, ProductErrorKind};
+pub use governance_handoff::{
+    GovernedHostAdmission, GovernedPhySession, HostHandoffChallenge, HostHandoffKey,
+    SignedHostHandoff,
+};
+pub use governance_ipc::{GovernanceIpcEndpoint, GovernanceIpcError};
+pub use governance_oauth::{
+    CompanionOAuthCallback, CompanionOAuthError, CompanionOAuthLoopback, CompanionOAuthStart,
+};
+pub use governance_service::{
+    GovernedClient, GovernedClientSession, GovernedContextId, GovernedContextOperation,
+    GovernedDaemon, GovernedEntityPair, GovernedManagementOperation, GovernedRelOperation,
+    GovernedRelTarget, GovernedService, GovernedSourceIdentity,
+};
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
     HostAdmissionControl, HostCredentialBinding, Instance, OwnerGrant, PhyPerceptionWorker,
@@ -38,7 +56,9 @@ pub use host::{context::*, ego::*, external_source::*, project_source::*};
 pub use maintenance::*;
 pub use management::*;
 pub use native_import::*;
-pub use owner::{OwnerId, OwnerInfo, OwnerKind, OwnerScope, Phylactery, Rel, RelRead};
+pub use owner::{
+    OwnerId, OwnerInfo, OwnerKind, OwnerScope, Phylactery, ProtectedRelInfo, Rel, RelRead,
+};
 pub use processing::{
     FreshnessLifecycleState, FreshnessTransition, ImportStage, InsomniaProgress,
     LiveProcessingSelection, LiveStageProgress, MAX_PROCESS_EPISODES, OwnerProcessingJob,
@@ -49,6 +69,7 @@ pub use processing_control::{
     SourceProcessingControls, SourceProcessingDisposition, SourceProcessingOutcome,
     SourceProcessingProgress, SourceProcessingReceipt, SourceProcessingRequest,
 };
+pub use reliquary_governance::{ProfileId as GovernanceProfileId, ScopeId as GovernanceScopeId};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use reliquary_switchboard::test_support;
