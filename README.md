@@ -1,32 +1,54 @@
 # Reliquary
 
-## Purpose
+Reliquary lets AI assistants recall past conversations, decisions, and preferences across sessions using files you control.
 
-Reliquary is an embedded, file-backed memory library. The Rust product package is `reliquary-memory`; the separate `reliquary` executable is a local operator client. REL files hold project conversation history and semantic memory. PHY files hold a separate private memory owner.
+## Quickstart
 
-## Overview
-
-The supported runtime reads and writes current REL 2.1 and PHY 2.1 files through opaque `Rel` and `Phylactery` handles. Hosts mount owners in `Gateway`, authenticate an `Instance`, and use grant-checked product operations. Internal stores and writable containers are not public API. Provider routes and credentials are loaded from the existing binary `reliquary.cfg` configuration.
-
-## Getting started
-
-Prerequisites: Rust toolchain supporting edition 2024, a local filesystem path for the owner files, and configured provider credentials for workflows that invoke inference.
-
-Build the standalone command line program:
+Build the standalone CLI from the repository root with a Rust toolchain that supports edition 2024. You'll save a Memory to a file and find it from a new process, entirely offline after the build.
 
 ```powershell
 cargo build --manifest-path cli/Cargo.toml --locked
 ```
 
-Create a REL and inspect it without contacting a provider:
+The executable is in `cli/target/debug` by default. Add that directory to your PATH or use the executable's full path. Run these commands in a directory where `demo.rel` is a new filename.
 
 ```text
-reliquary rel create project.rel --scope project
-reliquary rel info project.rel
-reliquary rel verify project.rel
+reliquary rel create demo.rel
+reliquary rel memory add demo.rel --title "Release checklist" --content "Use the amber checklist for releases." --category fact --type project
+reliquary rel search demo.rel --query "amber checklist" --mode lexical
+reliquary rel verify demo.rel
 ```
 
-Expected result: each successful invocation writes one JSON object to stdout. A failed or incomplete requested operation exits nonzero and writes a JSON error to stderr. If a command needs model routes, configure them and run `reliquary config verify` first. See the [operator workflow](docs/operator-workflow.md) for import, processing, search, inspection, configuration and recovery steps.
+The search finds “Use the amber checklist for releases.” in `result.memories`.
+
+To use Reliquary inside an assistant, see the integration for your host. [Hermes setup](https://github.com/Lokee86/reliquary-hermes#overview-and-installation) · [Mercury](https://github.com/itsflownium/mercury-hermes-rust-rewrite)
+
+## Glossary
+
+- **REL** — A workspace memory file that holds conversation history and saved knowledge.
+- **Phylactery (PHY)** — Your private memory owner, stored in its own file.
+- **Archive** — The original conversation turns Reliquary can search and cite.
+- **Memory** — A fact, decision, preference, or other piece of knowledge saved for recall.
+- **Observation** — A Memory that records a conclusion checked against its evidence.
+- **Memory Context** — Finds relevant Memories and their sources when an assistant asks a question.
+- **Echo** — Tool calls and other execution evidence linked to the original conversation turn.
+- **Insomnia** — Extracts Memories from saved conversations and keeps track of their sources.
+- **Dream** — Connects related Memories and identifies repeats or newer information that supersedes older facts.
+- **Perception** — Creates Observations and revisits them when evidence changes.
+- **Ego** — Brings together standing instructions, preferences, and memory summaries for the assistant.
+- **Freshness** — A score that helps prioritize Memories based on their age and confirmed use.
+- **Chronos** — Interprets dates and time windows in searches.
+- **Switchboard** — Holds the model settings and protected provider credentials.
+- **Gateway** — Opens memory files for an app and checks what it may read or write.
+- **Instance** — The authenticated handle an app uses to request work from Reliquary.
+
+## Overview
+
+Reliquary is an embedded, file-backed memory library. The Rust product package is `reliquary-memory`. The separate `reliquary` executable is a local operator client. REL files hold project conversation history and semantic memory. PHY files hold a separate private memory owner.
+
+The supported runtime reads and writes current REL 2.1 and PHY 2.1 files through opaque `Rel` and `Phylactery` handles. Hosts mount owners in `Gateway`, authenticate an `Instance`, and use grant-checked product operations. Internal stores and writable containers are not public API. Provider routes and credentials are loaded from the existing binary `reliquary.cfg` configuration.
+
+Each successful one-shot CLI invocation writes one JSON object to stdout. A failed or incomplete operation exits nonzero and writes a JSON error to stderr. For model-backed commands, configure the required routes and run `reliquary config verify` first. [Operator workflow](docs/operator-workflow.md)
 
 ## Product surfaces
 
