@@ -131,6 +131,19 @@ impl GeneralEndpoint for LocalWork {
                 "source_quote": DREAM_SOURCE, "authority_source": null,
                 "grounding_source": null, "routing_mentions": []
             }]}),
+            "insomnia_memory_entity_mentions" => {
+                let input: Value = serde_json::from_str(payload).unwrap();
+                let memories = input["memories"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| {
+                        let key = row["memory_key"].as_str().unwrap().to_owned();
+                        (key, json!({"entity_mentions": []}))
+                    })
+                    .collect::<serde_json::Map<_, _>>();
+                json!({"memories": memories})
+            }
             "dream_pair_classification" => {
                 let pair: Value = serde_json::from_str(payload).unwrap();
                 let contents = [pair["a"]["content"].as_str(), pair["b"]["content"].as_str()];
@@ -509,7 +522,12 @@ fn local_performance_recall_during_dream() {
     let job = run_dream();
     let entered = at_classification
         .recv_timeout(WAIT)
-        .expect("Dream must reach classification");
+        .unwrap_or_else(|error| {
+            panic!(
+                "Dream must reach classification: {error}; status: {:?}",
+                job.poll()
+            )
+        });
     let loaded = samples("active_dream");
     assert_eq!(idle.ranked, loaded.ranked);
     assert_eq!(score(), initial_score);
