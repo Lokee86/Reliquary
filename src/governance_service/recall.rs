@@ -108,8 +108,12 @@ impl GovernedService {
         target: GovernedRelTarget,
         query: &str,
         limit: usize,
+        source_identity: Option<&GovernedSourceIdentity>,
         publish: impl FnOnce(Value) -> T,
     ) -> Result<T, ProductError> {
+        if source_identity.is_some() && session.host_login.is_none() {
+            return Err(denied());
+        }
         let requests = [target.request(Permission::SearchArchive)];
         self.catalog
             .authorize(&session.actor, &requests)
@@ -121,7 +125,16 @@ impl GovernedService {
                 "governed retrieval runtime is not configured",
             )
         })?;
-        let instance = self.instance(session, [OwnerGrant::ViewRel(target.owner)], None)?;
+        let profile = self.profile().to_string();
+        let principal = format!("governed:{profile}");
+        let (expected_profile, source_principal) = source_identity
+            .map(|identity| (identity.profile.as_str(), identity.principal.as_str()))
+            .unwrap_or((&profile, &principal));
+        let instance = self.instance(
+            session,
+            [OwnerGrant::ViewRel(target.owner)],
+            Some(source_principal),
+        )?;
         let found = instance.search_archive(
             target.owner,
             query,
@@ -131,19 +144,48 @@ impl GovernedService {
             },
             runtime,
         )?;
-        let value = serde_json::json!({
-            "owner_id": target.owner,
-            "archive_version": found.source_archive_version,
-            "generation_id": found.generation_id,
-            "truncated": found.truncated,
-            "hits": found.hits.into_iter().map(|hit| serde_json::json!({
+        let mut hits = Vec::with_capacity(found.hits.len());
+        for hit in found.hits {
+            let rows = instance.read_hermes_archive_range(
+                target.owner,
+                &hit.conversation_id,
+                &hit.start_node_id,
+                &hit.end_node_id,
+                found.source_archive_version,
+            )?;
+            let copied = rows.and_then(|rows| {
+                let source = &rows.first()?.source;
+                if source.profile_id != expected_profile
+                    || rows
+                        .iter()
+                        .any(|row| row.source.session_id != source.session_id)
+                {
+                    return None;
+                }
+                let mut text = rows
+                    .iter()
+                    .map(|row| row.archive.content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                text.truncate(text.floor_char_boundary(text.len().min(2000)));
+                Some(serde_json::json!({"session_id": source.session_id, "text": text}))
+            });
+            hits.push(serde_json::json!({
                 "fragment_id": hit.fragment_id,
                 "conversation_id": hit.conversation_id,
                 "start_node_id": hit.start_node_id,
                 "end_node_id": hit.end_node_id,
                 "score": hit.score,
                 "passage": hit.passage,
-            })).collect::<Vec<_>>(),
+                "copied": copied,
+            }));
+        }
+        let value = serde_json::json!({
+            "owner_id": target.owner,
+            "archive_version": found.source_archive_version,
+            "generation_id": found.generation_id,
+            "truncated": found.truncated,
+            "hits": hits,
         });
         self.publish(session, &requests, || publish(value))
     }
