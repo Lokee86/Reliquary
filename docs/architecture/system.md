@@ -31,7 +31,7 @@ The shared auditor receives bounded passages and an authorized lookup callback. 
 
 Protected REL key custody lives in the service and uses Switchboard's native credential backend. The service passes an opaque protection key and registered identity through owner-session for Container authentication. [Protected REL key custody](storage.md#protected-rel-key-custody)
 
-Root uses the standalone policy crate for service identity and authorization. The local service transport exchanges bounded frames over an operating-system-protected endpoint. Client processes link Root and authenticate through the profile service. [Profile governance](governance.md)
+Root uses the standalone policy crate for service identity and authorization. The local service transport exchanges bounded frames over an operating-system-protected endpoint. Client processes link Root and authenticate through the profile service. The detached CLI workspace builds the standalone CLI and MCP server against Root from the same release revision. [Profile governance](governance.md)
 
 The Rust call direction is intentionally constrained: semantic crates do not own persistence; Application may depend on semantic owners and owner-session value/commit APIs; Gateway composes Application and owner sessions but does not implement semantic policy or encode domain-store records. Container and writable stores do not escape to higher layers. The exact permitted package edges are the DAG contract, not this table.
 

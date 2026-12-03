@@ -295,7 +295,7 @@ Relevant executable contracts include `tests/public_api.rs` (owner identity, kin
 
 ## Governed owners
 
-A trusted launcher opens a `GovernedService` with the profile catalog and service-account directory. `GovernedDaemon` serves the local control endpoint. `GovernedClient` uses the configured profile for hosted handoff or companion OAuth sign-in. A session binds the registered PHY. `GovernedRelTarget` names both the scope and owner for a typed `GovernedRelOperation`.
+A trusted launcher opens a `GovernedService` with the profile catalog and service-account directory. `GovernedDaemon` serves the local control endpoint. `GovernedClient` uses the configured profile for hosted handoff or companion OAuth sign-in. A session binds the registered PHY. Each profile service admits up to 4,096 unexpired sessions and accepts IPC frames up to 1 MiB. At session capacity a new admission returns `unavailable`. Previously admitted clients retain their current access. `GovernedRelTarget` names both the scope and owner for a typed `GovernedRelOperation`.
 
 Direct inspection, Memory and Pin edits, ranked recall, and copied-source operations use the current exact grant. Ranked recall uses the active PHY and authorized parents in the active REL's topology. Ordinary retrieval preview has no delivery credit. A host submits a turn's copied source through verified hosted admission. The saved host binding preserves source namespace and receipts when the REL was converted. [Profile governance](architecture/governance.md)
 
