@@ -52,6 +52,21 @@ A local Windows host built from the plugin sources against the optimized Core us
 
 The host committed a synthetic REL Memory and reopened its exact ID, revision and body after restart. The source files and the read-only PHY copy retained their input checksums. These timings are from the local test host.
 
+## v0.2.4 matched recheck
+
+The Windows x86-64 recheck used the archived 2.0 executable at `c6010fd3` and the 2.1 CLI at `eae29b93`. Both used Rust 1.100.0 and locked default release optimization. Each pinned file had one warmup and three measured fresh-process verifications in alternating version order. All expected owner IDs and the original and staged file checksums matched.
+
+| Pair | Owner | 2.0 median seconds | 2.1 median seconds | 2.0 peak MiB | 2.1 peak MiB | Peak RAM ratio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 28-day | REL | 7.459 | 0.607 | 125.7 | 227.7 | 1.81× |
+| 28-day | PHY | 0.093 | 0.038 | 11.6 | 18.0 | 1.55× |
+| 14-day | REL | 2.567 | 0.235 | 55.3 | 92.8 | 1.68× |
+| 14-day | PHY | 0.036 | 0.026 | 9.5 | 14.3 | 1.50× |
+| Ellis | REL | 2.077 | 0.163 | 48.7 | 66.8 | 1.37× |
+| Ellis | PHY | 0.198 | 0.060 | 16.1 | 27.7 | 1.71× |
+
+All six opened faster. Peak RAM was 1.37–1.81× the 2.0 reference, above the original 1.15× target on every owner. The matched comparison is recorded and the peak-memory target remains open. The measurements cover full verification of the six retained files.
+
 ## Related docs
 
 - [Initial native product acceptance and G5 scope](../p01-public-product-acceptance-2026-11-06.md#explicit-limits-and-next-gate)
