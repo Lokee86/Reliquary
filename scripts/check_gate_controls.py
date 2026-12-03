@@ -142,10 +142,9 @@ def main() -> int:
         print("PASS rejected dependency package/path name mismatch")
         manifest.write_bytes(original)
         architecture_result(content.replace(
-            "[patch.crates-io]",
+            "[target.'cfg(windows)'.dependencies]",
             "[target.'cfg(windows)'.dependencies]\n"
-            'leaky = { package = "reliquary-container", path = "crates/reliquary-container" }\n\n'
-            "[patch.crates-io]",
+            'leaky = { package = "reliquary-container", path = "crates/reliquary-container" }',
             1,
         ), "target-conditioned production dependency")
         architecture_result(content.replace(
