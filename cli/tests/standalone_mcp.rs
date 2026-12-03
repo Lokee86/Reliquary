@@ -163,7 +163,7 @@ fn plain_stdio_mcp_supports_exact_reads_owner_scope_durable_saves_and_pin_revisi
     let foreign_path = foreign.to_str().unwrap();
 
     cli(&["rel", "create", primary_path]);
-    cli(&["phy", "create", phy_path]);
+    let private_owner = cli(&["phy", "create", phy_path])["owner"]["owner_id"].clone();
     cli(&["rel", "create", foreign_path]);
     let primary_owner = cli(&["rel", "info", primary_path])["owner"]["owner_id"]
         .as_str()
@@ -268,6 +268,35 @@ fn plain_stdio_mcp_supports_exact_reads_owner_scope_durable_saves_and_pin_revisi
         "The fixture saves this through standalone MCP."
     );
 
+    let private_save = json!({
+        "scope": "phy",
+        "request_id": "mcp-private-save-1",
+        "title": "Private saved fact",
+        "content": "The fixture saves this only in the active PHY.",
+        "category": "fact",
+        "type": "note",
+    });
+    let private_saved = server.call("create_memory", private_save.clone());
+    assert_eq!(
+        structured(&private_saved)["created"],
+        true,
+        "{private_saved}"
+    );
+    let private_reference = json!({"reference": {
+        "kind": "memory",
+        "owner_id": private_owner,
+        "memory_id": structured(&private_saved)["memory"]["id"],
+        "revision": structured(&private_saved)["memory"]["revision"],
+    }});
+    let exact = server.call("memory_read", private_reference.clone());
+    assert!(
+        contains_string(
+            structured(&exact),
+            "The fixture saves this only in the active PHY."
+        ),
+        "{exact}"
+    );
+
     let pin = server.call(
         "pin_anchor",
         json!({"scope":"phy", "text":"Use the private PHY pin", "priority":"normal"}),
@@ -321,5 +350,16 @@ fn plain_stdio_mcp_supports_exact_reads_owner_scope_durable_saves_and_pin_revisi
     );
     assert_eq!(structured(&replay)["cut"], structured(&saved)["cut"]);
     assert_eq!(structured(&replay)["created"], false);
+    let replay = restarted.call("create_memory", private_save);
+    assert_eq!(
+        structured(&replay)["memory"],
+        structured(&private_saved)["memory"]
+    );
+    assert_eq!(structured(&replay)["created"], false);
+    let private_exact = restarted.call("memory_read", private_reference);
+    assert!(
+        !private_exact["isError"].as_bool().unwrap_or(false),
+        "{private_exact}"
+    );
     restarted.finish();
 }
