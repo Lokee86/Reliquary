@@ -350,7 +350,11 @@ impl MemoryContextTurn {
                 missing += 1;
             }
         }
-        let InvestigatedContext { answer, bindings, used_memories } = self.investigate_sources(
+        let InvestigatedContext {
+            answer,
+            bindings,
+            used_memories,
+        } = self.investigate_sources(
             question,
             runtime,
             clock,
@@ -458,7 +462,11 @@ impl MemoryContextTurn {
         let (bindings, used_memories) = investigation.answer_bindings(&answer)?;
         self.validate_dependencies()?;
         self.instance.validate_retrieval(self.chat.session())?;
-        Ok(InvestigatedContext { answer, bindings, used_memories })
+        Ok(InvestigatedContext {
+            answer,
+            bindings,
+            used_memories,
+        })
     }
 
     pub fn exact(

@@ -1,10 +1,71 @@
 use super::*;
-use crate::Phylactery;
 use crate::governance_keys::{RecoverySecret, TestKeyStore};
+use crate::{
+    ContextSourceReference, EmbeddingEndpoint, EmbeddingEndpointError, EmbeddingNormalization,
+    GeneralEndpoint, GeneralEndpointError, HostedEmbeddingInputSemantics, HostedInferenceIdentity,
+    Phylactery, StandaloneScope, SwitchboardEmbeddingMode,
+};
 use reliquary_governance::{
     Assignment, MemberId, PolicyChange, PolicyMutation, ProfileConfig, RequestId, RoleDefinition,
     RoleId, ScopeDefinition, ScopeKind, VerifiedIdentity,
 };
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+
+struct PausedContext {
+    wait: Mutex<Option<(SyncSender<()>, Receiver<()>)>>,
+}
+
+impl GeneralEndpoint for PausedContext {
+    fn model(&self) -> &str {
+        "paused-context"
+    }
+
+    fn complete_json(
+        &self,
+        _prompt: &str,
+        _payload: &str,
+        schema: &str,
+        _definition: &Value,
+    ) -> Result<Value, GeneralEndpointError> {
+        if schema == "memory_context_response" {
+            return Ok(serde_json::json!({
+                "claims": [],
+                "gaps": ["The review provided no evidence."],
+                "follow_up": [],
+            }));
+        }
+        if let Some((entered, resume)) = self.wait.lock().unwrap().take() {
+            entered.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(20)).unwrap();
+        }
+        Ok(serde_json::json!({
+            "action": "declare", "query": null, "reference": null,
+            "time_basis": null, "memories": [],
+        }))
+    }
+}
+
+impl EmbeddingEndpoint for PausedContext {
+    fn model(&self) -> Option<&str> {
+        Some("unused-embedding")
+    }
+
+    fn dimensions(&self) -> u32 {
+        2
+    }
+
+    fn normalization(&self) -> EmbeddingNormalization {
+        EmbeddingNormalization::L2
+    }
+
+    fn embed(
+        &self,
+        _mode: SwitchboardEmbeddingMode,
+        _inputs: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        unreachable!("the scripted Context does not search")
+    }
+}
 
 #[test]
 fn context_requires_host_confirmation_and_current_source_grants() {
@@ -83,13 +144,34 @@ fn context_requires_host_confirmation_and_current_source_grants() {
     keys.provision(&RecoverySecret::generate().unwrap())
         .unwrap();
     let signer = HostHandoffKey::from_bytes([9; 32]);
+    let (entered, wait_for_entry) = sync_channel(0);
+    let (resume, wait_for_resume) = sync_channel(0);
+    let model = Arc::new(PausedContext {
+        wait: Mutex::new(Some((entered, wait_for_resume))),
+    });
+    let runtime = ConfiguredRuntime::hosted(
+        model.clone(),
+        model,
+        HostedInferenceIdentity::new(
+            "test",
+            "paused-context",
+            "test",
+            "unused-embedding",
+            2,
+            HostedEmbeddingInputSemantics::Shared,
+            EmbeddingNormalization::L2,
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let service = GovernedService::with_keys(
         directory.path().canonicalize().unwrap(),
         catalog.clone(),
         keys,
         HostHandoffKey::from_bytes([9; 32]),
     )
-    .unwrap();
+    .unwrap()
+    .with_runtime(runtime);
     let owner = OwnerId::from_bytes(rel.as_bytes());
     service.create_protected_rel(owner).unwrap();
     service.mount_phylactery(phy, &phy_path).unwrap();
@@ -101,6 +183,51 @@ fn context_requires_host_confirmation_and_current_source_grants() {
             .begin_context(&standalone, target, "conversation", "turn")
             .is_err()
     );
+    let private = CreateMemoryRequest {
+        request_id: "standalone-governed-private-fixture".into(),
+        title: "Private fixture note".into(),
+        content: "This evidence belongs to the admitted private owner.".into(),
+        category: "fact".into(),
+        memory_type: "note".into(),
+        created_at_ns: 42,
+    };
+    let operate = |operation| {
+        service.operate_rel(
+            &standalone,
+            target,
+            GovernedRelOperation::Standalone(operation),
+            |value| value,
+        )
+    };
+    let saved = operate(StandaloneOperation::Save {
+        scope: StandaloneScope::Phy,
+        request: private.clone(),
+    })
+    .unwrap();
+    assert_eq!(saved["created"], true);
+    let exact = |owner_id| StandaloneOperation::Exact {
+        kind: MemoryContextFollowUp::Memory,
+        reference: ContextSourceReference::Memory {
+            owner_id,
+            memory_id: saved["memory"]["id"].as_str().unwrap().into(),
+            revision: 1,
+            body_id: None,
+            generation: None,
+        },
+    };
+    assert!(
+        operate(exact(phy))
+            .unwrap()
+            .to_string()
+            .contains(&private.content)
+    );
+    assert_eq!(
+        operate(exact(OwnerId::from_bytes([7; 16])))
+            .unwrap_err()
+            .kind(),
+        ProductErrorKind::Unauthorized
+    );
+
     let challenge = service.begin_host_handoff().unwrap();
     let proof = signer
         .sign_verified_identity(challenge, [8; 16], issuer.into(), subject.into())
@@ -178,7 +305,32 @@ fn context_requires_host_confirmation_and_current_source_grants() {
     *tampered.payload.last_mut().unwrap() ^= 1;
     assert!(context.open_delivery(&service, tampered).is_err());
 
-    save(vec![PolicyChange::SetFineGrainedReads(true)]);
+    std::thread::scope(|threads| {
+        let in_flight = threads.spawn(|| {
+            service.operate_rel(
+                &standalone,
+                target,
+                GovernedRelOperation::Standalone(StandaloneOperation::Context {
+                    question: "Are there any relevant memories?".into(),
+                    earlier: vec![],
+                    unavailable_packages: 0,
+                    request_time_ns: 42,
+                    calendar_zone: "UTC".into(),
+                }),
+                |_| panic!("revoked Context reached the publication callback"),
+            )
+        });
+        wait_for_entry
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap();
+        save(vec![PolicyChange::SetFineGrainedReads(true)]);
+        resume.send(()).unwrap();
+        let error = in_flight.join().unwrap().unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            ProductErrorKind::Unauthorized | ProductErrorKind::Revoked
+        ));
+    });
     assert!(context.open_delivery(&service, sealed).is_err());
     assert!(
         context

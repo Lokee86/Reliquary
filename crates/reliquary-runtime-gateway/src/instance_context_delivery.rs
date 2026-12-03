@@ -243,9 +243,11 @@ impl Instance {
         reference: &RetrievalMemoryReference,
     ) -> Result<(), GatewayError> {
         self.validate_memory_retrieval(turn)?;
-        if turn.phy.as_ref().is_some_and(|phy| {
-            reference.owner_id == hex(&phy.owner().as_bytes())
-        }) {
+        if turn
+            .phy
+            .as_ref()
+            .is_some_and(|phy| reference.owner_id == hex(&phy.owner().as_bytes()))
+        {
             return self.check_phy_delivery(
                 turn,
                 Some(generation),

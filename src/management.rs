@@ -55,7 +55,10 @@ impl Instance {
             OwnerKind::Phylactery => crate::OwnerGrant::OperatePhylactery(owner),
         })?;
         Ok(self.inner.management_save_timed_memory_at_cut(
-            owner.into(), kind == OwnerKind::Phylactery, expected, request,
+            owner.into(),
+            kind == OwnerKind::Phylactery,
+            expected,
+            request,
         )?)
     }
 

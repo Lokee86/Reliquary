@@ -52,7 +52,12 @@ pub(super) fn validate_options(
         }
         if matches!(
             flag,
-            "--apply" | "--dry-run" | "--online" | "--process" | "--stdin" | "--live-status"
+            "--apply"
+                | "--dry-run"
+                | "--online"
+                | "--process"
+                | "--stdin"
+                | "--live-status"
                 | "--read-only"
         ) {
             index += 1;

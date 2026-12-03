@@ -209,7 +209,9 @@ impl GovernedRelOperation {
             Self::Verify => vec![Permission::VerifyOwner],
             Self::RepairTail => vec![Permission::RepairOwner],
             Self::Copy => vec![Permission::CopyOwner],
-            Self::Management(_) | Self::Standalone(_) => unreachable!("operation has its own scoped preparation"),
+            Self::Management(_) | Self::Standalone(_) => {
+                unreachable!("operation has its own scoped preparation")
+            }
             Self::Inspect { query, .. } => match query {
                 Memory { .. } | MemoryHistory { .. } => vec![Permission::ReadMemory],
                 Provenance { .. } => {
@@ -277,7 +279,9 @@ impl GovernedRelOperation {
         phy: OwnerId,
     ) -> Result<Value, ProductError> {
         match self {
-            Self::Standalone(_) => unreachable!("standalone tools have their own scoped preparation"),
+            Self::Standalone(_) => {
+                unreachable!("standalone tools have their own scoped preparation")
+            }
             Self::SearchArchive { .. } => {
                 unreachable!("archive search has scoped runtime preparation")
             }

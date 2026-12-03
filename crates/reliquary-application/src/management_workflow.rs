@@ -283,7 +283,11 @@ pub fn create_requested_memory_at_cut(
     let accepted = direct_memory_creation(&read, expected, &mutation_id)?.is_some();
     let memory = publish_direct_memory(writer, principal, mutation_id, request)?;
     let cut = inspection::inspection_cut(&writer.read_session().management_read());
-    Ok(CreateMemoryReceipt { memory, cut, created: !accepted })
+    Ok(CreateMemoryReceipt {
+        memory,
+        cut,
+        created: !accepted,
+    })
 }
 
 fn direct_memory_creation(
@@ -334,11 +338,23 @@ pub fn create_timed_rel_memory_at_cut(
     request: CreateMemoryRequest,
 ) -> Result<CreateMemoryReceipt, ManagementError> {
     let (draft, created) = timed_direct_draft(
-        &writer.read_session().management_read(), principal, expected, request, "project",
+        &writer.read_session().management_read(),
+        principal,
+        expected,
+        request,
+        "project",
     )?;
-    let memory = summary(writer.publish_direct_memory(principal, draft).map_err(inspection::write_error)?)?;
+    let memory = summary(
+        writer
+            .publish_direct_memory(principal, draft)
+            .map_err(inspection::write_error)?,
+    )?;
     let cut = inspection::inspection_cut(&writer.read_session().management_read());
-    Ok(CreateMemoryReceipt { memory, cut, created })
+    Ok(CreateMemoryReceipt {
+        memory,
+        cut,
+        created,
+    })
 }
 
 pub fn create_timed_phy_memory_at_cut(
@@ -348,11 +364,24 @@ pub fn create_timed_phy_memory_at_cut(
     request: CreateMemoryRequest,
 ) -> Result<CreateMemoryReceipt, ManagementError> {
     let (draft, created) = timed_direct_draft(
-        &writer.management_read().map_err(inspection::write_error)?, principal, expected, request, "user",
+        &writer.management_read().map_err(inspection::write_error)?,
+        principal,
+        expected,
+        request,
+        "user",
     )?;
-    let memory = summary(writer.publish_direct_memory(principal, draft).map_err(inspection::write_error)?)?;
-    let cut = inspection::inspection_cut(&writer.management_read().map_err(inspection::write_error)?);
-    Ok(CreateMemoryReceipt { memory, cut, created })
+    let memory = summary(
+        writer
+            .publish_direct_memory(principal, draft)
+            .map_err(inspection::write_error)?,
+    )?;
+    let cut =
+        inspection::inspection_cut(&writer.management_read().map_err(inspection::write_error)?);
+    Ok(CreateMemoryReceipt {
+        memory,
+        cut,
+        created,
+    })
 }
 
 pub fn user_mutation_id(
@@ -385,8 +414,16 @@ fn publish_direct_memory(
     mutation_id: String,
     request: CreateMemoryRequest,
 ) -> Result<MemorySummary, ManagementError> {
-    let draft = direct_memory_draft(writer.owner_id(), principal, mutation_id, request, "project")?;
-    let revision = writer.publish_direct_memory(principal, draft).map_err(inspection::write_error)?;
+    let draft = direct_memory_draft(
+        writer.owner_id(),
+        principal,
+        mutation_id,
+        request,
+        "project",
+    )?;
+    let revision = writer
+        .publish_direct_memory(principal, draft)
+        .map_err(inspection::write_error)?;
     summary(revision)
 }
 

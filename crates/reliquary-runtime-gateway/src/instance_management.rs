@@ -164,14 +164,20 @@ impl Instance {
         if private {
             self.with_entity_phy_writer(owner, |writer| {
                 reliquary_application::create_timed_phy_memory_at_cut(
-                    writer, self.principal(), expected, request,
+                    writer,
+                    self.principal(),
+                    expected,
+                    request,
                 )
             })?
             .map_err(management_error)
         } else {
             self.with_rel_writer(owner, |writer| {
                 reliquary_application::create_timed_rel_memory_at_cut(
-                    writer, self.principal(), expected, request,
+                    writer,
+                    self.principal(),
+                    expected,
+                    request,
                 )
             })?
             .map_err(management_error)

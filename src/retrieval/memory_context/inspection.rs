@@ -3,8 +3,8 @@
 use super::{
     ActivePhyRecall, Binding, ConfiguredRuntime, ContextClaim, Instance, LiveStage,
     MemoryContextClock, MemoryContextFollowUp, MemoryContextTurn, OperationReference, OwnerId,
-    ProductError, ProductErrorKind, RelDependencyScope, new_reference, stale,
-    validate_text, with_operation_reference,
+    ProductError, ProductErrorKind, RelDependencyScope, new_reference, stale, validate_text,
+    with_operation_reference,
 };
 use crate::{ObservationCitation, OwnerKind};
 use serde::{Deserialize, Serialize};

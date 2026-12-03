@@ -171,9 +171,14 @@ impl PhyWriter {
         }
         validate_direct_memory(self.owner_id, principal, &draft)?;
         if draft.scope != "user" {
-            return Err(OwnerSessionError::Record("direct PHY Memory requires user scope".into()));
+            return Err(OwnerSessionError::Record(
+                "direct PHY Memory requires user scope".into(),
+            ));
         }
-        let result = self.common.memories.publish(&mut self.container, None, 0, draft);
+        let result = self
+            .common
+            .memories
+            .publish(&mut self.container, None, 0, draft);
         match result {
             Ok(result) => {
                 if let Err(error) = self.container.sync() {
@@ -182,7 +187,10 @@ impl PhyWriter {
                 }
                 self.writer_lease_proof = self.container.writer_lease_proof();
                 if result.published {
-                    if let Err(error) = self.common.refresh_dream_index(&[result.revision.record.id]) {
+                    if let Err(error) = self
+                        .common
+                        .refresh_dream_index(&[result.revision.record.id])
+                    {
                         self.poisoned = true;
                         return Err(error);
                     }
@@ -204,7 +212,10 @@ fn validate_direct_memory(
     principal: &str,
     draft: &MemoryDraft,
 ) -> Result<(), OwnerSessionError> {
-    let expected_owner = owner.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let expected_owner = owner
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     let source = draft.source_ref.as_ref().ok_or_else(|| {
         OwnerSessionError::Record("direct Memory requires durable provenance".into())
     })?;

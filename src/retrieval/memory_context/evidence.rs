@@ -94,7 +94,10 @@ impl<'a> ExactEvidence<'a> {
         }
     }
 
-    pub(super) fn session_for(&self, owner: OwnerId) -> Result<(&RetrievalSession, OwnerKind), ProductError> {
+    pub(super) fn session_for(
+        &self,
+        owner: OwnerId,
+    ) -> Result<(&RetrievalSession, OwnerKind), ProductError> {
         if self.session.phy_owner() == Some(owner) {
             Ok((self.session, OwnerKind::Phylactery))
         } else if self.session.rel_owner() == Some(owner) {
@@ -114,7 +117,11 @@ impl<'a> ExactEvidence<'a> {
             .is_ok()
     }
 
-    pub(super) fn memory(&self, owner: OwnerId, id: MemoryId) -> Result<(Binding, Value), ProductError> {
+    pub(super) fn memory(
+        &self,
+        owner: OwnerId,
+        id: MemoryId,
+    ) -> Result<(Binding, Value), ProductError> {
         let (session, kind) = self.session_for(owner)?;
         let page = self.instance.inspect_owner(
             owner,
@@ -135,7 +142,9 @@ impl<'a> ExactEvidence<'a> {
             revision: memory.revision,
             body_id: memory.body_id.clone(),
         };
-        self.instance.inner.validate_context_memory(&session.inner, page.cut.generation, &reference)
+        self.instance
+            .inner
+            .validate_context_memory(&session.inner, page.cut.generation, &reference)
             .map_err(retrieval_error)?;
         let binding = Binding::Memory {
             exact: reference,
