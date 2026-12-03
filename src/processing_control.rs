@@ -227,7 +227,15 @@ impl SourceProcessingControls {
         follow_up_active: bool,
         check_source: impl FnMut(&ImportRetryTarget) -> Result<(), ProductError>,
     ) -> Result<SourceProcessingReceipt, ProductError> {
-        self.command_with_recovery(instance, owner, request, job, follow_up_active, true, check_source)
+        self.command_with_recovery(
+            instance,
+            owner,
+            request,
+            job,
+            follow_up_active,
+            true,
+            check_source,
+        )
     }
 
     /// Apply only the authorized command. A prior retry can be recovered by
@@ -260,8 +268,14 @@ impl SourceProcessingControls {
         };
         crate::error::observe(OPERATION, phase, || {
             let busy = follow_up_active || job.is_some_and(|job| !job.is_finished());
-            let (receipt, paused) =
-                self.apply(instance, owner, request, busy, recover_other, &mut check_source)?;
+            let (receipt, paused) = self.apply(
+                instance,
+                owner,
+                request,
+                busy,
+                recover_other,
+                &mut check_source,
+            )?;
             if paused && let Some(job) = job {
                 job.request_stop();
             }

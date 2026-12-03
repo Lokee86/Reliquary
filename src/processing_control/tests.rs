@@ -404,12 +404,20 @@ fn exact_retry_survives_both_durable_interruption_boundaries() {
         let controls = fixture.journal();
         let recovering = controls.status(&reopened, owner, false).unwrap();
         assert_eq!(recovering.disposition, SourceProcessingDisposition::Held);
-        assert!(!controls.permits_dispatch_read_only(&reopened, owner).unwrap());
+        assert!(
+            !controls
+                .permits_dispatch_read_only(&reopened, owner)
+                .unwrap()
+        );
         let unrelated = controls
             .command_exact(
                 &reopened,
                 owner,
-                request("unrelated-resume", recovering.revision, SourceProcessingAction::Resume),
+                request(
+                    "unrelated-resume",
+                    recovering.revision,
+                    SourceProcessingAction::Resume,
+                ),
                 None,
                 |_| panic!("unrelated command must not authorize a pending retry"),
             )

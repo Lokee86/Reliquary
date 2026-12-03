@@ -661,7 +661,11 @@ impl GovernedService {
         if matches!(operation, GovernedRelOperation::WorkControls) {
             return self.work_controls(session, target, publish);
         }
-        if let GovernedRelOperation::ControlWork { request, source_identity } = operation {
+        if let GovernedRelOperation::ControlWork {
+            request,
+            source_identity,
+        } = operation
+        {
             return self.control_work(session, target, request, source_identity.as_ref(), publish);
         }
         if matches!(operation, GovernedRelOperation::Verify) {

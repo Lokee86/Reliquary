@@ -1,6 +1,9 @@
 use super::*;
 use crate::governance_keys::{RecoverySecret, TestKeyStore};
-use crate::{GeneralEndpoint, GeneralEndpointError, HermesCopiedRole, HostedInferenceIdentity};
+use crate::{
+    GeneralEndpoint, GeneralEndpointError, HermesCopiedRole, HostedInferenceIdentity,
+    SourceProcessingAction, SourceProcessingRequest,
+};
 use reliquary_governance::{
     Assignment, MemberId, PolicyChange, PolicyMutation, ProfileConfig, RequestId, RoleDefinition,
     RoleId, ScopeDefinition, ScopeKind, VerifiedIdentity,
@@ -23,13 +26,36 @@ impl GeneralEndpoint for LocalScript {
         &self,
         _: &str,
         _: &str,
-        _: &str,
-        _: &Value,
+        phase: &str,
+        schema: &Value,
     ) -> Result<Value, GeneralEndpointError> {
+        if phase != "insomnia_authority_disposition_ledger" {
+            return Err(GeneralEndpointError::Failure(format!(
+                "unexpected fixture phase {phase}"
+            )));
+        }
         let _ = self.0.try_send(());
-        Err(GeneralEndpointError::InvalidResponse(
-            "fixture stops after observing an admitted claim",
-        ))
+        let mut turns = serde_json::Map::new();
+        for id in schema["properties"]["turns"]["required"]
+            .as_array()
+            .unwrap()
+        {
+            turns.insert(
+                id.as_str().unwrap().to_owned(),
+                serde_json::json!([{
+                    "disposition": "omit",
+                    "authority_kind": "none",
+                    "category": "none",
+                    "type": "none",
+                    "lifecycle": "none",
+                    "proposition": "",
+                    "authority_source_node_id": "",
+                    "grounding_source_node_id": "",
+                    "reason": "temporary fixture exchange",
+                }]),
+            );
+        }
+        Ok(serde_json::json!({"turns":turns,"evidence_requests":[]}))
     }
 }
 
@@ -106,7 +132,14 @@ fn resumes_the_exact_encrypted_capture_after_service_reopen() {
                         definition: RoleDefinition {
                             name: "Fixture operator".into(),
                             tier: 1,
-                            permissions: [Permission::Access, Permission::AdmitWork].into(),
+                            permissions: [
+                                Permission::Access,
+                                Permission::ViewWork,
+                                Permission::PauseWork,
+                                Permission::ResumeWork,
+                                Permission::WithdrawSource,
+                            ]
+                            .into(),
                             scopes: [scope].into(),
                         },
                     },
@@ -176,6 +209,23 @@ fn resumes_the_exact_encrypted_capture_after_service_reopen() {
         .unwrap();
     let id = captured["import_id"].as_str().unwrap();
     assert!(service.processing.0.lock().unwrap().is_empty());
+    let control = |request_id: &str, expected_revision, action| GovernedRelOperation::ControlWork {
+        source_identity: None,
+        request: SourceProcessingRequest {
+            request_id: request_id.into(),
+            expected_revision,
+            action,
+        },
+    };
+    let paused = service
+        .operate_rel(
+            &session,
+            target,
+            control("pause", 0, SourceProcessingAction::Pause),
+            |value| value,
+        )
+        .unwrap();
+    assert_eq!(paused["outcome"], "pause_accepted");
     drop(service);
 
     let (called, worker) = mpsc::sync_channel(1);
@@ -196,8 +246,79 @@ fn resumes_the_exact_encrypted_capture_after_service_reopen() {
     .unwrap();
     let service = open().with_runtime(runtime);
     service.resume_registered_imports();
+    assert!(service.processing.0.lock().unwrap().is_empty());
+    assert!(worker.try_recv().is_err());
+    let proof = handoff_key()
+        .sign_verified_identity(
+            service.begin_host_handoff().unwrap(),
+            [7; 16],
+            issuer.into(),
+            subject.into(),
+        )
+        .unwrap();
+    let session = service.exchange_host_handoff(proof).unwrap();
+    let status = service
+        .operate_rel(
+            &session,
+            target,
+            GovernedRelOperation::WorkControls,
+            |value| value,
+        )
+        .unwrap();
+    assert_eq!(status["disposition"], "paused");
+    let resumed = service
+        .operate_rel(
+            &session,
+            target,
+            control("resume", 1, SourceProcessingAction::Resume),
+            |value| value,
+        )
+        .unwrap();
+    assert_eq!(resumed["outcome"], "resumed");
     assert_eq!(service.processing.0.lock().unwrap()[&owner].import_id, id);
     worker.recv_timeout(Duration::from_secs(15)).unwrap();
+    let job = service
+        .processing
+        .0
+        .lock()
+        .unwrap()
+        .remove(&owner)
+        .unwrap()
+        .job;
+    assert_eq!(job.join().unwrap().state, crate::ProcessingState::Ready);
+    let head = serde_json::from_value(captured["source_sha256"].clone()).unwrap();
+    let read = || GovernedRelOperation::ReadCopiedSource {
+        source_identity: None,
+        conversation: "fixture-turn".into(),
+        source_head: head,
+        start_message: "prompt".into(),
+        end_message: "reply".into(),
+    };
+    let found = service
+        .operate_rel(&session, target, read(), |value| value)
+        .unwrap();
+    assert_eq!(found.as_array().unwrap().len(), 2);
+    service
+        .operate_rel(
+            &session,
+            target,
+            GovernedRelOperation::ChangeSource {
+                source_identity: None,
+                conversation: "fixture-turn".into(),
+                preceding_head: head,
+                event_id: "fixture-delete".into(),
+                last_surviving_message: None,
+                delete: true,
+            },
+            |_| (),
+        )
+        .unwrap();
+    assert!(
+        service
+            .operate_rel(&session, target, read(), |value| value)
+            .unwrap()
+            .is_null()
+    );
     let bytes = fs::read(service.owner_path(owner)).unwrap();
     assert!(
         !bytes
