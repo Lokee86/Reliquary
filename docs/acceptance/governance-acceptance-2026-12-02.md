@@ -29,6 +29,10 @@ A profile rejected another session at its 4,096-session limit. An admitted sessi
 
 The three governed gateway tests passed on the Mercury integration pinned to Core `0201b849`. The disposable gateway fixture opened the enrolled Bot's existing protected REL and a separate Group REL. It recalled a seeded Bot Memory and captured native turns in both owners. It withdrew Group scope access while keeping the Bot source available. Group rewind, archive and delete were driven through the gateway. The corresponding copied source lost its suffix, stayed readable under archive, and became unavailable under deletion. The service ran using isolated key custody and local IPC.
 
+## Packaged Mercury write and reopen
+
+The Windows portable package built at Mercury `a25ed7f` embeds Core `6f30d87d`. The test ran `Hermes.exe` from the unpacked archive with a disposable profile and scripted loopback provider. A normal chat called `create_memory` and committed a Memory to the profile's REL. After the gateway stopped and restarted, it returned the same saved receipt. The Reliquary v0.2.4 CLI independently verified the copied REL and read the exact Memory ID, revision and text without changing the file's checksum. [Package build](https://github.com/Lokee86/hermes-rust-rewrite/actions/runs/47118436394) · [Packaged write and reopen check](https://github.com/Lokee86/hermes-rust-rewrite/actions/runs/47125626066)
+
 ## Related docs
 
 - [Protected owner and policy specification](../planning/reliquary-governance-spec-2026-12-02.md)
