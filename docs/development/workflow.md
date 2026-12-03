@@ -36,7 +36,7 @@ The workspace contains the Root consumer package, a separate CLI package, and fo
 
 Expected result: formatting, compilation, relevant tests and dependency checks pass for the changed boundary, and documentation describes the implementation and tested failure/recovery behavior. A passing package test is not full product or standards-compliance acceptance.
 
-The detached CLI and external consumer each lock the Root package version. Refresh their lockfiles alongside the workspace lock when preparing a Core release.
+The detached CLI and external consumer each lock the Root package version. Refresh their lockfiles alongside the workspace lock when preparing a Core release. Check the detached manifests with locked dependency resolution before tagging.
 
 For shared profile policy changes, run `cargo test -p reliquary-governance --locked --offline -j 1 -- --test-threads=1`. The catalog tests cover synthetic identity claims and a separate process competing with the final publication fence. [Profile governance](../architecture/governance.md)
 
