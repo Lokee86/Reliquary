@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader, Write},
@@ -274,14 +274,8 @@ fn plain_stdio_mcp_supports_exact_reads_owner_scope_durable_saves_and_pin_revisi
     );
     assert!(!pin["isError"].as_bool().unwrap_or(false), "{pin}");
     let pin = structured(&pin);
-    // The tool schema accepts a hex string while the shared EgoPinId type
-    // serializes its 16 bytes as an array in the returned record.
-    let pin_id = pin["id"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|byte| format!("{:02x}", byte.as_u64().unwrap()))
-        .collect::<String>();
+    let pin_id = pin["id"].as_str().unwrap();
+    assert_eq!(pin_id.len(), 32);
     let revision = pin["revision"].as_u64().unwrap();
     assert_eq!(revision, 1);
     let pins = server.call(

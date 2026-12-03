@@ -2,9 +2,10 @@
 
 use crate::diagnostics::{DiagnosticCode, DiagnosticDetail};
 use crate::{
-    ActivePhyRecall, ConfiguredRuntime, ContextSourceReference, CreateMemoryRequest, EgoPinId,
-    EgoPinPatch, EgoPinPriority, EgoScope, Instance, MAX_MANAGEMENT_PAGE_ITEMS, MemoryContextClock,
-    MemoryContextFollowUp, OwnerId, OwnerKind, ProductError, ProductErrorKind, RelDependencyScope,
+    ActivePhyRecall, ConfiguredRuntime, ContextSourceReference, CreateMemoryRequest, EgoPin,
+    EgoPinId, EgoPinPatch, EgoPinPriority, EgoScope, Instance, MAX_MANAGEMENT_PAGE_ITEMS,
+    MemoryContextClock, MemoryContextFollowUp, OwnerId, OwnerKind, ProductError, ProductErrorKind,
+    RelDependencyScope,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -158,6 +159,7 @@ impl Instance {
                             .is_none_or(|query| pin.text.to_lowercase().contains(query))
                     })
                     .take(MAX_MANAGEMENT_PAGE_ITEMS + 1)
+                    .map(pin_value)
                     .collect();
                 let truncated = pins.len() > MAX_MANAGEMENT_PAGE_ITEMS;
                 pins.truncate(MAX_MANAGEMENT_PAGE_ITEMS);
@@ -167,7 +169,11 @@ impl Instance {
                 scope,
                 text,
                 priority,
-            } => encode(self.pin_anchor(scope.ego(rel, phy.as_ref())?, text, priority)?),
+            } => Ok(pin_value(self.pin_anchor(
+                scope.ego(rel, phy.as_ref())?,
+                text,
+                priority,
+            )?)),
             EditPin {
                 scope,
                 id,
@@ -197,14 +203,14 @@ impl Instance {
                     }
                     let priority = adjusted_priority(pin.priority, adjust);
                     if priority == pin.priority {
-                        return encode(pin);
+                        return Ok(pin_value(pin));
                     }
                     patch.priority = Some(priority);
                 }
                 if patch.text.is_none() && patch.priority.is_none() {
                     return Err(ProductError::invalid("Specify a Pin change"));
                 }
-                encode(self.modify_anchor(scope, id, revision, patch)?)
+                Ok(pin_value(self.modify_anchor(scope, id, revision, patch)?))
             }
             DeletePin {
                 scope,
@@ -212,10 +218,19 @@ impl Instance {
                 revision,
             } => {
                 self.delete_anchor(scope.ego(rel, phy.as_ref())?, id, revision)?;
-                Ok(json!({"deleted": true, "id": id}))
+                Ok(json!({"deleted": true, "id": hex::encode(id.0)}))
             }
         }
     }
+}
+
+fn pin_value(pin: EgoPin) -> Value {
+    json!({
+        "id": hex::encode(pin.id.0),
+        "revision": pin.revision,
+        "priority": pin.priority,
+        "text": pin.text,
+    })
 }
 
 fn adjusted_priority(

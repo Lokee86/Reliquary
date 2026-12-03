@@ -10,8 +10,8 @@ permissions:
   contents: read
 
 env:
-  # Replace this value with the recorded integration commit after it lands in Core main.
-  GOVERNANCE_LANDING_REVISION: pending
+  # Core main merged governed REL storage and access at this revision.
+  GOVERNANCE_LANDING_REVISION: a48335b3866ac368de05b00b01672223aa439c03
 
 jobs:
   governance-gate:
