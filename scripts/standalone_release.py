@@ -168,7 +168,7 @@ def package(args: argparse.Namespace) -> None:
 
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (output / f"{archive.name}.sha256").write_text(
-        f"{digest}  {archive.name}\n", encoding="ascii"
+        f"{digest}  {archive.name}\n", encoding="ascii", newline="\n"
     )
     print(f"Packaged and smoke-tested {archive}")
 
