@@ -1,6 +1,6 @@
 # Governance and protected REL acceptance
 
-Parent index: [Acceptance evidence](INDEX.md)
+Parent index: [Acceptance evidence](./INDEX.md)
 
 ## Purpose
 
@@ -18,6 +18,12 @@ The fixtures use a policy profile with scoped members, a disposable REL and a re
 - The signed standalone OAuth and hosted handoff fixtures selected the same registered PHY. The service rejected replay and policy revocation. The backup fixture verified protected owner and policy recovery. Context tests exercised opaque retained packages and authorized delivery confirmation.
 - The protected terminal Memory prune fixture verified an encrypted result while keeping the input ciphertext byte-identical. The existing plain prune cases also passed. The governed management fixture verified Community recomputation and cross-REL Entity separation. It withdrew a peer's access during scripted evaluation and confirmed that the attempted comparison did not publish.
 - The processing fixture kept a copied import paused across service restart, resumed its original receipt, and withdrew the exact copied source after processing. The durable retry fixture passed both interruption boundaries and confirmed that an unrelated resume leaves a pending retry for its original authorized request.
+
+## Concurrent users and service limits
+
+Two independent service profiles each admitted two members and reopened a protected REL. Twelve writers per profile started together and retried their writes with the same request IDs. Different members reused the same IDs in the same owner. The 24 writes returned 24 distinct Memory IDs and each retry returned its original ID and revision. Each REL reopened with twelve Memories. A session from the first profile failed admission to the second profile.
+
+A profile rejected another session at its 4,096-session limit. An admitted session could still run and the other profile could still admit a member. The focused checks also passed independent IPC requests, rejection of frames above 1 MiB, and cross-process serialization of a publication against revocation.
 
 ## Mercury evidence
 

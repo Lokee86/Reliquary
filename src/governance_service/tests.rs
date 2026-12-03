@@ -9,14 +9,18 @@ use reliquary_governance::{
 use reliquary_owner_session::RelWriter;
 use std::sync::Arc;
 
-const ISSUER: &str = "https://issuer.test";
+pub(super) const ISSUER: &str = "https://issuer.test";
 const HANDOFF: [u8; 32] = [11; 32];
 
-fn identity(subject: &str) -> VerifiedIdentity {
+pub(super) fn identity(subject: &str) -> VerifiedIdentity {
     VerifiedIdentity::from_verified_claims(ISSUER, subject)
 }
 
-fn service(catalog: &PolicyCatalog, path: &Path, store: Arc<TestKeyStore>) -> GovernedService {
+pub(super) fn service(
+    catalog: &PolicyCatalog,
+    path: &Path,
+    store: Arc<TestKeyStore>,
+) -> GovernedService {
     let keys = ProfileKeys::with_store(path, catalog.profile().as_bytes(), store).unwrap();
     GovernedService::with_keys(
         path.canonicalize().unwrap(),

@@ -464,3 +464,6 @@ impl GovernedDaemon {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
