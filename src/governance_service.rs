@@ -90,6 +90,8 @@ pub enum GovernedRelOperation {
     SearchArchive {
         query: String,
         limit: usize,
+        #[serde(default)]
+        source_identity: Option<GovernedSourceIdentity>,
     },
     ReadEcho {
         source_identity: Option<GovernedSourceIdentity>,
@@ -642,8 +644,20 @@ impl GovernedService {
         if let GovernedRelOperation::PruneMemory { memory_ids } = operation {
             return self.prune_registered(session, target, &memory_ids, publish);
         }
-        if let GovernedRelOperation::SearchArchive { query, limit } = operation {
-            return self.search_archive(session, target, &query, limit, publish);
+        if let GovernedRelOperation::SearchArchive {
+            query,
+            limit,
+            source_identity,
+        } = operation
+        {
+            return self.search_archive(
+                session,
+                target,
+                &query,
+                limit,
+                source_identity.as_ref(),
+                publish,
+            );
         }
         if let GovernedRelOperation::ResumeCapture {
             import_id,
