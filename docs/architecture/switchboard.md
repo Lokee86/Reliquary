@@ -26,6 +26,8 @@ The configured embedding transport splits each logical batch into provider reque
 
 A cross-REL Entity receipt binds the selected Entity route by a digest of its provider, model, endpoint URL and reasoning effort. A hosted runtime binds the host's general provider and model. Changing an unrelated embedding route leaves the Entity comparison eligible for reuse.
 
+When the standalone Memory Retrieval Decision route selects Jev, Switchboard maps the candidate approval request to typed choices and preserves the exact offered identities. The configured General endpoint handles the free-text refinement rewrite. Application retains ownership of candidate ranking and validation of approved identities. [Configured runtime](../configured-runtime.md#product-settings-and-cvcfg-contract)
+
 Perception binds the configured general, native decision and embedding choices to each work attempt. Its receptor vectors use an independent embedding route identity. The Contribution and Verify consumers share a native transport. Hosted runtimes add that transport and its nonsecret identity with `with_native_perception_decision`. Saved hosted route references retain their existing schema and fallback behavior. Perception owns both versioned question templates and their acceptance rules. [Perception semantics](semantic-processing.md#observation-inference)
 
 Credentials and their protected configuration are managed by Switchboard's protected-config boundary. Secret-bearing credential values are redacted from Debug output and protected key lifecycle is isolated from ordinary route data. Credentials are mutable configuration state, not part of REL/PHY owner files. Do not log or expose secrets through product objects, errors, or diagnostics.

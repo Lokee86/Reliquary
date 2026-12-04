@@ -128,6 +128,8 @@ CVCFG 1.0 begins with the 12-byte header `CVCFG\0\r\n\x01\x00\x00\x00`, followed
 
 The Context Agent uses the Memory Context completion route for investigation and the final package. General serves those calls when Memory Context is unset. The Query Agent and availability hint use the Memory Retrieval Decision route for candidate selection. Hybrid Archive lookup uses the Embedding route when a compatible Archive generation is available. Exact follow-ups and confirmation use the admitted owner projection and the receiving host's delivery status. [Memory context retrieval](public-product-api.md#memory-context-retrieval)
 
+For a standalone Memory Retrieval Decision route backed by OpenRouter Jev, Switchboard sends one typed approval choice per offered candidate in a single request. It checks every answer and returns only the identities of approved candidates from that batch. Free-text query refinement uses the configured General completion route. Initial Memory search and filtered graph traversal can use Jev with the Decision route alone. [Jev decision adapter](../crates/reliquary-switchboard/src/configured/jev_retrieval.rs)
+
 A standalone evaluation host can use `configured_runtime_without_completion_limits` to bind the local configuration with provider transport deadlines and the General completion response-size cap disabled. Explicit caller limits and validation of typed embedding and decision responses still apply.
 
 ## Security and persisted state

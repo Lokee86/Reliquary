@@ -13,6 +13,7 @@ const NATIVE_PERCEPTION_DECISION: &str = "native-perception-decision";
 
 #[path = "configured_identity.rs"]
 mod identity;
+mod jev_retrieval;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum ConfiguredRuntimeError {
@@ -588,11 +589,26 @@ impl ConfiguredRoutes {
             ENTITY_DECISION,
             bind_direct(ENTITY_DECISION, routes.entity_resolution_decision.as_ref())?,
         )?;
-        let retrieval = select(
+        let mut retrieval = select(
             DecisionConsumer::MemoryRetrieval,
             RETRIEVAL,
             bind_direct(RETRIEVAL, routes.memory_retrieval_decision.as_ref())?,
         )?;
+        let native_retrieval = match retrieval.source {
+            Some(RETRIEVAL) => routes.memory_retrieval_decision.as_ref(),
+            Some(SHARED) => routes.general_decision.as_ref(),
+            _ => None,
+        };
+        if native_retrieval.is_some_and(jev_retrieval::uses_jev)
+            && let Some(decision) = retrieval.endpoint.take()
+        {
+            retrieval.endpoint = Some(Arc::new(jev_retrieval::JevRetrieval {
+                decision,
+                rewrite: general.clone().map(|general| {
+                    Arc::new(GeneralDecisionEndpoint::new(general)) as Arc<dyn DecisionEndpoint>
+                }),
+            }));
+        }
         let observation = select(DecisionConsumer::ObservationContribution, SHARED, None)?;
         Ok(Self {
             general,
