@@ -13,6 +13,7 @@ Dated measurements and review reports. These records are evidence for their stat
 
 <!-- doc-ledger:files:start -->
 
+- [beam-100k-2026-12-04.md](beam-100k-2026-12-04.md) - Full BEAM 100k answer run, official rubric results, and token accounting.
 - [context-retrieval-benchmark-2026-11-28.md](context-retrieval-benchmark-2026-11-28.md) - Paired Space Rocks Archive and Memory context retrieval evidence.
 - [copied-source-deletion-cascade-2026-11-24.md](copied-source-deletion-cascade-2026-11-24.md) - Committed copied-source removal, recovery, and host verification.
 - [cross-rel-entity-identity-2026-11-23.md](cross-rel-entity-identity-2026-11-23.md) - Evidence changes, receipt history and authorization across two RELs.
