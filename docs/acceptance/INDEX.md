@@ -13,6 +13,7 @@ Dated measurements and review reports. These records are evidence for their stat
 
 <!-- doc-ledger:files:start -->
 
+- [bulk-dream-import-trial-2026-12-04.md](bulk-dream-import-trial-2026-12-04.md) - Matched synthetic timings, historical graph and Freshness evidence, and candidate discovery at scale.
 - [context-retrieval-benchmark-2026-11-28.md](context-retrieval-benchmark-2026-11-28.md) - Paired Space Rocks Archive and Memory context retrieval evidence.
 - [copied-source-deletion-cascade-2026-11-24.md](copied-source-deletion-cascade-2026-11-24.md) - Committed copied-source removal, recovery, and host verification.
 - [cross-rel-entity-identity-2026-11-23.md](cross-rel-entity-identity-2026-11-23.md) - Evidence changes, receipt history and authorization across two RELs.
