@@ -91,7 +91,7 @@ Every query nominated 12 candidates and read at most 93 bodies and vector rows. 
 
 ## Notes
 
-The trial supports moving forward with a durable fixed-pool design. Publication must retain verified links to prior versions across archival, uphold the existing source and ownership checks, and apply the existing historical Freshness rules. The local receipts, scripted runner, and exact prototype patch are retained under `.test-tmp/bulk-dream-trial-2026-12-04`.
+The trial supports moving forward with a durable fixed-pool design. Publication retains previously accepted graph history and uses the existing source, ownership and historical Freshness rules. Further backfill targets active Memories. The relation causing an archival is sufficient for the archived Memory. The local receipts, scripted runner, and exact prototype patch are retained under `.test-tmp/bulk-dream-trial-2026-12-04`. [Dream maintenance specification](../planning/dream-maintenance-spec-2026-12-04.md)
 
 ## Related docs
 
