@@ -25,6 +25,12 @@ Two independent service profiles each admitted two members and reopened a protec
 
 A profile rejected another session at its 4,096-session limit. An admitted session could still run and the other profile could still admit a member. The focused checks also passed independent IPC requests, rejection of frames above 1 MiB, and cross-process serialization of a publication against revocation.
 
+## Optional REL encryption
+
+The six Windows service fixtures passed. The same authorization test enrolled a plain REL without a key catalog, enrolled a portable REL with its existing passphrase, and recovered a staged gateway-locked REL. Each mode copied and reopened the owner, retained the write, and refused a subsequent write after revocation. The Context fixture sealed retained receipts in all three modes. The backup fixture restored both plain and gateway-locked owners and recovered the service's private Context key.
+
+The 24 Container tests and 15 CLI fixtures passed on Windows. The standalone CLI created and reopened a portable REL after a write, refused an incorrect passphrase, and verified an encrypted copy of a populated REL while preserving the original file. Portable tail repair removed a torn append and restored the exact prior bytes.
+
 ## Mercury evidence
 
 The three governed gateway tests passed on the Mercury integration pinned to Core `0201b849`. The disposable gateway fixture opened the enrolled Bot's existing protected REL and a separate Group REL. It recalled a seeded Bot Memory and captured native turns in both owners. It withdrew Group scope access while keeping the Bot source available. Group rewind, archive and delete were driven through the gateway. The corresponding copied source lost its suffix, stayed readable under archive, and became unavailable under deletion. The service ran using isolated key custody and local IPC.

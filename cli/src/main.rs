@@ -19,7 +19,7 @@ Supported Reliquary 2.1 operator CLI
 USAGE:
     reliquary setup [--config <FILE>]
     reliquary mcp --rel <PATH> [--phy <PATH>] [--config <FILE>] [--mount-rel <PATH>]... [--read-only]
-    reliquary mcp --rel <PROTECTED_PATH> --governance-config <FILE> --scope <ID> [--read-only]
+    reliquary mcp --rel <PATH_OR_ID> --governance-config <FILE> --scope <ID> [--read-only]
     reliquary rel <COMMAND> [OPTIONS]
     reliquary phy <COMMAND> [OPTIONS]
     reliquary governance <CONFIG> <COMMAND> [OPTIONS]
@@ -34,9 +34,11 @@ USAGE:
     --reasoning, --dimensions, and --normalization as applicable.
 
 REL COMMANDS:
-    create <PATH>
-    info <PATH>
-    verify <PATH>
+    create <PATH> [--passphrase [--stdin]]
+    encrypt <SOURCE> <DESTINATION> [--stdin]
+    info <PATH> [--unlock [--stdin]]
+    verify <PATH> [--stdin]
+    repair-tail <PATH> [--stdin]
     import <PATH> --source <FILE> --format <chatgpt|normalized> [--start <TIME> --end <TIME>]
     process <PATH> --config <FILE> --until <idle|ready|entity-resolution> [--import <ID>] [--phy <PHY>] [--live-status]
     work <status|stop> <PATH> [--import <ID>]
@@ -164,9 +166,11 @@ fn run(args: Vec<String>, input: impl BufRead) -> Result<Value, ProductError> {
         .map(String::as_str)
         .ok_or_else(|| invalid("missing REL command"))?;
     match command {
-        "create" => create(&args[2..]),
-        "info" => info(&args[2..], false),
-        "verify" => info(&args[2..], true),
+        "create" => create(&args[2..], input),
+        "encrypt" => encrypt(&args[2..], input),
+        "info" => info(&args[2..], false, input),
+        "verify" => info(&args[2..], true, input),
+        "repair-tail" => repair_passphrase_tail(&args[2..], input),
         "history" => history(&args[2..]),
         "import" => import_command::run(&args[2..]),
         "process" => operational::process(&args[2..]),
@@ -253,10 +257,14 @@ mod operational;
 #[cfg(test)]
 mod operational_tests;
 mod rel_dependencies;
+mod rel_file;
 mod retrieval_command;
 mod semantic_inspection;
 mod setup;
-use commands::{create, history, info, prune, reclaim, reconcile, repair, rewrite};
+use commands::{
+    create, encrypt, history, info, prune, reclaim, reconcile, repair, repair_passphrase_tail,
+    rewrite,
+};
 #[path = "parse.rs"]
 mod parse;
 use parse::*;

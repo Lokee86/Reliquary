@@ -80,6 +80,7 @@ fn backup_is_encrypted_and_restore_requires_new_login_and_explicit_review() {
     source.keys.provision(&secret).unwrap();
     let plain = source.directory.join("custody/plain.rel");
     let owner = Rel::create(&plain).unwrap().owner_id();
+    let plain_owner = OwnerId::from_bytes([8; 16]);
     seed_memory(&plain, owner);
     catalog
         .apply(
@@ -97,16 +98,23 @@ fn backup_is_encrypted_and_restore_requires_new_login_and_explicit_review() {
                     PolicyChange::RegisterRel {
                         owner: RelOwnerId::from_bytes(owner.as_bytes()),
                     },
+                    PolicyChange::RegisterRel {
+                        owner: RelOwnerId::from_bytes(plain_owner.as_bytes()),
+                    },
                 ],
             },
         )
         .unwrap();
     assert_eq!(source.convert_rel_in_custody(&plain).unwrap(), owner);
+    source.create_plain_rel(plain_owner).unwrap();
+    source.mount_registered(plain_owner).unwrap();
+    let original_context_key = source.private_context_key().unwrap();
     let old_session = catalog
         .resolve_teams_registered_identity(&identity)
         .unwrap();
     let backup = temp.path().join("backup");
     source.backup_profile(&backup).unwrap();
+    assert!(source.gateway.record(plain_owner).unwrap().2);
     assert!(source.backup_profile(&backup).is_err());
     assert!(!backup.join("custody").exists());
     assert!(!backup.join(POLICY).exists());
@@ -178,6 +186,16 @@ fn backup_is_encrypted_and_restore_requires_new_login_and_explicit_review() {
     )
     .unwrap();
     assert!(original == restored);
+    assert_eq!(
+        Rel::verify(service.owner_path(plain_owner))
+            .unwrap()
+            .owner_id,
+        plain_owner,
+    );
+    assert_eq!(
+        *service.private_context_key().unwrap(),
+        *original_context_key
+    );
 
     catalog
         .apply(

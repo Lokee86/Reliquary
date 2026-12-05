@@ -40,7 +40,7 @@ The host offers the exact checked projections for delivery and confirms their co
 
 When a host resumes a turn, it can reconcile an operation from its durable confirmed delivery history. The Context controller checks the operation's original conversation, turn, REL and content digest against the new admitted turn and its current source grants.
 
-The service seals the delivery payload before giving it to the host for durable status tracking. The sealed payload authenticates the governing profile, primary REL, scope, data key ID and the existing operation identifier and digest. Identical preparations for the same proof produce the same opaque bytes. The service opens retained proofs under its current authorization before recovering their evidence.
+The service seals the delivery payload before giving it to the host for durable status tracking. The sealed payload authenticates the governing profile, primary REL, scope and the existing operation identifier and digest. Managed encrypted RELs also bind the data key ID. Plain and passphrase-protected RELs use a private service delivery key. Identical preparations for the same proof produce the same opaque bytes. The service opens retained proofs under its current authorization before recovering their evidence.
 
 ### Governed REL management
 
@@ -82,9 +82,9 @@ Admission uses `authorize` to check all required resources against one revision.
 
 ## Service admission and protected owners
 
-The governing service accepts a signed one-use handoff from a configured host and confirms the current actor, Teams state and PHY registration in the shared policy catalog. Protected owner operations use the service that issued the session. Each operation binds its scope and exact permission before opening the owner. The service rechecks policy at the write and response boundary.
+The governing service accepts a signed one-use handoff from a configured host and confirms the current actor, Teams state and PHY registration in the shared policy catalog. Governed REL operations use the service that issued the session. Each operation binds its scope and exact permission before opening the owner. The service rechecks policy at the write and response boundary.
 
-The profile directory contains protected RELs, a wrapped-key and owner registration catalog, and a private custody directory. To convert an existing REL, the operator quiesces it and stages its plaintext file in custody. Enrollment records the source witness before writing a verified encrypted copy. A restart can finish enrollment from the staged ciphertext when it matches the recorded witness. Normal service requests use the registered protected copy only. A file with missing or invalid registration stays locked. Running services hold an exclusive profile directory lease.
+The profile directory contains admitted REL copies and a private custody directory. The operator registers the owner ID in policy and stages a quiesced REL in custody. Enrollment installs a verified plain or passphrase-protected copy. Conversion installs a verified service-managed encrypted copy. Encrypted enrollment records the source witness and the wrapped data key before committing the file. A restart can finish enrollment when the staged ciphertext matches that witness. Service requests use the installed owner and current profile grants. Direct read access to a plain file depends on the filesystem. Running services hold an exclusive profile directory lease.
 
 ## Related docs
 

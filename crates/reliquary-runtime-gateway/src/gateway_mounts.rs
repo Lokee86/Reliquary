@@ -193,16 +193,23 @@ impl Gateway {
         })
     }
 
-    /// Admit the owner on its authenticated file lease. The service supplies
-    /// the key after resolving the profile's protected owner registration.
+    /// Admit an encrypted owner with a key supplied by its unlock path.
     pub fn prepare_protected_rel_mount(
         path: impl AsRef<Path>,
         owner: reliquary_owner_session::ProtectedOwner,
         key: &reliquary_owner_session::ProtectionKey,
+        writable: bool,
     ) -> Result<PreparedOwnerMount, GatewayError> {
-        Ok(Self::prepared_rel_writer(RelWriter::open_protected_path(
-            path, owner, key,
-        )?))
+        if writable {
+            return Ok(Self::prepared_rel_writer(RelWriter::open_protected_path(
+                path, owner, key,
+            )?));
+        }
+        let session = RelSession::open_protected_path(path, owner, key)?;
+        Ok(PreparedOwnerMount {
+            owner: OwnerId(session.owner_id()),
+            state: MountedOwner::Rel(Arc::new(session)),
+        })
     }
 
     fn prepared_rel_writer(writer: RelWriter) -> PreparedOwnerMount {

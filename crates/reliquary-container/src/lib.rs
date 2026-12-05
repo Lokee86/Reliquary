@@ -29,8 +29,11 @@ mod replay_scan;
 pub use replay_scan::{ClockedFrameScan, ClockedScannedFrame};
 use replay_scan::{REPLAY_PREFIX_BYTES, ReplayDirectory, ReplayEntry};
 mod protected;
-pub use protected::{CHECKPOINT_SEAL_BYTES, CheckpointProtection, ProtectedOwner, ProtectionKey};
-use protected::{ProtectedStream, ReadCache};
+pub use protected::{
+    CHECKPOINT_SEAL_BYTES, CheckpointProtection, PassphraseProtection, ProtectedOwner,
+    ProtectionKey, ProtectionMode,
+};
+use protected::{ProtectedStream, ReadCache, WrappedKey};
 mod publication_envelope;
 pub use publication_envelope::{PublicationEnvelope, decode_publication, replace_publication_body};
 mod version_clock;
@@ -132,7 +135,7 @@ impl fmt::Display for ContainerError {
         match self {
             Self::Io(e) => write!(f, "container I/O error: {e}"),
             Self::InvalidSignature => f.write_str("invalid REL container signature"),
-            Self::ProtectionRequired => f.write_str("protected REL requires a governing service"),
+            Self::ProtectionRequired => f.write_str("encrypted REL requires an unlock key"),
             Self::UnsupportedProtectionVersion(version) => {
                 write!(f, "unsupported protected REL version {version}")
             }
@@ -509,10 +512,50 @@ impl Container {
         owner: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<Self, ContainerError> {
-        let path = path.as_ref();
+        Self::create_encrypted_rel(path.as_ref(), scope, owner, key, None)
+    }
+
+    pub fn create_passphrase_rel(
+        path: impl AsRef<Path>,
+        scope: ReliquaryScope,
+        protection: &PassphraseProtection,
+    ) -> Result<Self, ContainerError> {
+        Self::create_encrypted_rel(
+            path.as_ref(),
+            scope,
+            protection.owner(),
+            protection.key(),
+            Some(protection.wrapped()),
+        )
+    }
+
+    /// Create a transformed copy using the source stream's key and unlock mode.
+    pub fn create_protected_like(
+        &self,
+        path: &Path,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Self, ContainerError> {
+        let stream = self
+            .protection
+            .as_ref()
+            .ok_or(ContainerError::ProtectionMismatch)?;
+        if stream.owner() != owner {
+            return Err(ContainerError::ProtectionMismatch);
+        }
+        Self::create_encrypted_rel(path, self.identity.scope, owner, key, stream.wrapped_key())
+    }
+
+    fn create_encrypted_rel(
+        path: &Path,
+        scope: ReliquaryScope,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+        wrapped_key: Option<WrappedKey>,
+    ) -> Result<Self, ContainerError> {
         let identity = ContainerIdentity::reliquary(scope);
         let mut file = Self::create_protected_file(path)?;
-        let stream = ProtectedStream::create(&mut file, owner, key)?;
+        let stream = ProtectedStream::create(&mut file, owner, key, wrapped_key)?;
         stream.append_bytes(&mut file, &encode_header(identity, owner.owner_id))?;
         file.sync_all()?;
         Ok(Self::from_lease(
@@ -533,6 +576,29 @@ impl Container {
         owner: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<(), ContainerError> {
+        self.copy_to_encrypted(destination.as_ref(), owner, key, None)
+    }
+
+    pub fn copy_to_passphrase(
+        &self,
+        destination: impl AsRef<Path>,
+        protection: &PassphraseProtection,
+    ) -> Result<(), ContainerError> {
+        self.copy_to_encrypted(
+            destination.as_ref(),
+            protection.owner(),
+            protection.key(),
+            Some(protection.wrapped()),
+        )
+    }
+
+    fn copy_to_encrypted(
+        &self,
+        destination: &Path,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+        wrapped_key: Option<WrappedKey>,
+    ) -> Result<(), ContainerError> {
         check_kind(self.identity, Some(FileKind::Reliquary))?;
         if owner.owner_id != self.owner_id {
             return Err(ContainerError::WrongOwner);
@@ -542,8 +608,8 @@ impl Container {
             return Err(ContainerError::WriteRecoveryRequired);
         }
         let extent = self.extent()?;
-        let mut file = Self::create_protected_file(destination.as_ref())?;
-        let protection = ProtectedStream::create(&mut file, owner, key)?;
+        let mut file = Self::create_protected_file(destination)?;
+        let protection = ProtectedStream::create(&mut file, owner, key, wrapped_key)?;
         protection.append(&mut file, &mut self.owner_stream_from(0)?, extent)?;
         self.require_extent(extent)?;
         file.sync_all()?;

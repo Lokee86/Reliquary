@@ -31,7 +31,7 @@ pub(crate) fn run(args: &[String], mut input: impl BufRead) -> Result<Value, Pro
     let protected = if rel.create {
         false
     } else {
-        Rel::protected_info(&rel.path)?.is_some()
+        Rel::protected_info(&rel.path)?.is_some_and(|header| !header.is_passphrase_protected())
     };
     if protected {
         if option(args, "--config").is_some() {
@@ -134,7 +134,7 @@ fn plain_setup(
             Phylactery::open(path)?;
         }
         for mount in &mounts {
-            Rel::open(mount)?;
+            crate::rel_file::read(mount, |owner| owner.info())?;
         }
         Rel::create(&rel.path)?;
         eprintln!("Created REL at {}", rel.path.display());

@@ -442,6 +442,16 @@ impl RelSession {
         Ok(read(&session))
     }
 
+    pub fn open_protected_path(
+        path: impl AsRef<Path>,
+        owner: ProtectedOwner,
+        key: &ProtectionKey,
+    ) -> Result<Self, OwnerSessionError> {
+        let (container, _) =
+            Container::prepare_protected_checkpoint_open(path, false, owner, key)?.finish(None)?;
+        Self::open_current(&container)
+    }
+
     pub(super) fn bind_checkpoint_reader(
         &mut self,
         container: &Container,

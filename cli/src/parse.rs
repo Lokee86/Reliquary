@@ -59,6 +59,8 @@ pub(super) fn validate_options(
                 | "--stdin"
                 | "--live-status"
                 | "--read-only"
+                | "--passphrase"
+                | "--unlock"
         ) {
             index += 1;
         } else {

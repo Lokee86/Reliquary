@@ -166,16 +166,18 @@ impl Instance {
     }
 
     /// Write a verified maintenance candidate from the existing authenticated REL lease.
-    pub fn stage_protected_terminal_memory_prune(
+    pub fn stage_terminal_memory_prune(
         &self,
         owner: OwnerId,
         candidate: &Path,
         selected: &[reliquary_owner_session::model::MemoryId],
-        protection: reliquary_owner_session::ProtectedOwner,
-        key: &reliquary_owner_session::ProtectionKey,
+        protection: Option<(
+            reliquary_owner_session::ProtectedOwner,
+            &reliquary_owner_session::ProtectionKey,
+        )>,
     ) -> Result<reliquary_owner_session::PrunedOwnerCopyReport, GatewayError> {
         self.with_rel_writer(owner, |writer| {
-            writer.stage_protected_terminal_memory_prune(candidate, selected, protection, key)
+            writer.stage_terminal_memory_prune(candidate, selected, protection)
         })?
         .map_err(|error| GatewayError::OwnerSession(OwnerSessionError::Record(error)))
     }

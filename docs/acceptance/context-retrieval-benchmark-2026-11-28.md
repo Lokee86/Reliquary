@@ -34,7 +34,7 @@ In the matched rerun, Archive-only found the correct Hot-lane rule in its first 
 
 ## Evidence files
 
-The local run directory is `.test-tmp/space-rocks-context-graph-2026-11-28/`. It contains `questions.json`, the exploratory trace in `results.json`, and the matched prompt, trace, and request comparison under `neutral/`.
+The [published Space Rocks artifact bundle](https://github.com/Lokee86/reliquary-benchmarks/tree/main/space-rocks-context-graph-2026-11-28/) contains the questions, exploratory and matched traces, request records, and runner sources. The generated SQLite fixture and build outputs are excluded; see the bundle README.
 
 ## Related docs
 

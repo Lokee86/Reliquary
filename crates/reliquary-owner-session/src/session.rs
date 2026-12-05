@@ -8,8 +8,8 @@ use crate::records::{
 };
 use reliquary_archive::{Archive, EchoStore, Node};
 use reliquary_container::{
-    Container, ContainerError, ContainerIdentity, FileKind, LeasedFrameReader, ProtectedOwner,
-    ProtectionKey, WriterLeaseProof,
+    Container, ContainerError, ContainerIdentity, FileKind, LeasedFrameReader,
+    PassphraseProtection, ProtectedOwner, ProtectionKey, WriterLeaseProof,
 };
 use reliquary_ego_store::{
     EgoAnchor, EgoAnchorId, EgoError, EgoIdentity, EgoIdentityId, EgoPersonality, EgoStore,

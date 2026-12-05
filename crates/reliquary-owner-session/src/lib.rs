@@ -4,7 +4,9 @@
 //! accepted Episodes are derived from durable owners; Dream first-cycle
 //! populations still require externally supplied admission evidence.
 
-pub use reliquary_container::{ProtectedOwner, ProtectionKey};
+pub use reliquary_container::{
+    PassphraseProtection, ProtectedOwner, ProtectionKey, ProtectionMode,
+};
 pub use reliquary_ego_store::{
     EgoAnchor, EgoAnchorId, EgoAnchorPriority, EgoCitation, EgoCompletion, EgoEmbedding,
     EgoIdentity, EgoIdentityId, EgoIdentitySelection, EgoItemChange, EgoParagraph,

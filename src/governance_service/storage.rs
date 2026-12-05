@@ -1,11 +1,43 @@
-//! Local-only registration and recovery of protected owner files.
+//! Local-only registration and recovery of governed owner files.
 
 use super::*;
 use crate::governance_keys::{OwnerFile, RecoverySecret};
-use reliquary_owner_session::{ProtectedCopyWitness, ProtectionKey, RelWriter};
+use reliquary_owner_session::{
+    OwnerSessionError, PassphraseProtection, ProtectedCopyWitness, ProtectionKey, ProtectionMode,
+    RelWriter, VerifiedOwnerCopyPlan,
+};
 use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
+use zeroize::Zeroizing;
+
+pub(super) const CONTEXT_KEY_FILE: &str = "context-delivery.key";
 
 impl GovernedService {
+    /// The service seals retained delivery proofs independently of an owner unlock.
+    pub(super) fn private_context_key(&self) -> Result<Zeroizing<[u8; 32]>, ProductError> {
+        let path = self.directory.join(CONTEXT_KEY_FILE);
+        if path.try_exists()? {
+            return read_context_key(&path);
+        }
+
+        let mut key = Zeroizing::new([0; 32]);
+        getrandom::fill(&mut *key).map_err(|_| unavailable())?;
+        let mut stage = tempfile::NamedTempFile::new_in(&self.directory)?;
+        stage.write_all(&*key)?;
+        stage.as_file().sync_all()?;
+        match stage.persist_noclobber(&path) {
+            Ok(_) => {
+                sync_owner_directory(&self.directory)?;
+                Ok(key)
+            }
+            Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+                sync_owner_directory(&self.directory)?;
+                read_context_key(&path)
+            }
+            Err(error) => Err(error.error.into()),
+        }
+    }
+
     /// Provision the service-account credential and an encrypted recovery
     /// bundle. Only the trusted local service launcher calls this method.
     pub fn provision_keys(&self, secret: &str) -> Result<(), ProductError> {
@@ -49,17 +81,7 @@ impl GovernedService {
         source: impl AsRef<Path>,
     ) -> Result<OwnerId, ProductError> {
         let _writes = self.writes.lock().map_err(|_| unavailable())?;
-        let custody = self
-            .directory
-            .join("custody")
-            .canonicalize()
-            .map_err(io_error)?;
-        let source = source.as_ref().canonicalize().map_err(io_error)?;
-        if !source.starts_with(&custody) || !source.is_file() {
-            return Err(ProductError::invalid(
-                "stage the quiesced REL in this service's private custody directory",
-            ));
-        }
+        let source = self.custody_source(source.as_ref())?;
         let writer = RelWriter::open_path_current(source)?;
         let owner = OwnerId::from_bytes(writer.owner_id());
         self.require_registered_rel(owner)?;
@@ -83,6 +105,126 @@ impl GovernedService {
         }
         self.finish_install(registration, &key)?;
         Ok(owner)
+    }
+
+    /// Enroll the quiesced REL in its current protection mode. A portable REL
+    /// supplies a passphrase once and the service keeps only its wrapped key.
+    pub fn enroll_rel_in_custody(
+        &self,
+        source: impl AsRef<Path>,
+        passphrase: Option<&str>,
+    ) -> Result<OwnerId, ProductError> {
+        let _writes = self.writes.lock().map_err(|_| unavailable())?;
+        let source = self.custody_source(source.as_ref())?;
+        if let Some(passphrase) = passphrase {
+            return self.enroll_portable_rel(&source, passphrase);
+        }
+
+        let plan = VerifiedOwnerCopyPlan::prepare(&source).map_err(owner_verification)?;
+        let owner = OwnerId::from_bytes(plan.owner_id());
+        self.require_registered_rel(owner)?;
+        self.require_vacant_rel(owner)?;
+        plan.copy_to_with_admission(&source, &self.owner_path(owner), |candidate, _| {
+            RelWriter::verify_plain_copy(candidate, owner.as_bytes())
+                .map_err(|error| error.to_string())
+        })
+        .map_err(owner_verification)?;
+        sync_owner_directory(&self.directory.join("owners"))?;
+        Ok(owner)
+    }
+
+    fn enroll_portable_rel(
+        &self,
+        source: &Path,
+        passphrase: &str,
+    ) -> Result<OwnerId, ProductError> {
+        let protection =
+            PassphraseProtection::unlock(source, passphrase).map_err(OwnerSessionError::from)?;
+        let header = protection.owner();
+        let owner = OwnerId::from_bytes(header.owner_id);
+        self.require_registered_rel(owner)?;
+        let writer = RelWriter::open_protected_path(source, header, protection.key())?;
+        let witness = writer.protected_source_witness()?;
+        let registration = match self
+            .keys
+            .owner_file(owner.as_bytes())
+            .map_err(custody_error)?
+        {
+            Some(record)
+                if record.portable
+                    && !record.installed
+                    && record.header.key_id == header.key_id
+                    && record.witness.as_ref() == Some(&witness) =>
+            {
+                record
+            }
+            Some(_) => return Err(occupied()),
+            None => {
+                self.require_vacant_rel(owner)?;
+                self.keys
+                    .stage_portable_owner(header, protection.key(), &witness)
+                    .map_err(custody_error)?
+            }
+        };
+        let stage = self.stage_path(owner);
+        if !self.owner_path(owner).try_exists()? {
+            if stage.try_exists()?
+                && !RelWriter::verify_protected_copy(&stage, header, protection.key())
+                    .is_ok_and(|found| found == witness)
+            {
+                fs::remove_file(&stage)?;
+            }
+            if !stage.try_exists()? {
+                writer.write_passphrase_copy(&stage, &protection)?;
+            }
+        }
+        let key = self
+            .keys
+            .owner_key(registration.header)
+            .map_err(custody_error)?;
+        self.finish_install(registration, &key)?;
+        Ok(owner)
+    }
+
+    /// Create a plain REL for an owner that the profile has registered.
+    pub fn create_plain_rel(&self, owner: OwnerId) -> Result<(), ProductError> {
+        let _writes = self.writes.lock().map_err(|_| unavailable())?;
+        self.require_registered_rel(owner)?;
+        self.require_vacant_rel(owner)?;
+        let directory = self.directory.join("owners");
+        let stage = tempfile::tempdir_in(&directory)?;
+        let candidate = stage.path().join("owner.rel");
+        drop(RelWriter::create_current_path(
+            &candidate,
+            owner.as_bytes(),
+        )?);
+        fs::hard_link(&candidate, self.owner_path(owner))?;
+        sync_owner_directory(&directory)
+    }
+
+    fn custody_source(&self, source: &Path) -> Result<PathBuf, ProductError> {
+        let custody = self.directory.join("custody").canonicalize()?;
+        let source = source.canonicalize()?;
+        if !source.starts_with(&custody) || !source.is_file() {
+            return Err(ProductError::invalid(
+                "stage the quiesced REL in this service's private custody directory",
+            ));
+        }
+        Ok(source)
+    }
+
+    fn require_vacant_rel(&self, owner: OwnerId) -> Result<(), ProductError> {
+        if self.owner_path(owner).try_exists()?
+            || self.stage_path(owner).try_exists()?
+            || self
+                .keys
+                .owner_file(owner.as_bytes())
+                .map_err(custody_error)?
+                .is_some()
+        {
+            return Err(occupied());
+        }
+        Ok(())
     }
 
     /// Create the protected file before any data can be admitted to the owner.
@@ -143,7 +285,9 @@ impl GovernedService {
             .owner_file(owner.as_bytes())
             .map_err(custody_error)?
         {
-            if record.witness.as_ref() != witness && !(record.installed && witness.is_none()) {
+            if record.portable
+                || (record.witness.as_ref() != witness && !(record.installed && witness.is_none()))
+            {
                 return Err(ProductError::new(
                     ProductErrorKind::Conflict,
                     "an owner enrollment already uses a different source",
@@ -152,12 +296,7 @@ impl GovernedService {
             let key = self.keys.owner_key(record.header).map_err(custody_error)?;
             return Ok((record, key));
         }
-        if self.owner_path(owner).exists() || self.stage_path(owner).exists() {
-            return Err(ProductError::new(
-                ProductErrorKind::Conflict,
-                "protected owner destination is occupied",
-            ));
-        }
+        self.require_vacant_rel(owner)?;
         let (header, key) = self
             .keys
             .allocate_owner_key(owner.as_bytes())
@@ -170,6 +309,7 @@ impl GovernedService {
                 header,
                 witness: witness.cloned(),
                 installed: false,
+                portable: false,
             },
             key,
         ))
@@ -177,11 +317,30 @@ impl GovernedService {
 
     pub(super) fn mount_registered(&self, owner: OwnerId) -> Result<(), ProductError> {
         let _writes = self.writes.lock().map_err(|_| unavailable())?;
-        let mut registration = self
+        self.mount_registered_locked(owner)
+    }
+
+    fn mount_registered_locked(&self, owner: OwnerId) -> Result<(), ProductError> {
+        let path = self.owner_path(owner);
+        if let Ok((mounted_path, OwnerKind::Rel, true)) = self.gateway.record(owner) {
+            return if mounted_path == path {
+                Ok(())
+            } else {
+                Err(occupied())
+            };
+        }
+        let Some(mut registration) = self
             .keys
             .owner_file(owner.as_bytes())
             .map_err(custody_error)?
-            .ok_or_else(locked)?;
+        else {
+            if !path.is_file() {
+                return Err(locked());
+            }
+            self.gateway
+                .mount_owner_path(path, OwnerKind::Rel, true, Some(owner))?;
+            return Ok(());
+        };
         let key = self
             .keys
             .owner_key(registration.header)
@@ -200,6 +359,29 @@ impl GovernedService {
         self.open_registered(&registration, &key)
     }
 
+    /// Resolve the encrypted file descriptor separately from its custody binding.
+    pub(super) fn registered_protection(
+        &self,
+        owner: OwnerId,
+    ) -> Result<Option<(ProtectedOwner, ProtectionKey)>, ProductError> {
+        let Some(registration) = self
+            .keys
+            .owner_file(owner.as_bytes())
+            .map_err(custody_error)?
+        else {
+            return Ok(None);
+        };
+        if !registration.installed {
+            return Err(locked());
+        }
+        let header = registered_header(&self.owner_path(owner), &registration)?;
+        let key = self
+            .keys
+            .owner_key(registration.header)
+            .map_err(custody_error)?;
+        Ok(Some((header, key)))
+    }
+
     pub(super) fn verify_registered<T>(
         &self,
         session: &GovernedPhySession,
@@ -212,16 +394,7 @@ impl GovernedService {
             .map_err(policy_error)?;
         let _writes = self.writes.lock().map_err(|_| unavailable())?;
         let owner = target.owner;
-        let registration = self
-            .keys
-            .owner_file(owner.as_bytes())
-            .map_err(custody_error)?
-            .filter(|registration| registration.installed)
-            .ok_or_else(locked)?;
-        let key = self
-            .keys
-            .owner_key(registration.header)
-            .map_err(custody_error)?;
+        let protection = self.registered_protection(owner)?;
         let mounted = self
             .gateway
             .record(owner)
@@ -229,10 +402,9 @@ impl GovernedService {
         if mounted {
             self.gateway.quiesce(owner)?;
         }
-        let proof =
-            RelWriter::verify_protected_copy(self.owner_path(owner), registration.header, &key)?;
+        let proof = verify_registered_copy(&self.owner_path(owner), owner, protection.as_ref())?;
         if mounted {
-            self.open_registered(&registration, &key)?;
+            self.mount_registered_locked(owner)?;
         }
         let value = encode(proof)?;
         self.publish(session, &requests, || publish(value))
@@ -251,24 +423,40 @@ impl GovernedService {
         self.ensure_mounted(target.owner)?;
         let stage = self.stage_artifact()?;
         let candidate = stage.path().join("owner.rel");
-        let (header, key) = {
+        let protection = {
             let _writes = self.writes.lock().map_err(|_| unavailable())?;
-            let record = self
-                .keys
-                .owner_file(target.owner.as_bytes())
-                .map_err(custody_error)?
-                .filter(|record| record.installed)
-                .ok_or_else(locked)?;
-            let key = self.keys.owner_key(record.header).map_err(custody_error)?;
-            super::backup::copy_file(&self.owner_path(target.owner), &candidate)?;
-            (record.header, key)
+            let protection = self.registered_protection(target.owner)?;
+            self.copy_installed_rel(target.owner, &candidate, protection.is_some())?;
+            protection
         };
-        let proof = RelWriter::verify_protected_copy(&candidate, header, &key)?;
+        let proof = verify_registered_copy(&candidate, target.owner, protection.as_ref())?;
         self.publish_artifact(session, &requests, &candidate, |id| {
             publish(
                 serde_json::json!({"artifact_id": id, "owner_id": target.owner, "proof": proof}),
             )
         })
+    }
+
+    /// Copy under the service write guard. Plain writers hold a whole-file lease.
+    pub(super) fn copy_installed_rel(
+        &self,
+        owner: OwnerId,
+        destination: &Path,
+        encrypted: bool,
+    ) -> Result<(), ProductError> {
+        let source = self.owner_path(owner);
+        let mounted_plain = !encrypted
+            && self
+                .gateway
+                .record(owner)
+                .is_ok_and(|(_, kind, mounted)| kind == OwnerKind::Rel && mounted);
+        if !mounted_plain {
+            return super::backup::copy_file(&source, destination);
+        }
+        self.gateway.quiesce(owner)?;
+        let copied = super::backup::copy_file(&source, destination);
+        let remounted = self.mount_registered_locked(owner);
+        copied.and(remounted)
     }
 
     pub(super) fn stage_artifact(&self) -> Result<tempfile::TempDir, ProductError> {
@@ -309,16 +497,7 @@ impl GovernedService {
             .map_err(policy_error)?;
         let _writes = self.writes.lock().map_err(|_| unavailable())?;
         let owner = target.owner;
-        let registration = self
-            .keys
-            .owner_file(owner.as_bytes())
-            .map_err(custody_error)?
-            .filter(|registration| registration.installed)
-            .ok_or_else(locked)?;
-        let key = self
-            .keys
-            .owner_key(registration.header)
-            .map_err(custody_error)?;
+        let protection = self.registered_protection(owner)?;
         let mounted = self
             .gateway
             .record(owner)
@@ -326,17 +505,17 @@ impl GovernedService {
         if mounted {
             self.gateway.quiesce(owner)?;
         }
-        let plan = RelWriter::prepare_protected_tail_repair(
-            self.owner_path(owner),
-            registration.header,
-            &key,
-        )?;
+        let path = self.owner_path(owner);
+        let plan = match protection {
+            Some((header, key)) => RelWriter::prepare_protected_tail_repair(path, header, &key)?,
+            None => RelWriter::prepare_plain_tail_repair(path, owner.as_bytes())?,
+        };
         let changed = plan.is_some();
         if let Some(plan) = plan {
             self.publish(session, &requests, || plan.apply())??;
         }
         if mounted {
-            self.open_registered(&registration, &key)?;
+            self.mount_registered_locked(owner)?;
         }
         self.publish(session, &requests, || publish(Value::Bool(changed)))
     }
@@ -347,13 +526,11 @@ impl GovernedService {
         key: &ProtectionKey,
     ) -> Result<(), ProductError> {
         let path = self.owner_path(OwnerId::from_bytes(registration.header.owner_id));
-        if !registration.installed
-            || ProtectedOwner::inspect(&path).map_err(|_| locked())? != Some(registration.header)
-        {
+        if !registration.installed {
             return Err(locked());
         }
-        self.gateway
-            .mount_protected_rel(&path, registration.header, key)?;
+        let header = registered_header(&path, registration)?;
+        self.gateway.mount_protected_rel(&path, header, key)?;
         Ok(())
     }
 
@@ -367,7 +544,8 @@ impl GovernedService {
         let stage = self.stage_path(owner);
         let from_stage = !destination.exists();
         let candidate = if from_stage { &stage } else { &destination };
-        let verified = RelWriter::verify_protected_copy(candidate, registration.header, key)?;
+        let header = registered_header(candidate, &registration)?;
+        let verified = RelWriter::verify_protected_copy(candidate, header, key)?;
         if registration
             .witness
             .as_ref()
@@ -388,7 +566,7 @@ impl GovernedService {
             sync_owner_directory(&self.directory.join("owners"))?;
         }
         self.keys
-            .install_owner(registration.header, &verified)
+            .install_owner(&registration, &verified)
             .map_err(custody_error)?;
         // A failed cleanup keeps an encrypted hard link to the same owner.
         let _ = fs::remove_file(stage);
@@ -400,6 +578,64 @@ impl GovernedService {
             .join("owners")
             .join(format!("{owner}.staged"))
     }
+}
+
+// Managed files identify their custodian in the authenticated header. Portable
+// files authenticate the same owner and data key IDs with an owner passphrase.
+pub(super) fn registered_header(
+    path: &Path,
+    registration: &OwnerFile,
+) -> Result<ProtectedOwner, ProductError> {
+    let (header, mode) = ProtectedOwner::inspect_with_mode(path)
+        .map_err(|_| locked())?
+        .ok_or_else(locked)?;
+    let expected = if registration.portable {
+        (
+            ProtectedOwner {
+                profile_id: [0; 16],
+                ..registration.header
+            },
+            ProtectionMode::Passphrase,
+        )
+    } else {
+        (registration.header, ProtectionMode::Managed)
+    };
+    if (header, mode) != expected {
+        return Err(locked());
+    }
+    Ok(header)
+}
+
+fn verify_registered_copy(
+    path: &Path,
+    owner: OwnerId,
+    protection: Option<&(ProtectedOwner, ProtectionKey)>,
+) -> Result<ProtectedCopyWitness, ProductError> {
+    Ok(match protection {
+        Some((header, key)) => RelWriter::verify_protected_copy(path, *header, key)?,
+        None => RelWriter::verify_plain_copy(path, owner.as_bytes())?,
+    })
+}
+
+fn occupied() -> ProductError {
+    ProductError::new(
+        ProductErrorKind::Conflict,
+        "governed REL destination is occupied",
+    )
+}
+
+fn owner_verification(message: String) -> ProductError {
+    ProductError::new(ProductErrorKind::Verification, message)
+}
+
+pub(super) fn read_context_key(path: &Path) -> Result<Zeroizing<[u8; 32]>, ProductError> {
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_file() || metadata.len() != 32 {
+        return Err(owner_verification("invalid Context delivery key".into()));
+    }
+    let mut key = Zeroizing::new([0; 32]);
+    File::open(path)?.read_exact(&mut *key)?;
+    Ok(key)
 }
 
 pub(super) fn lock_service_directory(directory: &Path) -> Result<File, ProductError> {

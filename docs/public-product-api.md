@@ -10,7 +10,7 @@ This guide describes the supported Rust consumer surface exported by the `reliqu
 
 Root exports opaque owner handles, product workflows, immutable read values and trusted-host interfaces. It does not export mutable Container or store handles. The executable CLI is a separate crate and depends on Root, rather than reaching into implementation crates.
 
-Protected REL admission uses service-held keys. An owner ID and the readable protection descriptor identify the registration. The service verifies authorization and the registered identity before releasing an owner-scoped result. [Protected REL key custody](architecture/storage.md#protected-rel-key-custody)
+Governed admission checks the profile's active PHY and owner grants for plain and encrypted RELs. The service supplies the key when its registered owner is encrypted. Core also lets an owner unlock a portable REL directly with a passphrase. [REL encryption](architecture/storage.md#rel-encryption) · [Profile governance](architecture/governance.md)
 
 The current owner formats are REL 2.1 and PHY 2.1. `Rel` and `Phylactery` expose identity, path and `OwnerInfo` for current owners. `OwnerId` is a 16-byte identity displayed as 32 hexadecimal characters.
 
@@ -21,6 +21,8 @@ The current owner formats are REL 2.1 and PHY 2.1. `Rel` and `Phylactery` expose
 Use `Gateway::mount_shared_phylactery_path` when independent trusted host profiles need to share the same PHY. Each host separately grants access to the registered owner. Reads acquire shared file leases and writes acquire exclusive file leases for the operation. Each open checks the owner and the admitted history generation. Coordinate maintenance with every host that uses the shared file.
 
 `Rel::read(path, operation)` lends the callback an opaque `RelRead` for metadata, conversation listings, and Memory history. Core holds a shared lease through the callback and can use a verified checkpoint to serve historical payloads on demand. `Rel::open` provides an owned, detached snapshot. `Rel::verify` performs a complete audit.
+
+`Rel::create_with_passphrase` creates a new encrypted owner. `Rel::open_with_passphrase` returns a verified unlocked owner, and `Rel::read_with_passphrase` uses the scoped reader. A trusted host can mount that owner or use `Gateway::mount_rel_with_passphrase` to open it directly on a read or write lease. `Rel::encrypt_copy` publishes a verified encrypted copy of a plain REL at a new path. The source and destination share its stable owner ID and logical history.
 
 A trusted host can release a read-only PHY mount through `HostAdmissionControl::detach_read_only_phylactery(owner)` after draining its requests. The operation leaves other mounts available. Host credential revocation and owner selection remain explicit lifecycle steps.
 
@@ -52,7 +54,7 @@ fn trusted_host_example(token: String) -> Result<(), ProductError> {
 
 The host passes a credential loaded from its protected configuration as `token`; the example takes it as a function argument so the snippet remains compilable without inventing a host secret-store API. Do not pass the token as a CLI argument, serialize it into requests, or log it. Grants are bound to owner IDs and REL/PHY kinds. `ManageRel` is the management grant; `OperateRel` and `ViewRel` are narrower operation scopes. PHY supports view and operate grants, not REL management. Read-only mounts cannot be used for writes. Revocation fences authorized operations, including publication boundaries.
 
-For a protected REL, `Rel::protected_info` reads the owner, governing profile and key IDs. These fields identify where to request access. Authenticated owner verification still requires the governing service.
+For an encrypted REL, `Rel::protected_info` reads the owner and key IDs. A managed REL also reports its governing profile. `ProtectedRelInfo::is_passphrase_protected` identifies the portable unlock path. The header is routing information. An unlock verifies it before admitting owner history.
 
 `GovernanceIpcEndpoint::for_profile` derives the native control address from an existing trusted profile directory and its expected profile ID. Desktop clients bind a `CompanionOAuthLoopback` before requesting sign-in. The listener receives the provider's code and state for completion by the service. [Profile governance](architecture/governance.md)
 

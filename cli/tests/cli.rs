@@ -1,9 +1,13 @@
-use reliquary_memory::{Phylactery, Rel, RewritePolicy};
+use reliquary_memory::{
+    Gateway, HostCredentialBinding, OwnerGrant, Phylactery, Rel, RewritePolicy,
+    TrustedHostAdmission,
+};
 use serde_json::Value;
 use std::{
     fs,
+    io::Write,
     path::PathBuf,
-    process::Command,
+    process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -36,6 +40,19 @@ fn command(args: &[&str]) -> std::process::Output {
         .args(args)
         .output()
         .unwrap()
+}
+
+fn passphrase_command(args: &[&str], input: &[u8]) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_reliquary"))
+        .args(args)
+        .arg("--stdin")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    child.wait_with_output().unwrap()
 }
 
 #[test]
@@ -147,6 +164,38 @@ fn rel_memory_inspection_matches_the_created_revision_and_is_read_only() {
         .success()
     );
     assert_eq!(fs::read(path).unwrap(), before);
+
+    let encrypted = temp.path("portable.rel");
+    let encrypted = encrypted.to_str().unwrap();
+    let passphrase = b"local portable test phrase\n";
+    let output = passphrase_command(&["rel", "encrypt", path, encrypted], passphrase);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(path).unwrap(), before);
+    let locked = command(&["rel", "info", encrypted]);
+    let locked: Value = serde_json::from_slice(&locked.stdout).unwrap();
+    assert_eq!(locked["status"], "locked");
+    assert!(locked["protection"].get("governing_profile_id").is_none());
+    assert!(
+        !passphrase_command(&["rel", "verify", encrypted], b"wrong phrase\n")
+            .status
+            .success()
+    );
+    let verified = passphrase_command(&["rel", "verify", encrypted], passphrase);
+    assert!(
+        verified.status.success(),
+        "{}",
+        String::from_utf8_lossy(&verified.stderr)
+    );
+    let verified: Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(verified["owner"]["memory_count"], 1);
+    assert_eq!(
+        verified["owner"]["owner_id"],
+        locked["protection"]["owner_id"]
+    );
 }
 
 #[test]
@@ -185,6 +234,70 @@ fn create_info_verify_are_json_and_wrong_kind_fails() {
             .len(),
         32
     );
+
+    let portable = temp.path("portable.rel");
+    let portable = portable.to_str().unwrap();
+    let secret = b"local encrypted owner fixture\n";
+    let created = passphrase_command(&["rel", "create", portable, "--passphrase"], secret);
+    assert!(
+        created.status.success(),
+        "{}",
+        String::from_utf8_lossy(&created.stderr)
+    );
+    let created: Value = serde_json::from_slice(&created.stdout).unwrap();
+    {
+        let gateway = Gateway::new();
+        let owner = gateway
+            .mount_rel_with_passphrase(portable, "local encrypted owner fixture", true, None)
+            .unwrap();
+        let token = "portable-owner-local-fixture-0000000000000000";
+        let (admission, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+            "fixture",
+            token,
+            [OwnerGrant::ManageRel(owner)],
+        )])
+        .install(&gateway)
+        .unwrap();
+        admission
+            .authenticate(token)
+            .unwrap()
+            .workspace_management(owner)
+            .unwrap()
+            .create_memory(
+                "Portable write".into(),
+                "This note survives an owner-local encrypted reopen.".into(),
+                "fact".into(),
+                "note".into(),
+                42,
+            )
+            .unwrap();
+    }
+    let opened = passphrase_command(&["rel", "info", portable, "--unlock"], secret);
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    let opened: Value = serde_json::from_slice(&opened.stdout).unwrap();
+    assert_eq!(opened["owner"]["owner_id"], created["owner"]["owner_id"]);
+    assert_eq!(opened["owner"]["memory_count"], 1);
+
+    let before_torn_append = fs::read(portable).unwrap();
+    fs::OpenOptions::new()
+        .append(true)
+        .open(portable)
+        .unwrap()
+        .write_all(&[1, 2, 3])
+        .unwrap();
+    let repaired = passphrase_command(&["rel", "repair-tail", portable], secret);
+    assert!(
+        repaired.status.success(),
+        "{}",
+        String::from_utf8_lossy(&repaired.stderr)
+    );
+    let repaired: Value = serde_json::from_slice(&repaired.stdout).unwrap();
+    assert_eq!(repaired["changed"], true);
+    assert_eq!(fs::read(portable).unwrap(), before_torn_append);
 }
 
 #[test]

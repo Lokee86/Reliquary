@@ -21,7 +21,7 @@ The CLI is a local trusted host that opens owner paths and requests only the acc
 
 Run `reliquary setup` in a terminal. Choose an existing REL or create a workspace and, for a plain workspace, choose optional private PHY and read-only parent REL files. Choose the tool access, then confirm the existing model config or enter the settings needed for recall or import. Setup prints the local stdio launch configuration as JSON. Paste the `reliquary` entry into your client's MCP server settings or copy its absolute `command` and `args` fields. [CLI options](reference/cli.md#standalone-setup-and-mcp)
 
-For a protected REL, enter its governing service configuration and scope ID. Run that service with its registered owners and model settings. The first tool call opens browser sign-in and reports that admission is pending. Retry after sign-in. The service owns the current policy and active registered PHY. [Standalone sign-in](architecture/governance.md#standalone-sign-in)
+For a service-managed encrypted REL, enter its governing service configuration and scope ID. Run that service with its registered owners and model settings. The first tool call opens browser sign-in and reports that admission is pending. Retry after sign-in. The service owns the current policy and active registered PHY. [Standalone sign-in](architecture/governance.md#standalone-sign-in)
 
 Start with a workspace you already use. If you have a ChatGPT or normalized conversation export, setup can stage the range you choose and print the processing and resume commands for its saved import ID. An already populated REL can be queried directly. In a fresh workspace, use the tools on your next real project and save information you want to carry forward. Connecting the MCP client completes setup. Once the history is available, ask about one of your own decisions and open a returned citation. [Import and process](#import-and-process-a-source)
 
@@ -36,7 +36,9 @@ reliquary phy verify private.phy
 
 Each create command requires a new path and returns the owner kind, fresh identity and current metadata. New RELs report `unspecified`. Existing REL 2.1 files can be opened directly. Their stored scope and original owner ID appear in `info` and `verify`. If verification reports wrong format or corruption, preserve the file and consult the configured recovery or backup procedures.
 
-Use the local profile service for protected REL access. Run the client and service under the same operating-system account. On Unix, give the account exclusive access to the profile directory. On Windows, use the same desktop session and elevation level. [Local service transport](architecture/governance.md#local-service-transport)
+To encrypt a new personal REL, use `reliquary rel create project.rel --passphrase`. Use `reliquary rel encrypt source.rel encrypted.rel` for a verified encrypted copy of an existing REL. Both prompt for an owner passphrase. Verify the portable file with `reliquary rel verify encrypted.rel`. [CLI reference](reference/cli.md)
+
+Use the local profile service for governed access to plain or encrypted RELs. Run the client and service under the same operating-system account. On Unix, give the account exclusive access to the profile directory. On Windows, use the same desktop session and elevation level. [Local service transport](architecture/governance.md#local-service-transport)
 
 ## Configure providers
 

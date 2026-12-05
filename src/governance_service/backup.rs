@@ -7,6 +7,7 @@ use reliquary_governance::{
 };
 use reliquary_owner_session::RelWriter;
 use serde::de::DeserializeOwned;
+use std::collections::BTreeSet;
 use std::fs::{File, OpenOptions};
 use std::io::Read;
 use subtle::ConstantTimeEq;
@@ -17,6 +18,7 @@ mod tests;
 
 const POLICY: &str = "policy.sqlite3";
 const SEALED_POLICY: &str = "policy.sealed";
+const SEALED_CONTEXT_KEY: &str = "context-delivery.sealed";
 const MANIFEST: &str = "backup.json";
 const OWNER_DIR: &str = "owners";
 const VERSION: u8 = 1;
@@ -31,6 +33,8 @@ struct Manifest {
     keys: [u8; 32],
     policy: [u8; 32],
     owners: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context_key: Option<[u8; 32]>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -41,7 +45,7 @@ struct SignedManifest {
 }
 
 impl GovernedService {
-    /// Create a verified encrypted backup at a new directory selected by the local operator.
+    /// Back up the verified profile and its owner files at a new local directory.
     pub fn backup_profile(&self, destination: impl AsRef<Path>) -> Result<(), ProductError> {
         let _writes = self.writes.lock().map_err(|_| unavailable())?;
         let destination = new_destination(destination.as_ref())?;
@@ -62,7 +66,23 @@ impl GovernedService {
             &key,
         )?;
         policy_stage.close().map_err(io_error)?;
-        let (owners, owner_digest) = copy_and_verify_owners(&self.directory, stage, &backup_keys)?;
+        let (owners, owner_digest) = copy_and_verify_owners(
+            &self.directory,
+            stage,
+            &backup_keys,
+            |owner, target, encrypted| self.copy_installed_rel(owner, target, encrypted),
+        )?;
+        let mut extra_files = vec![CATALOG_NAME, SEALED_POLICY];
+        let context_path = self.directory.join(storage::CONTEXT_KEY_FILE);
+        let context_key = if context_path.try_exists()? {
+            storage::read_context_key(&context_path)?;
+            let sealed = stage.join(SEALED_CONTEXT_KEY);
+            sealed_policy::seal(&context_path, &sealed, self.profile(), &key)?;
+            extra_files.push(SEALED_CONTEXT_KEY);
+            Some(hash_file(&sealed)?)
+        } else {
+            None
+        };
         let manifest = Manifest {
             version: VERSION,
             profile: self.profile(),
@@ -70,6 +90,7 @@ impl GovernedService {
             keys: hash_file(&stage.join(CATALOG_NAME))?,
             policy: hash_file(&stage.join(SEALED_POLICY))?,
             owners: owner_digest,
+            context_key,
         };
         let signed = SignedManifest {
             authenticator: authenticate(&manifest, &key)?,
@@ -79,14 +100,9 @@ impl GovernedService {
         serde_json::to_writer(&mut output, &signed).map_err(|_| verification())?;
         output.sync_all().map_err(io_error)?;
         drop(output);
-        publish(
-            stage,
-            &destination,
-            &owners,
-            &[CATALOG_NAME, SEALED_POLICY],
-            MANIFEST,
-            || Ok(()),
-        )
+        publish(stage, &destination, &owners, &extra_files, MANIFEST, || {
+            Ok(())
+        })
     }
 
     /// Restore into a new trusted directory after verifying the backup and recovery secret.
@@ -163,9 +179,24 @@ fn restore(
     let policy_path = stage.join(POLICY);
     sealed_policy::open(&encrypted, &policy_path, profile, &key)?;
     let policy = open_policy(&policy_path, profile, manifest.revision)?;
-    let (owners, owner_digest) = copy_and_verify_owners(backup, stage, &recovered)?;
+    let (owners, owner_digest) =
+        copy_and_verify_owners(backup, stage, &recovered, |owner, target, _| {
+            copy_file(&backup_owner_path(backup, owner), target)
+        })?;
     if owner_digest != manifest.owners {
         return Err(verification());
+    }
+    let mut extra_files = vec![CATALOG_NAME];
+    if let Some(expected) = manifest.context_key {
+        let sealed = stage.join(SEALED_CONTEXT_KEY);
+        copy_file(&backup.join(SEALED_CONTEXT_KEY), &sealed)?;
+        if hash_file(&sealed)? != expected {
+            return Err(verification());
+        }
+        let context_path = stage.join(storage::CONTEXT_KEY_FILE);
+        sealed_policy::open(&sealed, &context_path, profile, &key)?;
+        storage::read_context_key(&context_path)?;
+        extra_files.push(storage::CONTEXT_KEY_FILE);
     }
     set_review(&policy, manifest.revision, true)?;
     OpenOptions::new()
@@ -174,19 +205,12 @@ fn restore(
         .and_then(|file| file.sync_all())
         .map_err(io_error)?;
 
-    publish(
-        stage,
-        &destination,
-        &owners,
-        &[CATALOG_NAME],
-        POLICY,
-        || {
-            open_keys(&destination)
-                .map_err(custody_error)?
-                .restore_wrapping_key(secret)
-                .map_err(custody_error)
-        },
-    )
+    publish(stage, &destination, &owners, &extra_files, POLICY, || {
+        open_keys(&destination)
+            .map_err(custody_error)?
+            .restore_wrapping_key(secret)
+            .map_err(custody_error)
+    })
 }
 
 fn open_policy(
@@ -224,24 +248,43 @@ fn copy_and_verify_owners(
     from: &Path,
     to: &Path,
     keys: &ProfileKeys,
+    copy: impl Fn(OwnerId, &Path, bool) -> Result<(), ProductError>,
 ) -> Result<(Vec<OwnerId>, [u8; 32]), ProductError> {
     let directory = to.join(OWNER_DIR);
     create_private_directory(&directory)?;
     let mut files = Vec::new();
     let mut owners = blake3::Hasher::new();
-    for id in keys.backed_owner_ids().map_err(custody_error)? {
-        // Policy withdrawal removes admission while custody retains the encrypted history.
-        let record = keys
-            .owner_file(id)
-            .map_err(custody_error)?
-            .filter(|record| record.installed)
-            .ok_or_else(verification)?;
+    let mut ids: BTreeSet<_> = keys
+        .backed_owner_ids()
+        .map_err(custody_error)?
+        .into_iter()
+        .collect();
+    for entry in fs::read_dir(from.join(OWNER_DIR))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|extension| extension == "rel") {
+            let name = path
+                .file_stem()
+                .and_then(|name| name.to_str())
+                .ok_or_else(verification)?;
+            let owner = name.parse::<OwnerId>().map_err(|_| verification())?;
+            if owner.to_string() != name {
+                return Err(verification());
+            }
+            ids.insert(owner.as_bytes());
+        }
+    }
+    for id in ids {
         let owner = OwnerId::from_bytes(id);
-        let source = backup_owner_path(from, owner);
         let target = backup_owner_path(to, owner);
-        copy_file(&source, &target)?;
-        let key = keys.owner_key(record.header).map_err(custody_error)?;
-        RelWriter::verify_protected_copy(&target, record.header, &key)?;
+        let record = keys.owner_file(id).map_err(custody_error)?;
+        copy(owner, &target, record.is_some())?;
+        if let Some(record) = record {
+            let header = storage::registered_header(&target, &record)?;
+            let key = keys.owner_key(record.header).map_err(custody_error)?;
+            RelWriter::verify_protected_copy(&target, header, &key)?;
+        } else {
+            RelWriter::verify_plain_copy(&target, id)?;
+        }
         owners.update(&id);
         owners.update(&hash_file(&target)?);
         files.push(owner);
