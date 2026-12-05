@@ -70,6 +70,10 @@ Each successful one-shot CLI invocation writes one JSON object to stdout. A fail
 
 The August figures come from the historical `continuity-benchmarks` archive (`locomo/RESULTS.md` and `longmemeval-v1/RESULTS.md`). They describe the recorded configurations, not the current release or a common leaderboard comparison.
 
+### BEAM 100k
+
+Reliquary scored **66.7416%** on the official rubric and **66.7344%** on independent review of all 400 answers in the December 5 rerun. The previous full run scored **64.8031%** and **65.3613%**, respectively. [Reliquary acceptance record](docs/acceptance/beam-100k-2026-12-05.md) · [Benchmark report](https://github.com/Lokee86/reliquary-benchmarks/blob/b3e860ff9620ea49ae3f27c35aced3a93ee1cb1b/beam/RESULTS-100K-2026-12-05.md) · [Answers, judgments and traces](https://github.com/Lokee86/reliquary-benchmarks/tree/b3e860ff9620ea49ae3f27c35aced3a93ee1cb1b/beam/artifacts/100k-2026-12-05)
+
 ### Space Rocks case study
 
 On a real project archive of 55,724 turns, the full Memory toolkit answered **3/3** questions within 150 seconds each, versus **1/3** for Archive search and source reads alone. It also used fewer calls on all three questions: 10 vs. 22, 5 vs. 23, and 11 vs. 17. See the [paired Space Rocks case study](docs/acceptance/context-retrieval-benchmark-2026-11-28.md) (November 2026) for the questions and methods. The comparison measures the full toolkit, not graph traversal in isolation.
