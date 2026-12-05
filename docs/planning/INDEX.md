@@ -13,6 +13,7 @@ The roadmap tracks open work and implementation status. The dated plans preserve
 
 <!-- doc-ledger:files:start -->
 
+- [bulk-dream-import-trial-2026-12-04.md](bulk-dream-import-trial-2026-12-04.md) - Fixed-pool comparisons, historical graph evidence, and local import throughput.
 - [copied-source-deletion-cascade-spec-2026-11-24.md](copied-source-deletion-cascade-spec-2026-11-24.md) - Core tombstones, dependent knowledge, and Hermes and Mercury source change reporting.
 - [create-memory-tool-spec-2026-11-29.md](create-memory-tool-spec-2026-11-29.md) - Explicit retention through Insomnia, durable publication, and host integration.
 - [cross-rel-entity-identity-plan-2026-11-23.md](cross-rel-entity-identity-plan-2026-11-23.md) - Implementation order and focused checks for an authorized Entity pair.
