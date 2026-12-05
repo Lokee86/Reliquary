@@ -70,10 +70,19 @@ impl GeneralEndpoint for Script {
                 .clone()
         };
         let primary = || reference("memory", &self.rel);
-        let heads = |refs: Value| json!({"action": "declare", "lookups": [], "memories": refs});
+        let heads = |refs: Value| {
+            json!({
+                "action": "declare", "lookups": [], "memories": refs, "gaps": [],
+                "check_current": false
+            })
+        };
         let lookup = |name: &str, value: Value, basis: Value| json!({"tool": name, "value": value, "time_basis": basis});
-        let step =
-            |lookups: Vec<Value>| json!({"action": "look_up", "lookups": lookups, "memories": []});
+        let step = |lookups: Vec<Value>| {
+            json!({
+                "action": "look_up", "lookups": lookups, "memories": [], "gaps": [],
+                "check_current": false
+            })
+        };
         let value = match (question, round) {
             ("main", 0) => step(vec![lookup(
                 "search_memories",

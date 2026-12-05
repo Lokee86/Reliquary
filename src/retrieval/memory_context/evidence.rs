@@ -610,11 +610,14 @@ impl<'a> ContextInvestigation<'a> {
                                 if !self.reverse.contains_key(&binding)
                                     && self.exact().read(&binding, false).is_ok()
                                 {
-                                    rows.push(self.offer(
-                                        binding,
-                                        json!({"source_for_memory": row.memory_id}),
-                                        None,
-                                    ));
+                                    rows.push(ContextEvidence {
+                                        kind: ContextEvidenceKind::ArchiveReference,
+                                        ..self.offer(
+                                            binding,
+                                            json!({"source_for_memory": row.memory_id}),
+                                            None,
+                                        )
+                                    });
                                 }
                             }
                         }

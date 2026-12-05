@@ -47,10 +47,12 @@ impl GeneralEndpoint for PausedContext {
                 "action": "look_up",
                 "lookups": [{"tool": "search_archive", "value": "the review", "time_basis": null}],
                 "memories": [],
+                "gaps": [],
+                "check_current": false,
             }));
         }
         Ok(serde_json::json!({
-            "action": "declare", "lookups": [], "memories": [],
+            "action": "declare", "lookups": [], "memories": [], "gaps": [], "check_current": false,
         }))
     }
 }
