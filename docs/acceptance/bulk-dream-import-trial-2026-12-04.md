@@ -96,5 +96,6 @@ The trial supports moving forward with a durable fixed-pool design. Publication 
 ## Related docs
 
 - [Bulk Dream import trial specification](../planning/bulk-dream-import-trial-2026-12-04.md)
+- [Fixed-pool production specification](../planning/dream-fixed-pool-spec-2026-12-04.md)
 - [Current roadmap](../planning/roadmap.md#active-planning)
 - [Dream stage in the current import](../../crates/reliquary-runtime-gateway/src/processing_stages.rs)

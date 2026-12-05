@@ -20,6 +20,7 @@ The roadmap tracks open work and implementation status. The dated plans preserve
 - [cross-rel-entity-identity-spec-2026-11-23.md](cross-rel-entity-identity-spec-2026-11-23.md) - Cross-REL Entity evidence, decisions and reconsideration.
 - [cross-rel-entity-separation-confirmation-spec-2026-11-23.md](cross-rel-entity-separation-confirmation-spec-2026-11-23.md) - User confirmation and undo for a selected cross-REL Entity pair.
 - [cross-rel-entity-staged-evaluation-2026-11-23.md](cross-rel-entity-staged-evaluation-2026-11-23.md) - Three-call identity evaluation, pre-cutover trial and acceptance gates.
+- [dream-fixed-pool-spec-2026-12-04.md](dream-fixed-pool-spec-2026-12-04.md) - Fixed candidate pools and durable evaluation, graph publication and recovery for imports and live Dream.
 - [dream-maintenance-spec-2026-12-04.md](dream-maintenance-spec-2026-12-04.md) - Chronos cooldown epochs, active-Memory backfill and focused synthetic acceptance.
 - [ego-implementation-spec-2026-11-27.md](ego-implementation-spec-2026-11-27.md) - Complete Ego implementation, summary lifecycle, controls, context packing and host acceptance.
 - [ego-rel-summary-spec-2026-11-26.md](ego-rel-summary-spec-2026-11-26.md) - Two-call Ego REL summary synthesis, verification and publication sequence.
