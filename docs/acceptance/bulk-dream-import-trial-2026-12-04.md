@@ -62,6 +62,22 @@ The crowded fixtures planted a valid link from a production waiver to handbook e
 
 In both crowded cases the true pair fell outside both initial shortlists, so the missing coverage came from the ranking cutoff before deduplication. A bounded refill recovered the closer miss. These fixtures establish the failure mode and measure the request cost. Its frequency on real Memories remains unmeasured. Local receipts and the prototype patch are under `.test-tmp/bulk-dream-backfill`.
 
+## Exact-reference backfill
+
+Rerun the same three staged RELs with scripted replies. Use the owner’s lexical index to find candidates, then check for the same whole identifier such as `Q91` in both Memory bodies. Check up to four identifiers per source, skip identifiers with more than four eligible index hits, and nominate at most one extra pair per source. Keep the original ranked pairs and use slots freed by deduplication. Dream's ordinary classifier and verification policy decide the relationship.
+
+| Synthetic fixture | Fixed pool | Exact references with per-source vacancies | Exact references with shared vacancies |
+| --- | --- | --- | --- |
+| Original 128 Memories | 81 links, 1,068 requests | 81 links, 1,068 requests | 81 links, 1,068 requests |
+| Q91 with 12 lookalikes | Missed Q91, 90 requests | Found Q91, 91 requests | Found Q91, 91 requests |
+| Q91 with 16 lookalikes | Missed Q91, 138 requests | Missed Q91, 138 requests | Found Q91, 139 requests |
+
+Neither Q91 Memory had a vacancy of its own in the harder case. The batch had 78 vacancies across other Memories, so the shared variant could spend one on the waiver-to-rule comparison. It recovered both planted misses for two extra classifier requests total and preserved every original active Dream link. The control had no qualifying identifiers. The trial measures candidate coverage and request count on scripted cases through graph projection. Local receipts and the prototype are under `.test-tmp/bulk-dream-references`.
+
+### Live Dream maintenance
+
+Pre-rebuild Reliquary's ADR 0030 (`f431401e`) used Chronos to compute 30-day maintenance epochs from each Memory's source time. The pass gave settled REL and PHY Memories another chance at pairs Dream had never evaluated. Current live Dream stops at first settlement. A maintenance port could reuse the old cadence math and the exact-reference lookup while keeping the existing pair ledger. Reconsidering a prior decision after new evidence arrives would need a record keyed to the changed evidence. The earlier Continuity reverse reconsideration plan used that approach to bound repeat work. [Live Dream](../../crates/reliquary-application/src/live_processing/dream.rs) · [Pair ledger](../../crates/reliquary-owner-session/src/session/dream_pairs.rs)
+
 ## Candidate discovery
 
 Use 16 source samples spread across each generated REL, with the normal owner index and ranking. The fixture and open costs are separate from the query timings.
