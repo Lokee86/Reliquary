@@ -53,6 +53,10 @@ pub use session::{
     promote_terminal_memory_copy, prune_terminal_memory_copy,
 };
 pub use session::{
+    FIXED_DREAM_SOURCES, FIXED_DREAM_UPDATES, FixedDreamCapture, FixedDreamInput, FixedDreamPair,
+    FixedDreamPhase, FixedDreamResult, FixedDreamScope, FixedDreamSource, FixedDreamUpdate,
+};
+pub use session::{
     FreshHistoryArchive, FreshHistoryFreshness, FreshHistoryIdentity, FreshHistoryLineage,
     FreshHistoryRequest, FreshHistoryRewriteReport, fresh_history_lineage,
     owner_history_generation, rewrite_memory_history_copy,

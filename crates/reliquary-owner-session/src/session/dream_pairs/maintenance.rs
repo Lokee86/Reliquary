@@ -52,6 +52,7 @@ pub(in crate::session) enum Change {
     Enroll(Vec<(MemoryId, DreamMaintenanceClock)>),
     Begin(DreamMaintenancePass),
     Complete([u8; 32], DreamMaintenanceClock),
+    Cancel([u8; 32]),
 }
 
 impl DreamPairs {
@@ -148,6 +149,9 @@ impl DreamPairs {
                             .is_none_or(|time| time == clock.completed_at_ns)
                 })
             }
+            Change::Cancel(publication) => self.maintenance.pending.is_some_and(|pending| {
+                pending.pass.publication == *publication && pending.published_at_ns.is_none()
+            }),
         };
         if valid { Ok(()) } else { Err(invalid()) }
     }
@@ -166,6 +170,7 @@ impl DreamPairs {
                     self.maintenance.clocks.insert(pending.pass.source, clock);
                 }
             }
+            Change::Cancel(_) => self.maintenance.pending = None,
         }
     }
 }

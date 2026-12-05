@@ -55,4 +55,4 @@ Keep REL and PHY 2.1 headers, existing graph and settlement records, and their r
 
 ## Notes
 
-This is a design and implementation plan. All acceptance uses disposable owners and scripted replies. The 128-source capture limit and eight-call ceiling are starting defaults based on the synthetic trial. Production throughput and live provider capacity are unmeasured.
+Core implements this workflow. Acceptance uses disposable owners and scripted replies. The 128-source capture limit and eight-call ceiling are starting defaults based on the synthetic trial. Live provider capacity is unmeasured. [Durable import benchmark](../acceptance/bulk-dream-import-trial-2026-12-04.md#durable-import-benchmark)

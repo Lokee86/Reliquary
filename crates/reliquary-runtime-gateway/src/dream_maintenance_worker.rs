@@ -206,15 +206,15 @@ fn run(control: Arc<Control>) {
                     routes,
                     &work,
                     now_ns,
+                    || control.stopped.load(Ordering::Acquire),
                     || {
                         let guard = control
                             .routes
                             .read()
                             .map_err(|_| GatewayError::RegistryPoisoned)?;
-                        if control.stopped.load(Ordering::Acquire)
-                            || guard
-                                .as_ref()
-                                .is_none_or(|current| !Arc::ptr_eq(current, routes))
+                        if guard
+                            .as_ref()
+                            .is_none_or(|current| !Arc::ptr_eq(current, routes))
                             || control
                                 .guard
                                 .read()

@@ -50,7 +50,7 @@ impl PreparedLiveDream {
     }
 }
 
-fn identity(
+pub(crate) fn identity(
     owner: [u8; 16],
     source: MemoryId,
     profile: CompatibilityProfileId,
@@ -188,7 +188,10 @@ pub fn commit_live_dream(
     Ok(())
 }
 
-fn settle(writer: &mut DreamOwnerWriter<'_>, pass: &str) -> Result<(), DreamWorkflowError> {
+pub(crate) fn settle(
+    writer: &mut DreamOwnerWriter<'_>,
+    pass: &str,
+) -> Result<(), DreamWorkflowError> {
     let (snapshot, graph, turn) = match writer {
         DreamOwnerWriter::Rel(w) => (
             w.initial_dream_snapshot(pass),

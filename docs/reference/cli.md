@@ -66,6 +66,8 @@ For Archive hybrid search, run `rel search PATH --mode hybrid --scope archive --
 
 The CLI accepts explicit RFC3339 bounds for temporal Archive search. Embedded chat hosts can instead resolve natural-language dates using the Root API with an admitted request time and IANA calendar zone. [Temporal search in the Root API](../public-product-api.md#temporal-search)
 
+`rel process` and `rel dream run` use fixed-pool Dream when processing Memories. Rerun the same command to resume an interrupted import or live pass from its saved owner results. Use a CLI build that supports the fixed-pool records once a REL or PHY contains them. [Owner recovery](../architecture/owner-session.md#fixed-pool-dream-recovery)
+
 ## Protected RELs and the governing service
 
 The service holds one governance profile, serves its registered PHYs, and opens the protected RELs in that profile. CLI inspection uses the same local service API as host integrations. A plain REL and PHY continue to use the ordinary CLI.

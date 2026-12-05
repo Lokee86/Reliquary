@@ -24,6 +24,19 @@ impl RelSession {
     }
 }
 
+impl ManagementRead<'_> {
+    pub fn fixed_dream_capture(&self) -> Option<&FixedDreamCapture> {
+        self.common.dream_pairs.fixed.as_ref()
+    }
+
+    pub fn dream_source_withdrawn(&self, source: MemoryId) -> bool {
+        !self.memory_is_readable(source)
+            || self.memory_record(source, None).is_ok_and(|record| {
+                super::fixed_dream::externally_archived(self.common, source, record)
+            })
+    }
+}
+
 impl PhySession {
     pub fn management_read(&self) -> ManagementRead<'_> {
         ManagementRead {

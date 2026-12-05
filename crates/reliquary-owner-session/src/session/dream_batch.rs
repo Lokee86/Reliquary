@@ -241,7 +241,7 @@ impl RelWriter {
         self.commit_dream_batch_after_fence(cut)
     }
 
-    fn commit_dream_batch_after_fence(
+    pub(super) fn commit_dream_batch_after_fence(
         &mut self,
         cut: DreamBatchCut,
     ) -> Result<bool, OwnerSessionError> {

@@ -36,6 +36,8 @@ Cross-owner workflows keep each mutable authority local. When an operation affec
 
 Live processing and native import use the same semantic order. Entity Extraction reads final accepted Memory bodies and saves the exact mention spans before vectors and Dream. Entity Resolution follows settled Dream and uses the owner-local Memory graph as evidence. An explicit native Entity Resolution target leaves an open source epoch staged. Full processing uses the saved spans and accepted decisions when it completes later.
 
+Application folds a page's nominations into canonical Dream pairs and prepares the captured evidence for classification and verification. It reuses the saved outcome of either step on reopen, drops ineligible pending pairs, and applies checked decisions in stable source order. The owner writer commits the graph groups and first-cycle proofs. [Fixed-pool workflow](../../crates/reliquary-application/src/dream_fixed_pool.rs) · [Save and resume](owner-session.md#fixed-pool-dream-recovery)
+
 Automatic Dream retries an uncertain or invalid model decision for its individual pair. After three attempts, a pair with insufficient evidence settles as a no-link outcome. Lifecycle arbitration retains compatible decisions in pinned candidate order. The evaluated pair outcomes and validated effects publish together before the next Memory advances. Explicit draft publication still requires the caller to resolve its pending pairs.
 
 First-cycle Dream filters Freshness credits to eligible Memories and caps each settlement at 64 recipients. Direct credit roots take precedence. The remaining recipients are ordered by credit amount, with Memory ID breaking ties.

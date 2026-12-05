@@ -1,19 +1,23 @@
 //! Due work uses the existing owner processing lease and Dream routes.
 use super::*;
-use crate::{LiveStage, instance_processing::ProcessingLive, live_status::LiveWork};
+use crate::{
+    LiveStage, fixed_dream::DreamAccess, instance_processing::ProcessingLive, live_status::LiveWork,
+};
 use reliquary_application::{
     DreamOwnerWriter, SwitchboardEmbeddingEndpoint,
+    dream_fixed_pool::FixedDreamRun,
     live_processing::{
-        commit_dream_maintenance, dream_maintenance_due, dream_maintenance_next_due,
-        enroll_dream_maintenance, finish_empty_dream_maintenance, prepare_dream_maintenance,
-        recover_dream_maintenance,
+        begin_fixed_maintenance, commit_dream_maintenance, dream_maintenance_due,
+        dream_maintenance_next_due, enroll_dream_maintenance, finish_empty_dream_maintenance,
+        prepare_dream_maintenance, recover_dream_maintenance,
     },
 };
 use reliquary_owner_session::{
-    ManagementRead,
+    DreamMaintenancePass, FixedDreamScope, ManagementRead,
     model::{CompatibilityProfileId, MemoryId},
 };
 use reliquary_switchboard::{EmbeddingEndpoint, GeneralEndpoint};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -23,7 +27,7 @@ pub struct DreamMaintenanceRoutes {
     pub embedding: Arc<dyn EmbeddingEndpoint>,
 }
 
-type Mount = ([u8; 32], (u64, u64));
+pub(crate) type Mount = ([u8; 32], (u64, u64));
 
 #[derive(Default)]
 pub(crate) struct MaintenanceCursor {
@@ -78,7 +82,7 @@ impl Instance {
         Ok(())
     }
 
-    fn with_maintenance_writer<T>(
+    pub(crate) fn with_maintenance_writer<T>(
         &self,
         owner: OwnerId,
         phy: bool,
@@ -130,9 +134,32 @@ impl Instance {
         routes: &DreamMaintenanceRoutes,
         work: &Arc<LiveWork>,
         clock: impl Fn() -> i64,
+        stopped: impl Fn() -> bool + Sync,
         guard: impl Fn() -> Result<G, GatewayError>,
     ) -> Result<MaintenanceStep, GatewayError> {
         let time = clock();
+        let (fixed, legacy_pending) = self.with_management_read(owner, phy, |read| {
+            let fixed = read.fixed_dream_capture().map(|c| {
+                let pass = match &c.scope {
+                    FixedDreamScope::Maintenance { pass, .. } => Some(*pass),
+                    _ => None,
+                };
+                (pass, c.profile, mount(&read))
+            });
+            (fixed, read.pending_dream_maintenance().is_some())
+        })?;
+        if let Some((pass, profile, identity)) = fixed {
+            let Some(pass) = pass else {
+                return Ok(MaintenanceStep::Idle);
+            };
+            let access = DreamAccess::Maintenance {
+                owner,
+                phy,
+                mount: identity,
+            };
+            return self
+                .run_fixed_maintenance(access, routes, work, pass, profile, stopped, guard, clock);
+        }
         let snapshot = self.with_management_read(owner, phy, |read| {
             let identity = mount(&read);
             let version = read.versions().0;
@@ -239,6 +266,30 @@ impl Instance {
             let _route = guard()?;
             self.publish_owner_memory_vectors(&vectors)?;
         }
+        if !legacy_pending {
+            let pass = {
+                let _route = guard()?;
+                self.with_maintenance_writer(owner, phy, identity, |writer| {
+                    begin_fixed_maintenance(writer, source, time)
+                })?
+            };
+            let Some(pass) = pass else {
+                return Ok(MaintenanceStep::Scanned);
+            };
+            let access = DreamAccess::Maintenance {
+                owner,
+                phy,
+                mount: identity,
+            };
+            let step = self.run_fixed_maintenance(
+                access, routes, work, pass, profile, stopped, guard, clock,
+            )?;
+            if step == MaintenanceStep::Completed {
+                cursor.after = Some(source);
+                self.remember_maintenance_deadline(owner, phy, source, cursor)?;
+            }
+            return Ok(step);
+        }
         let mut withdrawn = BTreeSet::new();
         let prepared = loop {
             let captured = {
@@ -283,5 +334,46 @@ impl Instance {
         cursor.after = Some(source);
         self.remember_maintenance_deadline(owner, phy, source, cursor)?;
         Ok(MaintenanceStep::Completed)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_fixed_maintenance<G>(
+        &self,
+        access: DreamAccess<'_>,
+        routes: &DreamMaintenanceRoutes,
+        work: &Arc<LiveWork>,
+        pass: DreamMaintenancePass,
+        profile: CompatibilityProfileId,
+        stopped: impl Fn() -> bool + Sync,
+        guard: impl Fn() -> Result<G, GatewayError>,
+        clock: impl Fn() -> i64,
+    ) -> Result<MaintenanceStep, GatewayError> {
+        let endpoint = SharedEndpoint(ProcessingLive::general(
+            work,
+            LiveStage::Dream,
+            routes.dream.clone(),
+        ));
+        let binding: [u8; 32] = Sha256::digest(endpoint.model().as_bytes()).into();
+        let run = FixedDreamRun {
+            scope: FixedDreamScope::Maintenance { pass, binding },
+            model: endpoint.model(),
+            route_policy: binding,
+            profile,
+        };
+        work.running(LiveStage::Dream);
+        let complete = self.run_fixed_dream(
+            access,
+            &run,
+            &[pass.source],
+            &endpoint,
+            stopped,
+            guard,
+            clock,
+        )?;
+        Ok(if complete {
+            MaintenanceStep::Completed
+        } else {
+            MaintenanceStep::Scanned
+        })
     }
 }

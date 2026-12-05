@@ -26,6 +26,18 @@ The fixed pool reduced 1,536 nominations to 988 pairs. Both layouts retried 16 i
 
 At the measured 8.34 requests per imported Memory, a rate of 70 Memories per minute would require about **585 classification and verification requests per minute** for this mix. Provider latency, quotas and model quality require separate evidence.
 
+## Durable import benchmark
+
+Rerun the same staged 128-Memory import on byte-identical copies. Start after Entity Extraction and vector publication. Time first-cycle Dream, then the historical Freshness settlement and import seal. All lanes use the same Windows development build and scripted replies with 20 ms classification and 30 ms verification delays. Run serial, one worker and eight workers in forward and reverse order. Reopen each sealed copy and check its settled Memory receipts, graph and Freshness.
+
+| Lane | First cycles, median | Through import seal, median | Reopen, median | Classifier + verifier requests |
+| --- | ---: | ---: | ---: | ---: |
+| Previous serial loop | 37.72 s | 37.78 s | 134 ms | 1,450 + 48 |
+| Fixed pool, one worker | 26.56 s | 26.63 s | 128 ms | 1,020 + 48 |
+| Fixed pool, eight workers | 6.92 s | 6.99 s | 140 ms | 1,020 + 48 |
+
+The eight-worker lane sealed **5.4× faster** than the previous loop and made **29% fewer requests**. The fixed capture reduced 1,536 nominations to 988 distinct pairs. Checked results and their recovery metadata added about 420 KB to the sealed owner on this fixture. The fixed-pool runs matched request payloads, graph and Freshness across worker counts. They retained all 16 verified replacements and avoided new incidental edges to the Memories those replacements archived. The local runner and per-run receipts are under `.test-tmp/dream-fixed-pool-production`.
+
 ## Worker scaling
 
 Rerun the 128-Memory fixed pool with a common ceiling of 128 in-flight scripted requests and the original 20 ms classification and 30 ms verification delays. Run each worker count twice, in forward and reverse order. All ten runs matched the original staged REL digest, the 1,020 classifier and 48 verifier requests, and the projected graph.

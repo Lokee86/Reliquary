@@ -34,6 +34,13 @@ macro_rules! maintenance_writer {
                 self.write_maintenance(Change::Complete(publication, clock))
             }
 
+            pub fn cancel_retired_dream_maintenance(
+                &mut self,
+                publication: [u8; 32],
+            ) -> Result<(), OwnerSessionError> {
+                self.write_maintenance(Change::Cancel(publication))
+            }
+
             fn write_maintenance(&mut self, change: Change) -> Result<(), OwnerSessionError> {
                 self.check_maintenance(&change)?;
                 self.append_dream_maintenance(change)
@@ -54,6 +61,13 @@ macro_rules! maintenance_writer {
                             pending.pass.publication == *publication
                                 && (pending.published_at_ns.is_some()
                                     || read.dream_maintenance_memory(pending.pass.source).is_some())
+                        })
+                    }
+                    Change::Cancel(publication) => {
+                        read.pending_dream_maintenance().is_some_and(|pending| {
+                            pending.pass.publication == *publication
+                                && pending.published_at_ns.is_none()
+                                && read.dream_maintenance_memory(pending.pass.source).is_none()
                         })
                     }
                 };

@@ -2,14 +2,15 @@
 use crate::{
     GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError, ProcessingState,
     entity_processing::EntityStages,
+    fixed_dream::DreamAccess,
     insomnia_worker::{SharedEndpoint, now_ns},
     instance_processing::ProcessingLive,
 };
 use reliquary_application::{
-    DreamClassifier, DreamOwnerWriter, DreamVerificationPolicy, DreamVerifier, DreamWorkflowError,
-    SwitchboardEmbeddingEndpoint, VectorWorkflowError,
+    DreamOwnerWriter, DreamWorkflowError, SwitchboardEmbeddingEndpoint, VectorWorkflowError,
+    dream_fixed_pool::FixedDreamRun,
     live_processing::{commit_live_dream, prepare_live_dream},
-    native_import_workflow::{NativeImportDreamCandidates, NativeImportPostprocessingPlan},
+    native_import_workflow::NativeImportPostprocessingPlan,
     prepare_compatibility_profile,
     processing_plan::{
         ImportProcessingTarget, ImportStage, ImportStageOutcome, ImportStageRun, StageState,
@@ -18,7 +19,7 @@ use reliquary_application::{
     verify_compatibility_profile,
 };
 use reliquary_owner_session::{
-    PhyWriter,
+    FIXED_DREAM_SOURCES, FixedDreamScope, PhyWriter,
     model::{CompatibilityProfileId, MemoryId},
 };
 use reliquary_switchboard::{EmbeddingEndpoint, GeneralEndpoint};
@@ -93,23 +94,37 @@ pub(crate) fn run_import_stages(
             endpoint.clone(),
         ));
         let mut count = 0;
-        for &memory in &routed {
+        let run = FixedDreamRun {
+            scope: FixedDreamRun::live_scope(
+                owner.as_bytes(),
+                Some(import_id),
+                endpoint.model(),
+                phy_dream_policy,
+            ),
+            profile,
+            model: endpoint.model(),
+            route_policy: phy_dream_policy,
+        };
+        for page in routed.chunks(FIXED_DREAM_SOURCES) {
             if stopped()
-                || !settle_routed_phy_memory(
-                    instance,
-                    (owner, destination),
-                    import_id,
-                    recovering_seal,
-                    memory,
-                    profile,
-                    phy_dream_policy,
+                || !instance.run_fixed_dream(
+                    DreamAccess::RoutedImport {
+                        origin: owner,
+                        phy: destination,
+                        id: import_id,
+                        recovering_seal,
+                    },
+                    &run,
+                    page,
                     &endpoint,
-                    stop,
+                    stopped,
+                    || Ok(()),
+                    now_ns,
                 )?
             {
                 break;
             }
-            count += 1;
+            count += page.len();
             status.committed(LiveStage::Dream, None);
         }
         Ok(count)
@@ -339,32 +354,37 @@ pub(crate) fn run_import_stages(
                         LiveStage::Dream,
                         endpoint.clone(),
                     ));
-                    let classifier = DreamClassifier::new(rel_endpoint.clone());
-                    let verifier = DreamVerifier::new(rel_endpoint);
-                    for &source in memories {
+                    let run = FixedDreamRun {
+                        scope: FixedDreamScope::Import(import_id.into()),
+                        profile,
+                        model: rel_endpoint.model(),
+                        route_policy: routes.dream_policy,
+                    };
+                    let mut count = 0;
+                    for page in memories.chunks(FIXED_DREAM_SOURCES) {
                         if stopped() {
                             break;
                         }
                         live.rel.running(LiveStage::Dream);
-                        let complete = instance.process_native_import_dream(
-                            owner,
-                            import_id,
-                            source,
-                            NativeImportDreamCandidates::Ranked {
-                                profile,
-                                config: Default::default(),
+                        let complete = instance.run_fixed_dream(
+                            DreamAccess::Import {
+                                owner,
+                                id: import_id,
                             },
-                            &classifier,
-                            Some(&verifier),
-                            DreamVerificationPolicy::default(),
-                            now_ns(),
+                            &run,
+                            page,
+                            &rel_endpoint,
+                            stopped,
+                            || Ok(()),
+                            now_ns,
                         )?;
                         if !complete {
                             return Err(GatewayError::HostStatusUnknown);
                         }
                         live.rel.committed(LiveStage::Dream, None);
+                        count += page.len();
                     }
-                    Ok(memories.len() + settle_phy(profile, endpoint)?)
+                    Ok(count + settle_phy(profile, endpoint)?)
                 })(),
                 ImportStage::HistoricalFreshness => {
                     live.rel.running(LiveStage::Publication);
@@ -406,7 +426,7 @@ fn entity_stage_outcome(state: StageState, completed: usize, stopped: bool) -> I
 }
 
 #[allow(clippy::too_many_arguments)]
-fn settle_routed_phy_memory(
+pub(crate) fn settle_routed_phy_memory(
     instance: &Instance,
     (owner, phy): (OwnerId, OwnerId),
     import_id: &str,
@@ -415,7 +435,7 @@ fn settle_routed_phy_memory(
     profile: CompatibilityProfileId,
     policy: [u8; 32],
     endpoint: &SharedEndpoint,
-    stop: &AtomicBool,
+    stopped: impl Fn() -> bool,
 ) -> Result<bool, GatewayError> {
     let prepared =
         with_routed_phy_writer(instance, owner, phy, import_id, recovering_seal, |writer| {
@@ -430,13 +450,13 @@ fn settle_routed_phy_memory(
     let Some(prepared) = prepared else {
         return Ok(true);
     };
-    if stop.load(Ordering::Acquire) {
+    if stopped() {
         return Ok(false);
     }
     let evaluated = prepared
         .evaluate(endpoint.clone())
         .map_err(routed_dream_error)?;
-    if stop.load(Ordering::Acquire) {
+    if stopped() {
         return Ok(false);
     }
     with_routed_phy_writer(instance, owner, phy, import_id, recovering_seal, |writer| {
@@ -445,7 +465,7 @@ fn settle_routed_phy_memory(
     Ok(true)
 }
 
-fn with_routed_phy_writer<T>(
+pub(crate) fn with_routed_phy_writer<T>(
     instance: &Instance,
     owner: OwnerId,
     phy: OwnerId,

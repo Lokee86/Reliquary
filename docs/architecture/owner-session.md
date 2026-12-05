@@ -101,6 +101,12 @@ The governing service can resolve a named accepted copied-source receipt or the 
 
 Terminal Memory pruning reuses the same validated frame transform for ordinary copies and protected artifacts. The protected path reads the authenticated logical stream under the active REL writer lease and writes encrypted frames directly to its candidate. Reopening the candidate verifies the terminal manifest, retained history and owner clocks.
 
+## Fixed-pool Dream recovery
+
+Each REL or PHY owns its pending Dream capture. The versioned `RELDRX01` records bind candidate pairs to immutable Memory revisions and the captured inference inputs. Synced result pages record checked classifications, verification outcomes and ineligible work. Reopen restores the same capture and reuses a checked classification for any outstanding verification.
+
+Grouped Dream writes use publication IDs derived from the capture, source and publication phase. Their pair receipts record which comparisons were consumed in the same append as the graph and lifecycle changes. The existing first-cycle settlements remain separate and idempotent. Native import replay authenticates each source's original birth cohort and checks that the capture's pairs are accounted for before settlement. Finished captures leave the pending projection. REL checkpoints retain that projection and replay supported journal suffixes. Verified owner copies retain the journal in the owner bytes. Use a Core reader that supports `RELDRX01` with owners that have fixed-pool records. [Owner journal](../../crates/reliquary-owner-session/src/session/dream_pairs/fixed.rs) · [Recovery tests](../../crates/reliquary-application/src/dream_fixed_pool/tests.rs)
+
 ## Failure, recovery, and invariants
 
 Important guarantees are owner/file-kind matching, no cross-owner write, deterministic retry identity, typed replay, and all-or-rejected grouped publication where the operation defines a group. An interrupted or uncertain publication is reconciled from owner records and stable operation ids; callers must not infer success from a prepared value alone. Verified copy/reconciliation APIs preserve source owners and reopen the result before reporting verification.

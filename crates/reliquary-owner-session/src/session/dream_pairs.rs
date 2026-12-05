@@ -18,6 +18,7 @@ fn dream_pair_frame(prefix: &[u8]) -> bool {
     payload.starts_with(b"RELMCRT1")
         || crate::records::insomnia_completion::is_grouped_completion(payload)
         || payload.starts_with(maintenance::PREFIX)
+        || payload.starts_with(fixed::PREFIX)
         || [b"RELDRB", b"RELDRG", b"RELDRS", b"RELDRM", b"RELDRP"]
             .iter()
             .any(|marker| payload.starts_with(*marker))
@@ -36,6 +37,7 @@ pub(crate) struct DreamPairs {
     initial: BTreeMap<MemoryId, BTreeMap<MemoryId, (reliquary_graph::RelationKind, u64)>>,
     supersessions: BTreeMap<(MemoryId, MemoryId), GroupedDreamSupersession>,
     maintenance: maintenance::Maintenance,
+    pub(super) fixed: Option<fixed::FixedDreamCapture>,
 }
 
 impl DreamPairs {
@@ -52,6 +54,7 @@ impl DreamPairs {
             initial: BTreeMap::new(),
             supersessions: BTreeMap::new(),
             maintenance: maintenance::Maintenance::default(),
+            fixed: None,
         };
         let mut memories = BTreeSet::new();
         let mut frames = container.scan_matching_frames(dream_pair_frame)?;
@@ -72,6 +75,8 @@ impl DreamPairs {
                 state.apply_batch(batch)?;
             } else if payload.starts_with(maintenance::PREFIX) {
                 state.replay_maintenance(payload, |id| memories.contains(&id))?;
+            } else if payload.starts_with(fixed::PREFIX) {
+                state.replay_fixed(payload, |cut| memories.contains(&cut.id))?;
             } else if payload.starts_with(b"RELMCRT1") {
                 memories.insert(reliquary_memory_core::decode_grouped_creation(payload)?.id);
             } else if crate::records::insomnia_completion::is_grouped_completion(payload) {
@@ -283,4 +288,5 @@ fn invalid() -> OwnerSessionError {
 #[path = "dream_pair_batches.rs"]
 mod batches;
 
+pub(super) mod fixed;
 pub(super) mod maintenance;

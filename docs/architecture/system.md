@@ -41,6 +41,8 @@ For a durable user change, a caller enters through the root API or CLI, the Gate
 
 For automatic copied-source processing, the host provides the verified source message and the registered PHY through Root. Gateway authorizes both owners, Archive preserves their source association, and Application routes Insomnia proposals to the separately authorized writer.
 
+Dream keeps the fixed comparison pool and checked results with their owning REL or PHY. Gateway admits the work through the existing owner lease, while Application evaluates pairs outside the writer. Owner Session validates the saved results at the graph commit boundary and restores pending work on reopen. [Dream ownership and recovery](owner-session.md#fixed-pool-dream-recovery)
+
 REL and PHY files are separate owner-scoped state domains. A `RelSession` or `PhySession` is the only cross-store composition point for one owner and kind; higher layers do not share a writable store across owners. Runtime queue and configuration journals have their own owners and formats, separate from semantic REL/PHY data.
 
 ## Failure, recovery, and invariants

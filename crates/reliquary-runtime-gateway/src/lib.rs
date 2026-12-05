@@ -497,6 +497,7 @@ mod instance_rel_dependencies;
 pub use instance_passive_retrieval::{MemoryTemporalMatch, SearchMode, SearchResult};
 pub use instance_rel_dependencies::RelDependencyScope;
 mod dream_maintenance_worker;
+mod fixed_dream;
 mod instance_processing;
 mod live_processing;
 mod processing_stages;

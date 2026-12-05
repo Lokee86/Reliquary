@@ -45,11 +45,17 @@ An explicit Memory request marks a verified user node in the existing Insomnia w
 
 Imported Memories receive historical Freshness from the accepted Archive turn where their source Episode and supporting evidence were available. First-cycle Dream contributions use that same position. Decay starts there for admitted Memories and settles through the import's final turn. The scorer shares one cohort exclusion set across the import's events.
 
+### Fixed-pool Dream
+
+Native imports and normal Dream capture up to 128 ready sources per owner. A live pass can start with one ready Memory. Each source nominates up to 12 eligible same-owner candidates, including one rare exact reference when applicable. A pair nominated in either direction has one evaluation. Classification and required verification share a local ceiling of eight calls in flight. The owner saves checked results in pages. Restart continues from the first missing step.
+
+The owner resolves supersession and duplicate lifecycle changes before publishing incidental links. It retains accepted graph history and checks current source authority, activity and revisions before committing each group. First cycles settle once through the existing REL Freshness or PHY admission path. [Implementation and recovery](../../crates/reliquary-application/src/dream_fixed_pool.rs) · [Specification](../planning/dream-fixed-pool-spec-2026-12-04.md)
+
 ### Dream maintenance
 
 An active Memory is eligible again at the next 30-day epoch measured from its authoritative source time. Without a source time, the interval runs from the last completion or enrollment. An elapsed gap schedules only the current epoch. First adoption records the current baseline without classification. [Cadence and workflow](../planning/dream-maintenance-spec-2026-12-04.md)
 
-Dream skips same-owner pairs already judged or linked. A rare complete reference can claim one of the 12 candidate comparisons if normal ranking would miss it. The ordinary classifier and verification policy judge the nominated pair. Current active endpoints are required at capture and publication. A newly archived endpoint receives its verified archival relation, and the graph retains already accepted history. [Candidate and publication flow](../../crates/reliquary-application/src/live_processing/dream_maintenance.rs)
+Maintenance runs one due source through the same fixed-pool evaluator. Candidates already judged or linked stay settled. The accepted batch carries the timestamp used to complete the cooldown after interruption. The owner checks that both endpoints remain active at capture and publication. [Cadence and candidate flow](../../crates/reliquary-application/src/live_processing/dream_maintenance.rs)
 
 Archive hybrid search uses the shared lexical scoring and hybrid weights with exact cosine on the accepted packed rows. Each lexical posting records a whole-word match and its non-overlapping substring frequency capped at four, preserving the score from a full text scan. Both the durable projection and the in-memory rebuild use the same analyzer and count representation. Ranking breaks ties by row ordinal. Semantic Memory search defaults to exact cosine across all available vector candidates for the selected profile. An explicitly requested Community route uses the persisted snapshot and falls back to the global scan if routing is unavailable. Manual Community recompute uses the original deterministic Leiden scan-and-merge in the Graph crate. The solver receives the owner session's eligible Memory IDs and unique structural pairs and returns a partition and modularity. Application prepares the result for authorized publication through owner-session.
 

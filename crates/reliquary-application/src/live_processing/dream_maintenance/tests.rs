@@ -183,6 +183,11 @@ fn seed(writer: &mut RelWriter, now: i64) {
 
 #[test]
 fn q91_backfill_recovers_both_misses_inside_twelve_comparisons() {
+    use crate::dream_fixed_pool::{
+        FixedDreamNext, FixedDreamRun, prepare_fixed_dream, publish_fixed_dream, save_fixed_dream,
+        settle_fixed_dream,
+    };
+    use reliquary_owner_session::FixedDreamScope;
     for lookalikes in [12, 16] {
         let (path, mut writer, profile, ids) = fixture(lookalikes, true);
         let rule = ids[lookalikes];
@@ -214,26 +219,45 @@ fn q91_backfill_recovers_both_misses_inside_twelve_comparisons() {
         .unwrap();
         let endpoint = Scripted::default();
         let now = 100 * DAY;
-        let prepared = prepare_dream_maintenance(
-            &mut DreamOwnerWriter::Rel(&mut writer),
-            waiver,
+        let mut owner = DreamOwnerWriter::Rel(&mut writer);
+        let pass = begin_fixed_maintenance(&mut owner, waiver, now)
+            .unwrap()
+            .unwrap();
+        let run = FixedDreamRun {
+            scope: FixedDreamScope::Maintenance {
+                pass,
+                binding: [0; 32],
+            },
             profile,
-            now,
-            |_| true,
+            model: endpoint.model(),
+            route_policy: [0; 32],
+        };
+        let excluded = BTreeSet::new();
+        let FixedDreamNext::Evaluate(work) =
+            prepare_fixed_dream(&mut owner, &run, &[waiver], &excluded).unwrap()
+        else {
+            panic!("waiver should capture unresolved pairs");
+        };
+        assert_eq!(work.endpoints.len(), 13);
+        assert!(work.endpoints.contains(&rule));
+        let capture = work.capture;
+        work.evaluate(
+            &DreamClassifier::new(endpoint.clone()),
+            &DreamVerifier::new(endpoint.clone()),
+            8,
+            || false,
+            |id, rows| save_fixed_dream(&mut owner, id, rows),
         )
         .unwrap()
         .unwrap();
-        assert_eq!(prepared.endpoints().len(), 13);
-        assert!(prepared.endpoints().contains(&rule));
-        let evaluated = prepared.evaluate(endpoint.clone()).unwrap();
         assert_eq!(endpoint.0.lock().unwrap().len(), 12);
         // Interrupt after the accepted graph batch but before the epoch checkpoint.
-        writer
-            .commit_dream_batch(maintenance_cut(OWNER, &evaluated, now).unwrap())
-            .unwrap();
+        assert!(publish_fixed_dream(&mut owner, capture, &excluded, now).unwrap());
         drop(writer);
         let mut writer = RelWriter::open_path_current(&path.0).unwrap();
-        assert!(recover_dream_maintenance(&mut DreamOwnerWriter::Rel(&mut writer)).unwrap());
+        let mut owner = DreamOwnerWriter::Rel(&mut writer);
+        assert!(publish_fixed_dream(&mut owner, capture, &excluded, now).unwrap());
+        settle_fixed_dream(&mut owner, capture, now).unwrap();
         assert!(!recover_dream_maintenance(&mut DreamOwnerWriter::Rel(&mut writer)).unwrap());
         let row = writer
             .read_session()
@@ -323,21 +347,45 @@ fn cooldown_boundaries_and_reference_free_control() {
 
 #[test]
 fn a_retired_endpoint_cannot_publish_after_capture() {
-    let (path, mut writer, profile, ids) = fixture(0, true);
-    let (rule, waiver) = (ids[0], ids[1]);
+    use crate::dream_fixed_pool::{
+        FixedDreamNext, FixedDreamRun, prepare_fixed_dream, publish_fixed_dream, save_fixed_dream,
+        settle_fixed_dream,
+    };
+    use reliquary_owner_session::FixedDreamScope;
+    let (path, mut writer, profile, ids) = fixture(1, true);
+    let (unaffected, rule, waiver) = (ids[0], ids[1], ids[2]);
     seed(&mut writer, 45 * DAY);
     let now = 100 * DAY;
-    let evaluated = prepare_dream_maintenance(
-        &mut DreamOwnerWriter::Rel(&mut writer),
-        waiver,
+    let endpoint = Scripted::default();
+    let mut owner = DreamOwnerWriter::Rel(&mut writer);
+    let pass = begin_fixed_maintenance(&mut owner, waiver, now)
+        .unwrap()
+        .unwrap();
+    let run = FixedDreamRun {
+        scope: FixedDreamScope::Maintenance {
+            pass,
+            binding: [0; 32],
+        },
         profile,
-        now,
-        |_| true,
+        model: endpoint.model(),
+        route_policy: [0; 32],
+    };
+    let excluded = BTreeSet::new();
+    let FixedDreamNext::Evaluate(work) =
+        prepare_fixed_dream(&mut owner, &run, &[waiver], &excluded).unwrap()
+    else {
+        panic!("missing maintenance comparisons");
+    };
+    work.evaluate(
+        &DreamClassifier::new(endpoint.clone()),
+        &DreamVerifier::new(endpoint.clone()),
+        8,
+        || false,
+        |id, rows| save_fixed_dream(&mut owner, id, rows),
     )
     .unwrap()
-    .unwrap()
-    .evaluate(Scripted::default())
     .unwrap();
+    assert_eq!(endpoint.0.lock().unwrap().len(), 2);
     drop(writer);
     let mut container = Container::open_writer(&path.0).unwrap();
     let mut memories = MemoryStore::open(&container).unwrap();
@@ -345,14 +393,19 @@ fn a_retired_endpoint_cannot_publish_after_capture() {
     container.sync().unwrap();
     drop(container);
     let mut writer = RelWriter::open_path_current(&path.0).unwrap();
-    assert!(matches!(
-        commit_dream_maintenance(&mut DreamOwnerWriter::Rel(&mut writer), &evaluated, now),
-        Err(DreamWorkflowError::StaleSnapshot),
-    ));
-    assert!(!writer.read_session().dream_pair_evaluated(rule, waiver));
+    let mut owner = DreamOwnerWriter::Rel(&mut writer);
+    let FixedDreamNext::Publish { capture, .. } =
+        prepare_fixed_dream(&mut owner, &run, &[waiver], &excluded).unwrap()
+    else {
+        panic!("the other saved comparison should stay usable");
+    };
+    assert!(publish_fixed_dream(&mut owner, capture, &excluded, now).unwrap());
+    settle_fixed_dream(&mut owner, capture, now).unwrap();
+    assert_eq!(endpoint.0.lock().unwrap().len(), 2);
     assert!(
-        finish_empty_dream_maintenance(&mut DreamOwnerWriter::Rel(&mut writer), waiver, now)
-            .unwrap()
+        writer
+            .read_session()
+            .dream_pair_evaluated(unaffected, waiver)
     );
     assert!(!writer.read_session().dream_pair_evaluated(rule, waiver));
 }

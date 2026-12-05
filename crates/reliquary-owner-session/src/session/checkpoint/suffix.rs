@@ -78,6 +78,9 @@ pub(super) fn replay(
         if body.starts_with(super::super::dream_pairs::maintenance::PREFIX) {
             continue;
         }
+        if body.starts_with(super::super::dream_pairs::fixed::PREFIX) {
+            continue;
+        }
         if body.starts_with(b"RELDRB01") {
             dream_batch = true;
             continue;
@@ -227,6 +230,10 @@ fn replay_typed_suffix(
         if let Some(id) = body_id_in_frame(body)? {
             suffix_bodies.remove(&id);
         }
+        if body.starts_with(super::super::dream_pairs::fixed::PREFIX) {
+            super::dream_suffix::replay_fixed(session, body, None)?;
+            continue;
+        }
         let common = &mut session.common;
         if body.starts_with(super::super::dream_pairs::maintenance::PREFIX) {
             let memories = &common.memories;
@@ -240,7 +247,12 @@ fn replay_typed_suffix(
         if let Some(batch) = crate::records::dream_batch::DreamBatchRecord::decode(body)
             .map_err(OwnerSessionError::Record)?
         {
-            if !common
+            if let Some(capture) = common.dream_pairs.fixed.as_ref().filter(|capture| {
+                capture.has_publication(MemoryId(batch.observed[0].id), batch.publication_id)
+            }) {
+                let request = batch.request().map_err(OwnerSessionError::Record)?;
+                super::super::fixed_dream::validate_publication(common, capture.id, &request)?;
+            } else if !common
                 .dream_pairs
                 .pending_maintenance()
                 .is_some_and(|pending| pending.pass.publication == batch.publication_id)

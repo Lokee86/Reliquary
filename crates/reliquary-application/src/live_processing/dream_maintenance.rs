@@ -119,6 +119,16 @@ fn maintenance_candidates(
     eligible: impl Fn(MemoryId) -> bool,
 ) -> Result<Vec<MemoryId>, DreamWorkflowError> {
     let eligible = |id| eligible(id) && read.dream_maintenance_memory(id).is_some();
+    ranked_with_exact_reference(owner, read, source, profile, eligible)
+}
+
+pub(crate) fn ranked_with_exact_reference(
+    owner: &EntityOwnerSession<'_>,
+    read: &ManagementRead<'_>,
+    source: MemoryId,
+    profile: CompatibilityProfileId,
+    eligible: impl Fn(MemoryId) -> bool,
+) -> Result<Vec<MemoryId>, DreamWorkflowError> {
     let (mut candidates, _) = ranked_owner_dream_candidates_filtered(
         owner,
         owner.owner_id(),
@@ -252,19 +262,7 @@ fn prepare(
     let matching = pending.map(|pending| pending.pass).filter(|pass| {
         pass.source == source && pass.source_time_ns == row.source_time_ns && pass.epoch == epoch
     });
-    let pass = matching.unwrap_or_else(|| {
-        let mut digest = Sha256::new();
-        digest.update(b"reliquary-dream-maintenance-v1");
-        digest.update(owner_id);
-        digest.update(source.0);
-        digest.update(now_ns.to_le_bytes());
-        DreamMaintenancePass {
-            source,
-            source_time_ns: row.source_time_ns,
-            epoch,
-            publication: digest.finalize().into(),
-        }
-    });
+    let pass = matching.unwrap_or_else(|| maintenance_pass(owner_id, row, now_ns));
     let owner = match &*writer {
         DreamOwnerWriter::Rel(w) => EntityOwnerSession::Rel(w.read_session()),
         DreamOwnerWriter::Phy(w) => EntityOwnerSession::MountedPhy(w),
@@ -325,7 +323,47 @@ pub fn recover_dream_maintenance(
     }
 }
 
-fn complete(
+/// Begin the cadence receipt for a new fixed-pool maintenance capture.
+pub fn begin_fixed_maintenance(
+    writer: &mut DreamOwnerWriter<'_>,
+    source: MemoryId,
+    now_ns: i64,
+) -> Result<Option<DreamMaintenancePass>, DreamWorkflowError> {
+    let read = management_read(writer)?;
+    let Some(row) = read
+        .dream_maintenance_memory(source)
+        .filter(|row| dream_maintenance_due(*row, now_ns))
+    else {
+        return Ok(None);
+    };
+    let pass = maintenance_pass(writer.owner_id(), row, now_ns);
+    match writer {
+        DreamOwnerWriter::Rel(w) => w.begin_dream_maintenance(pass),
+        DreamOwnerWriter::Phy(w) => w.begin_dream_maintenance(pass),
+    }
+    .map_err(map_dream_owner_write)?;
+    Ok(Some(pass))
+}
+
+fn maintenance_pass(
+    owner: [u8; 16],
+    row: DreamMaintenanceMemory,
+    now_ns: i64,
+) -> DreamMaintenancePass {
+    let mut digest = Sha256::new();
+    digest.update(b"reliquary-dream-maintenance-v1");
+    digest.update(owner);
+    digest.update(row.id.0);
+    digest.update(now_ns.to_le_bytes());
+    DreamMaintenancePass {
+        source: row.id,
+        source_time_ns: row.source_time_ns,
+        epoch: clock(row.source_time_ns, now_ns).epoch,
+        publication: digest.finalize().into(),
+    }
+}
+
+pub(crate) fn complete(
     writer: &mut DreamOwnerWriter<'_>,
     pass: DreamMaintenancePass,
     now_ns: i64,
