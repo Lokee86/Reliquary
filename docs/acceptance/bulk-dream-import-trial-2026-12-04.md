@@ -76,7 +76,7 @@ Neither Q91 Memory had a vacancy of its own in the harder case. The batch had 78
 
 ### Live Dream maintenance
 
-Pre-rebuild Reliquary's ADR 0030 (`f431401e`) used Chronos to compute 30-day maintenance epochs from each Memory's source time. The pass gave settled REL and PHY Memories another chance at pairs Dream had never evaluated. Current live Dream stops at first settlement. A maintenance port could reuse the old cadence math and the exact-reference lookup while keeping the existing pair ledger. Reconsidering a prior decision after new evidence arrives would need a record keyed to the changed evidence. The earlier Continuity reverse reconsideration plan used that approach to bound repeat work. [Live Dream](../../crates/reliquary-application/src/live_processing/dream.rs) · [Pair ledger](../../crates/reliquary-owner-session/src/session/dream_pairs.rs)
+The Core maintenance check rebuilt the two crowded Q91 cases with active Memories. Ordinary ranking omitted the pair in both directions. The maintenance shortlist recovered the Factual relation in each case within 12 comparisons per source. Reopening after the group batch completed the pending cooldown without classifying the pair again. A reference-free 128-Memory control used the same shortlist as ordinary ranking. [Implementation checks](../../crates/reliquary-application/src/live_processing/dream_maintenance/tests.rs) · [Maintenance specification](../planning/dream-maintenance-spec-2026-12-04.md)
 
 ## Candidate discovery
 

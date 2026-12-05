@@ -1,6 +1,13 @@
 //! LIVE stage order and exact post-extraction work selection.
 mod dream;
+mod dream_maintenance;
 pub use dream::{PreparedLiveDream, commit_live_dream, prepare_live_dream};
+pub use dream_maintenance::{
+    EvaluatedDreamMaintenance, PreparedDreamMaintenance, commit_dream_maintenance,
+    dream_maintenance_due, dream_maintenance_next_due, enroll_dream_maintenance,
+    enroll_settled_memory, finish_empty_dream_maintenance, prepare_dream_maintenance,
+    recover_dream_maintenance,
+};
 
 use crate::processing_plan::{ImportStage, StageState};
 use reliquary_owner_session::{ManagementRead, model::MemoryId};

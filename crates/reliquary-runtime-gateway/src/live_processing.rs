@@ -1,11 +1,13 @@
 //! Run Application-declared LIVE stages on the normal processing lease.
 mod dream;
+pub(super) mod maintenance;
 use crate::{
     GatewayError, Instance, OwnerId, OwnerSessionError, ProcessingState,
     entity_processing::{EntityStages, EntityTargets},
     insomnia_worker::{SharedEndpoint, now_ns},
     processing_stages::ImportProcessingRoutes,
 };
+use maintenance::{DreamMaintenanceRoutes, MaintenanceCursor, MaintenanceStep};
 use reliquary_application::{
     SwitchboardEmbeddingEndpoint,
     live_processing::{LiveDreamState, LiveProcessingSelection, LiveStageProgress},
@@ -103,6 +105,7 @@ pub(crate) fn run_live_stages(
     mut report: impl FnMut(LiveStageProgress),
 ) -> Result<ProcessingState, GatewayError> {
     let stopped = || stop.load(Ordering::Acquire);
+    let mut maintenance_completed = 0;
     let targets = instance.live_entity_targets(owner, phy)?;
     let entities = EntityStages {
         instance,
@@ -238,6 +241,58 @@ pub(crate) fn run_live_stages(
                         }
                         progress.finish_status();
                     }
+                    if progress.pending == 0
+                        && !stopped()
+                        && matches!(
+                            selection,
+                            LiveProcessingSelection::All | LiveProcessingSelection::Dream
+                        )
+                        && let (Some(dream), Some(embedding)) = (&routes.dream, &routes.embedding)
+                    {
+                        let maintenance_routes = DreamMaintenanceRoutes {
+                            dream: dream.clone(),
+                            embedding: embedding.clone(),
+                        };
+                        let room = limit.saturating_sub(dream_work.len());
+                        for (target, is_phy) in
+                            std::iter::once((owner, false)).chain(phy.map(|id| (id, true)))
+                        {
+                            let mut cursor = MaintenanceCursor::default();
+                            if !is_phy || dream_work.iter().any(|(_, id, _)| *id == target) {
+                                cursor.profile = profile;
+                            }
+                            while maintenance_completed < room && !stopped() {
+                                let step = instance.dream_maintenance_step(
+                                    target,
+                                    is_phy,
+                                    &mut cursor,
+                                    &maintenance_routes,
+                                    live.owner(!is_phy, crate::LiveStage::Dream),
+                                    now_ns,
+                                    || {
+                                        if stopped() {
+                                            Err(GatewayError::CredentialRevoked)
+                                        } else {
+                                            Ok(())
+                                        }
+                                    },
+                                );
+                                if stopped() {
+                                    break;
+                                }
+                                match step? {
+                                    MaintenanceStep::Idle => break,
+                                    MaintenanceStep::Scanned => (),
+                                    MaintenanceStep::Completed => {
+                                        maintenance_completed += 1;
+                                        progress.completed += 1;
+                                        live.owner(!is_phy, crate::LiveStage::Dream)
+                                            .committed(crate::LiveStage::Dream, None);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 ImportStage::Relationship => {
                     // Typed relationship proposals have no automatic LIVE source.
@@ -283,6 +338,7 @@ pub(crate) fn run_live_stages(
     if selection == LiveProcessingSelection::All
         && dream_status.completed == 0
         && dream_work.is_empty()
+        && maintenance_completed == 0
     {
         Ok(ProcessingState::Idle)
     } else {

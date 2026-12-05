@@ -2,7 +2,10 @@
 use super::*;
 use reliquary_application::{
     DreamOwnerWriter, DreamWorkflowError, SwitchboardEmbeddingEndpoint,
-    live_processing::{LiveDreamState, commit_live_dream, live_dream_state, prepare_live_dream},
+    live_processing::{
+        LiveDreamState, commit_live_dream, enroll_settled_memory, live_dream_state,
+        prepare_live_dream,
+    },
 };
 use reliquary_owner_session::model::{CompatibilityProfileId, MemoryId};
 use std::collections::BTreeSet;
@@ -79,7 +82,12 @@ impl Instance {
         stop: &AtomicBool,
     ) -> Result<bool, GatewayError> {
         let prepare = |writer: &mut DreamOwnerWriter<'_>| {
-            prepare_live_dream(writer, memory, profile, endpoint.model(), route_policy)
+            let prepared =
+                prepare_live_dream(writer, memory, profile, endpoint.model(), route_policy)?;
+            if prepared.is_none() {
+                enroll_settled_memory(writer, memory, now_ns())?;
+            }
+            Ok::<_, DreamWorkflowError>(prepared)
         };
         self.validate_live_processing(source)?;
         let prepared = if owner == source {
@@ -121,7 +129,7 @@ impl Instance {
     }
 }
 
-fn dream_error(error: DreamWorkflowError) -> GatewayError {
+pub(super) fn dream_error(error: DreamWorkflowError) -> GatewayError {
     match error {
         DreamWorkflowError::IncompleteFrontier => GatewayError::HostStatusUnknown,
         DreamWorkflowError::StaleSnapshot => OwnerSessionError::StaleDreamCut.into(),

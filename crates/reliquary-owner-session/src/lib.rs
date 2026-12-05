@@ -43,13 +43,14 @@ pub use session::{
     LiveExtractionOutput,
 };
 pub use session::{
-    DreamBatchCut, DreamCandidatePool, DreamLifecyclePublication, DreamPairPublication,
-    InitialDreamSnapshot, MAX_INITIAL_DREAM_FRESHNESS_RECIPIENTS, NativeImportFreshnessInput,
+    DreamBatchCut, DreamCandidatePool, DreamLifecyclePublication, DreamMaintenanceClock,
+    DreamMaintenanceMemory, DreamMaintenancePass, DreamPairPublication, InitialDreamSnapshot,
+    MAX_INITIAL_DREAM_FRESHNESS_RECIPIENTS, NativeImportFreshnessInput,
     NativeImportHistoricalEvent, NativeImportMemoryAvailability, NativeImportRetainedEvent,
-    OwnerFailureKind, OwnerScope, OwnerSessionError, PhySession, PhyWriter, PrunedOwnerCopyReport,
-    RelInsomniaClaimInput, RelRetrievalMemory, RelRetrievalSnapshot, RelSession, RelWriter,
-    RoutedUserMemoryProof, RoutedUserMemoryReceipt, promote_terminal_memory_copy,
-    prune_terminal_memory_copy,
+    OwnerFailureKind, OwnerScope, OwnerSessionError, PendingDreamMaintenance, PhySession,
+    PhyWriter, PrunedOwnerCopyReport, RelInsomniaClaimInput, RelRetrievalMemory,
+    RelRetrievalSnapshot, RelSession, RelWriter, RoutedUserMemoryProof, RoutedUserMemoryReceipt,
+    promote_terminal_memory_copy, prune_terminal_memory_copy,
 };
 pub use session::{
     FreshHistoryArchive, FreshHistoryFreshness, FreshHistoryIdentity, FreshHistoryLineage,

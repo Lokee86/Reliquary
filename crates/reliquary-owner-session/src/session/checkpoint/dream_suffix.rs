@@ -226,15 +226,22 @@ fn replay_batch(
     {
         return Err(OwnerSessionError::StaleDreamCut);
     }
+    replay_checked_batch(session.owner_id, common, record)
+}
+
+pub(super) fn replay_checked_batch(
+    owner: [u8; 16],
+    common: &mut super::super::CommonState,
+    record: DreamBatchRecord,
+) -> Result<(), OwnerSessionError> {
     replay_prefix::validate_batch_cut(
-        session.owner_id,
+        owner,
         &common.memories,
         common.memories.memory_version(),
         common.graph.graph_version(),
         &record,
     )?;
-    let admission =
-        GraphAdmission::for_changes(session.owner_id, record.observed.iter().map(|o| o.id), []);
+    let admission = GraphAdmission::for_changes(owner, record.observed.iter().map(|o| o.id), []);
     record.replay_graph(&mut common.graph, &admission)?;
     let mut touched = Vec::with_capacity(record.lifecycles.len());
     for lifecycle in &record.lifecycles {

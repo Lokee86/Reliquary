@@ -14,7 +14,7 @@ Semantic packages interpret accepted evidence and return bounded views, candidat
 
 | Crate | Responsibility and boundary |
 | --- | --- |
-| `reliquary-chronos` | Parses and normalizes temporal expressions, resolves relative/calendar/recurrence boundaries, and returns temporal assessments. It does not write freshness state. |
+| `reliquary-chronos` | Parses and normalizes temporal expressions, resolves relative/calendar/recurrence boundaries, returns temporal assessments and computes processing epochs. Application supplies the source and wall-clock times. |
 | `reliquary-context-engine` | Builds bounded context/compaction views from supplied messages and evidence, using explicit token budgets and source references. It does not fetch or persist owner data. |
 | `reliquary-dream` | Ranks candidates and classifies/verifies proposed graph organization. It produces a draft/decision; Application and owner-session own recheck and publication. |
 | `reliquary-ego` | Consolidates REL topics and proposes verified REL points or one whole PHY summary with exact Memory citations. Application supplies authorized evidence, calls inference and coordinates publication. |
@@ -44,6 +44,12 @@ Insomnia receives the verified principal on each attributed Archive turn, includ
 An explicit Memory request marks a verified user node in the existing Insomnia work. An uncovered Episode closes through that node and the request enters the immediate queue. Insomnia sees the request as part of the ordinary ledger call and can resolve an earlier reference through the existing evidence round. The accepted grouped completion records the canonical Memory revision when the Memory cites that node as retention authority. A personal result also requires the routed PHY receipt. Reopen and retry reuse the recorded request and completion. [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
 
 Imported Memories receive historical Freshness from the accepted Archive turn where their source Episode and supporting evidence were available. First-cycle Dream contributions use that same position. Decay starts there for admitted Memories and settles through the import's final turn. The scorer shares one cohort exclusion set across the import's events.
+
+### Dream maintenance
+
+An active Memory is eligible again at the next 30-day epoch measured from its authoritative source time. Without a source time, the interval runs from the last completion or enrollment. An elapsed gap schedules only the current epoch. First adoption records the current baseline without classification. [Cadence and workflow](../planning/dream-maintenance-spec-2026-12-04.md)
+
+Dream skips same-owner pairs already judged or linked. A rare complete reference can claim one of the 12 candidate comparisons if normal ranking would miss it. The ordinary classifier and verification policy judge the nominated pair. Current active endpoints are required at capture and publication. A newly archived endpoint receives its verified archival relation, and the graph retains already accepted history. [Candidate and publication flow](../../crates/reliquary-application/src/live_processing/dream_maintenance.rs)
 
 Archive hybrid search uses the shared lexical scoring and hybrid weights with exact cosine on the accepted packed rows. Each lexical posting records a whole-word match and its non-overlapping substring frequency capped at four, preserving the score from a full text scan. Both the durable projection and the in-memory rebuild use the same analyzer and count representation. Ranking breaks ties by row ordinal. Semantic Memory search defaults to exact cosine across all available vector candidates for the selected profile. An explicitly requested Community route uses the persisted snapshot and falls back to the global scan if routing is unavailable. Manual Community recompute uses the original deterministic Leiden scan-and-merge in the Graph crate. The solver receives the owner session's eligible Memory IDs and unique structural pairs and returns a partition and modularity. Application prepares the result for authorized publication through owner-session.
 

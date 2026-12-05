@@ -40,6 +40,8 @@ Automatic Dream retries an uncertain or invalid model decision for its individua
 
 First-cycle Dream filters Freshness credits to eligible Memories and caps each settlement at 64 recipients. Direct credit roots take precedence. The remaining recipients are ordered by credit amount, with Memory ID breaking ties.
 
+Dream maintenance computes due work with Chronos, prepares the ordinary ranked shortlist with one exact-reference slot, and publishes under the existing active revision fences. The draft withholds incidental new links to Memories archived by the same batch. [Application workflow](../../crates/reliquary-application/src/live_processing/dream_maintenance.rs)
+
 Historical Freshness scores the accepted Archive turns through the import cut. The source Episode and retained evidence determine when imported Memories become available for scoring. Application uses the same scorer for new imports and for correcting a completed import at its original owner cut. The correction uses the accepted Dream settlements and requires no inference.
 
 Inspection projects a Memory summary for one ID at an exact owner cut. It shares the paginated list's lifecycle, canonical status, and Community projection.

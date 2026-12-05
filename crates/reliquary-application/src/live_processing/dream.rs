@@ -1,4 +1,5 @@
 //! First-cycle LIVE Dream over the same durable frontier and batch operations.
+use super::dream_maintenance::enroll_settled_memory;
 use crate::{
     DreamClassifier, DreamOrganizationDraft, DreamOwnerWriter, DreamVerificationPolicy,
     DreamVerifier, DreamWorkflowError, EntityOwnerSession, begin_prepared_dream_frontier,
@@ -180,7 +181,11 @@ pub fn commit_live_dream(
         &evaluated.draft,
         now_ns,
     )?;
-    settle(writer, &evaluated.pass)
+    settle(writer, &evaluated.pass)?;
+    if let Some(source) = evaluated.draft.observed_memories.first() {
+        enroll_settled_memory(writer, source.memory_id, now_ns)?;
+    }
+    Ok(())
 }
 
 fn settle(writer: &mut DreamOwnerWriter<'_>, pass: &str) -> Result<(), DreamWorkflowError> {

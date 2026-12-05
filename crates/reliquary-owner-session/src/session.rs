@@ -1208,6 +1208,10 @@ pub(crate) mod dream_batch_model;
 pub use dream_batch_model::{DreamBatchCut, DreamLifecyclePublication, DreamPairPublication};
 
 mod dream_batch;
+mod dream_maintenance;
+pub use dream_pairs::maintenance::{
+    DreamMaintenanceClock, DreamMaintenanceMemory, DreamMaintenancePass, PendingDreamMaintenance,
+};
 
 mod dream_frontier;
 
