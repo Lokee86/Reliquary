@@ -172,6 +172,18 @@ impl GeneralEndpoint for Script {
                 assert!(evidence().any(|item| item["data"]["title"] == "Quasar flag"));
                 assert!(!evidence().any(|item| item["data"]["title"] == "Side note"));
                 assert_eq!(history[0]["details"]["unavailable_earlier_evidence"], 1);
+                let packages = input["earlier_packages"].as_array().unwrap();
+                assert_eq!(packages.len(), 1);
+                let claims = packages[0]["claims"].as_array().unwrap();
+                assert_eq!(claims.len(), 1);
+                assert_eq!(claims[0]["position"], 1);
+                assert_eq!(
+                    claims[0]["text"],
+                    "The marker belongs on the outbound packet."
+                );
+                for reference in claims[0]["references"].as_array().unwrap() {
+                    assert!(evidence().any(|item| &item["reference"] == reference));
+                }
                 heads(json!([]))
             }
             ("earlier", 1) => {

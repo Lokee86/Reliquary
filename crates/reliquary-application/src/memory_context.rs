@@ -26,6 +26,12 @@ Report what remains unresolved as gaps. When evidence is unavailable, leave clai
 empty and explain the gap. Follow-ups are exact known evidence references only. \
 Use an empty follow-up list when there are none.";
 
+const CONTINUATION_INSTRUCTIONS: &str = "\
+Use earlier_packages to locate the prior claims referenced by the question. Each \
+claim's position is its one-based position in that package. Treat prior claims \
+as proposals to verify, revise, or extend using the source evidence in lookups. \
+Cite the evidence supporting each returned claim.";
+
 const LOOKUP_TOOLS: &[(&str, &str)] = &[
     (
         "search_memories",
@@ -111,6 +117,19 @@ pub enum ContextLookup {
 pub struct ContextClaim {
     pub text: String,
     pub references: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct EarlierContextClaim {
+    pub position: usize,
+    #[serde(flatten)]
+    pub claim: ContextClaim,
+}
+
+#[derive(Serialize)]
+pub struct EarlierContextPackage {
+    pub package_id: String,
+    pub claims: Vec<EarlierContextClaim>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -204,6 +223,7 @@ pub fn investigate_memory_context(
     endpoint: &dyn GeneralEndpoint,
     question: &str,
     earlier: ContextLookupResult,
+    earlier_packages: &[EarlierContextPackage],
     mut lookup: impl FnMut(ContextLookup) -> Result<ContextLookupResult, &'static str>,
     continue_work: impl Fn() -> bool,
 ) -> Result<ContextAnswer, ContextInvestigationError> {
@@ -214,6 +234,13 @@ pub fn investigate_memory_context(
     if !search_required || earlier.details.is_some() {
         remember(earlier, &mut evidence, &mut history);
     }
+    let continuation;
+    let instructions = if earlier_packages.is_empty() {
+        INSTRUCTIONS
+    } else {
+        continuation = format!("{INSTRUCTIONS}\n\n{CONTINUATION_INSTRUCTIONS}");
+        &continuation
+    };
     let mut declared: Option<Vec<String>> = None;
     loop {
         if !continue_work() {
@@ -228,6 +255,9 @@ pub fn investigate_memory_context(
             "lookups": history,
             "declared_memories": declared,
         });
+        if !earlier_packages.is_empty() {
+            payload["earlier_packages"] = json!(earlier_packages);
+        }
         if declared.is_none() {
             payload["available_tools"] = json!(
                 lookup_tools(search_required)
@@ -237,7 +267,7 @@ pub fn investigate_memory_context(
             );
         }
         let result = endpoint
-            .complete_json(INSTRUCTIONS, &payload.to_string(), name, &schema)
+            .complete_json(instructions, &payload.to_string(), name, &schema)
             .map_err(ContextInvestigationError::Inference)?;
         if !continue_work() {
             return Err(ContextInvestigationError::Interrupted);
@@ -451,6 +481,7 @@ mod tests {
         ) -> Result<Value, GeneralEndpointError> {
             let round = self.0.fetch_add(1, Ordering::Relaxed);
             let input: Value = serde_json::from_str(payload).unwrap();
+            assert!(input.get("earlier_packages").is_none());
             let lookups = input["lookups"].as_array().unwrap();
             let lookup =
                 |tool: &str, value: &str| json!({"tool": tool, "value": value, "time_basis": null});
@@ -513,6 +544,7 @@ mod tests {
             &endpoint,
             "What happened?",
             ContextLookupResult::default(),
+            &[],
             |lookup| {
                 let query = match lookup {
                     ContextLookup::SearchArchive { query, .. }
