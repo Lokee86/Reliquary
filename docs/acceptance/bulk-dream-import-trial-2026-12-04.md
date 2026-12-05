@@ -46,6 +46,22 @@ Going from 64 to 128 workers saved 76 ms, about 8% of wall time. Both runs reach
 - In the authored case, reversing the fixed-pool work order produced the same graph and lifecycle decisions. The stock writer retained the historical link across reopening when the link was written before the replacement archived its endpoint. Preparing a new comparison after archival removed that endpoint from the candidate list. A stale captured draft failed its recheck, and restart and retry added no duplicate receipt.
 - The durable Freshness event used the exception's original Archive turn and retained its eligible pre-import root across reopening. The native historical scorer excluded all 16 imported Memories from receiving credit in that run, including earlier births from separate episodes. The written REL used that native policy. [Owner freshness inputs](../../crates/reliquary-owner-session/src/session/native_import_freshness.rs) · [Historical scoring](../../crates/reliquary-application/src/native_import_workflow/freshness.rs)
 
+## Candidate backfill
+
+Compare active Dream links from the current importer, the fixed pool with its original top-12 nominations, and the fixed pool that refills duplicate slots from its top 16. Reserve the entire original union of nominated pairs before refilling a vacancy. Use the production ranker, the usual publication path for the current importer, and scripted judgments for all three lanes.
+
+Neither of the two original fixtures had a link found only by the current importer. On the generated 128-Memory REL, refilling used **282 extra requests** and added zero links. The fixed-pool projection retained 81 active Dream links, including all 49 emitted by the current importer.
+
+The crowded fixtures planted a valid link from a production waiver to handbook entry Q91. The rule and waiver were ready first in the current importer while older sandbox records were still waiting for Dream. In the fixed pool, those sandbox records outranked the true match despite their different scope.
+
+| Synthetic fixture | Current import | Fixed pool | Fixed pool with refill |
+| --- | --- | --- | --- |
+| Original 128 Memories | 49 links, 1,498 requests | 81 links, 1,068 requests | 81 links, 1,350 requests |
+| Q91 with 12 lookalikes | Found the link, 105 requests | Missed the link, 90 requests | Recovered rank 13 on one extra request, 91 requests |
+| Q91 with 16 lookalikes | Found the link, 153 requests | Missed the link, 138 requests | Missed the link with a top-16 refill, 140 requests |
+
+In both crowded cases the true pair fell outside both initial shortlists, so the missing coverage came from the ranking cutoff before deduplication. A bounded refill recovered the closer miss. These fixtures establish the failure mode and measure the request cost. Its frequency on real Memories remains unmeasured. Local receipts and the prototype patch are under `.test-tmp/bulk-dream-backfill`.
+
 ## Candidate discovery
 
 Use 16 source samples spread across each generated REL, with the normal owner index and ranking. The fixture and open costs are separate from the query timings.
