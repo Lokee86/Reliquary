@@ -26,6 +26,20 @@ The fixed pool reduced 1,536 nominations to 988 pairs. Both layouts retried 16 i
 
 At the measured 8.34 requests per imported Memory, a rate of 70 Memories per minute would require about **585 classification and verification requests per minute** for this mix. Provider latency, quotas and model quality require separate evidence.
 
+## Worker scaling
+
+Rerun the 128-Memory fixed pool with a common ceiling of 128 in-flight scripted requests and the original 20 ms classification and 30 ms verification delays. Run each worker count twice, in forward and reverse order. All ten runs matched the original staged REL digest, the 1,020 classifier and 48 verifier requests, and the projected graph.
+
+| Workers | Median projection wall time | Median inference time | Average requests in flight during inference | Speedup from eight |
+| ---: | ---: | ---: | ---: | ---: |
+| 8 | 3.220 s | 2.879 s | 7.7 | 1.00× |
+| 16 | 1.846 s | 1.513 s | 14.7 | 1.74× |
+| 32 | 1.227 s | 0.886 s | 25.1 | 2.62× |
+| 64 | 0.922 s | 0.590 s | 37.6 | 3.49× |
+| 128 | 0.846 s | 0.519 s | 42.8 | 3.81× |
+
+Going from 64 to 128 workers saved 76 ms, about 8% of wall time. Both runs reached their configured concurrency briefly, while average concurrency rose from 38 to 43. Candidate capture consistently took 0.33–0.34 s. The benchmark ends at graph projection and uses scripted provider timing. The repeat build kept optimization level 1 for the measured path and built the unrelated Lore and Lore Revision dependencies at level 0. Local receipts and the repeat runner are under `.test-tmp/bulk-dream-workers`.
+
 ## Historical graph and publication
 
 - The current loop and fixed pool each resolved all 16 replacements and duplicate groups on the timing fixture. The current importer missed all 16 exception-to-prior-rule links. The fixed pool found all 16 and projected them alongside the replacement. The authored case also preserved the user-authored inactive relation, kept the separate scope independent, excluded initially archived and tombstoned candidates, and rejected unsupported relations.
