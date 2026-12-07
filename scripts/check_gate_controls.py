@@ -182,6 +182,18 @@ def main() -> int:
             raise RuntimeError("permitted dev dependency was rejected or miscounted: " + result.stdout + result.stderr)
         print("PASS allowed test-only package dependency")
         manifest.write_bytes(original)
+
+        cli_manifest = repo / "cli/Cargo.toml"
+        with cli_manifest.open("a", encoding="utf-8") as stream:
+            stream.write(
+                "\n[target.'cfg(unix)'.dev-dependencies]\n"
+                'leaky = { package = "reliquary-owner-session", path = "../crates/reliquary-owner-session" }\n'
+            )
+        result = run(repo, sys.executable, "scripts/check_architecture.py")
+        expected_error = "CLI dependency bypasses public Root: dev-dependencies -> reliquary-owner-session"
+        if result.returncode != 1 or expected_error not in result.stderr:
+            raise RuntimeError("CLI dependency negative control failed: " + result.stdout + result.stderr)
+        print("PASS rejected target-conditioned CLI dev dependency alias")
     print("All gate controls passed; temporary fixture removed")
     return 0
 

@@ -84,10 +84,9 @@
         "runtime-gateway"
       ],
       "relations": [
-        "imports",
         "depends-on"
       ],
-      "message": "The shipped CLI and its tests depend on the public Root API, not implementation crates."
+      "message": "The shipped CLI and its tests use the public Root package for Reliquary dependencies."
     }
   ]
 }

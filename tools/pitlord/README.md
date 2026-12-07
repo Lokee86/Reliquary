@@ -10,10 +10,12 @@ This policy composes the synchronized engineering-standards architecture policy 
 
 The policy defines ownership areas in `policy.json` and dependency rules in `semantic.json`. The ownership map includes the Memory Audit, Ego, and Perception semantic crates alongside the other runtime owners.
 
-- assigns file nodes under `src/`, `crates/`, and `cli/src/` to exactly one architectural package or public-surface area, including tests under those package trees;
-- rejects Rust dependencies of any category from foundation/service areas into Application or Gateway; and
-- rejects CLI dependencies on implementation crates, preserving its Root-only consumer boundary; and
-- rejects cycles in the observed cross-area Rust `imports` and `depends-on` graph (including test dependencies).
+- Assigns file nodes under `src/`, `crates/`, and `cli/src/` to exactly one architectural package or public-surface area, including tests under those package trees.
+- Rejects Rust dependencies of any category from foundation and service areas into Application or Gateway.
+- Checks the CLI's declared Cargo dependencies for the Root-only boundary. The exact package guard checks the detached CLI manifest across targets and dependency kinds.
+- Rejects cycles in the observed cross-area Rust `imports` and `depends-on` graph, including test dependencies.
+
+The native analyzer can follow a public Root re-export to its definition in another crate. The CLI rule uses the declared Cargo edges to enforce which packages the CLI can depend on directly.
 
 Pitlord policy v1 does not filter relationship attributes such as Cargo's runtime, development, and build dependency categories. Its local import evidence also includes inline `#[cfg(test)]` modules. Application and Gateway have test-only dependencies on concrete stores, and those tests import store types. The local policy therefore does not ban Application/Gateway-to-store test edges or classify all dependency edges as production. It prohibits the opposite, unsupported foundation/service-to-Application/Gateway orientation in every category, and checks observed cycles including test edges. The current manifests have no dependency in that forbidden orientation. Integration tests belong at the higher orchestration/Root/consumer boundary. The exact Cargo guard remains the source of truth for those production package restrictions.
 
@@ -53,7 +55,7 @@ The adapter is static. It does not expand procedural macros, execute build scrip
 
 ## Tool provenance
 
-The investigation used the local Lexicon + Arcana source at `f09517262fdfad98fcede2ad93a947ccee8406ff`, published Pitlord source at `9dedd4b556b9e54de514e4cafe4d94093780178f`, and published Demon Docs source at `45318a8f2602aeebaeea4828894769256773f4f4`. The local installed executables reported Pitlord `0.1.2`, Arcana `0.1.0`, and Demon Docs `0.3.5`; local Lexicon Go and Rust binaries reported `dev`, so their binary provenance is not inferred from their filenames. Record the actual versions and source revisions used for each CI run.
+CI builds the native Rust Lexicon CLI and Arcana from `ad764873258917043ca4dda3afc695d5d05d7e5e`. The original investigation used the Lexicon and Arcana source at `f09517262fdfad98fcede2ad93a947ccee8406ff`, published Pitlord source at `9dedd4b556b9e54de514e4cafe4d94093780178f`, and published Demon Docs source at `45318a8f2602aeebaeea4828894769256773f4f4`. The local installed executables reported Pitlord `0.1.2`, Arcana `0.1.0`, and Demon Docs `0.3.5`; local Lexicon Go and Rust binaries reported `dev`, so their binary provenance is not inferred from their filenames. Record the actual versions and source revisions used for each CI run.
 
 ## Related docs
 
@@ -65,7 +67,7 @@ The investigation used the local Lexicon + Arcana source at `f09517262fdfad98fce
 
 No architectural baseline is configured. Missing or incompatible evidence fails the gate; syntactic validation alone is not architecture acceptance.
 
-Tool performance: the unchanged Cargo-run Rust adapter is compiled with dev optimization level 3 and debug information disabled inside the tool process environment. The repository build profile is unaffected. A 600-second optimized initial scan timed out on this checkout; the bounded per-stage allowance is 1200 seconds, with 1800 seconds total. No timeout is reported as a policy pass.
+CI uses the native Rust adapter built into Lexicon. For older local Lexicon builds that run an external Cargo adapter, the wrapper sets tool-only dev optimization level 3 and disables debug information. The local per-stage allowance is 1200 seconds, with 1800 seconds total. A timeout fails the gate.
 
 Rust relation semantics: local `imports` can be intra-area while Cargo cross-crate coupling appears as `depends-on`. The gate selects both and requires real cross-area evidence. Root/CLI manifests are owned, and source snapshots/results remain in dated acceptance reports.
 

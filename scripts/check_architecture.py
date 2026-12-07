@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fail closed on changes to Reliquary's selected production package DAG."""
+"""Check Reliquary's selected production package DAG and the CLI's Root boundary."""
 from __future__ import annotations
 
 import json
@@ -76,9 +76,16 @@ def local_package_name(dependency: str, declaration: object, base: Path, owner: 
 
 
 def declarations(manifest_data: dict, manifest: Path, section: str) -> set[str]:
-    """Collect normal or dev dependencies, including target-conditioned tables."""
+    """Collect a dependency kind, including target-conditioned tables."""
     package_root = manifest.parent
     owner = manifest_data.get("package", {}).get("name", str(manifest.relative_to(ROOT)))
+    local_workspace = manifest_data.get("workspace")
+    if local_workspace is None:
+        inherited_dependencies = workspace_dependencies
+        workspace_root = ROOT
+    else:
+        inherited_dependencies = local_workspace.get("dependencies", {})
+        workspace_root = package_root
 
     def resolve(table: dict, base: Path) -> set[str]:
         found = set()
@@ -86,7 +93,7 @@ def declarations(manifest_data: dict, manifest: Path, section: str) -> set[str]:
             declaration = raw
             dependency_base = base
             if isinstance(raw, dict) and raw.get("workspace") is True:
-                inherited = workspace_dependencies.get(dependency)
+                inherited = inherited_dependencies.get(dependency)
                 if not isinstance(inherited, (dict, str)):
                     errors.append(f"unresolved workspace dependency: {manifest.relative_to(ROOT)} {dependency}")
                     continue
@@ -95,7 +102,7 @@ def declarations(manifest_data: dict, manifest: Path, section: str) -> set[str]:
                     declaration = {**inherited, **overrides}
                 else:
                     declaration = inherited
-                dependency_base = ROOT
+                dependency_base = workspace_root
             package = local_package_name(dependency, declaration, dependency_base, owner)
             if package:
                 found.add(package)
@@ -122,6 +129,18 @@ for name in sorted(set(actual) & set(expected)):
     for dep in sorted(actual[name]):
         if dep not in actual:
             errors.append(f"dangling local dependency: {name} -> {dep}")
+# The detached CLI may consume public Root re-exports. Check the packages it
+# actually declares across release builds, build scripts, tests and targets.
+cli_manifest = ROOT / "cli/Cargo.toml"
+try:
+    cli_data = tomllib.loads(cli_manifest.read_text(encoding="utf-8"))
+except (OSError, tomllib.TOMLDecodeError) as error:
+    errors.append(f"cannot read CLI Cargo manifest: {error}")
+else:
+    for section in ("dependencies", "build-dependencies", "dev-dependencies"):
+        for package in sorted(declarations(cli_data, cli_manifest, section) - {"reliquary-memory"}):
+            errors.append(f"CLI dependency bypasses public Root: {section} -> {package}")
+
 visiting = set()
 visited = set()
 def visit(name: str) -> None:

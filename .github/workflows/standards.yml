@@ -56,7 +56,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: Lokee86/lexicon-arcana
-          ref: f09517262fdfad98fcede2ad93a947ccee8406ff
+          ref: ad764873258917043ca4dda3afc695d5d05d7e5e
           path: standards-tool-sources/lexicon-arcana
           token: ${{ secrets.STANDARDS_TOOLS_TOKEN || github.token }}
       - name: Build pinned documentation and policy tools
@@ -70,13 +70,11 @@ jobs:
           go build -o "$bin/pitlord.exe" ./cmd/pitlord
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Pop-Location
-          Push-Location ../standards-tool-sources/lexicon-arcana/lexicon
-          go build -o "$bin/lexicon.exe" ./cmd/lexicon
+          cargo build --release --locked --manifest-path ../standards-tool-sources/lexicon-arcana/lexicon-cli/Cargo.toml --target-dir target/standards-tools -j 1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Pop-Location
           cargo build --release --locked --manifest-path ../standards-tool-sources/lexicon-arcana/arcana/Cargo.toml --target-dir target/standards-tools -j 1
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Copy-Item target/standards-tools/release/arcana.exe "$bin/arcana.exe"
+          Copy-Item -Path target/standards-tools/release/lexicon.exe, target/standards-tools/release/arcana.exe -Destination $bin
       - name: Verify synchronized standards provenance
         run: python scripts/check_standards_snapshot.py
       - name: Check full documentation structure
