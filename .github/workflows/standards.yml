@@ -130,8 +130,12 @@ jobs:
 
   rust-and-consumers:
     runs-on: windows-latest
-    # Cold locked builds can reach source acceptance after the 60-minute mark.
     timeout-minutes: 90
+    env:
+      # Bound parallel compilation and omit Windows debug symbols from CI builds.
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     defaults:
       run:
         shell: pwsh
@@ -157,12 +161,12 @@ jobs:
       - name: Formatting
         run: cargo fmt --all --check
       - name: Offline workspace build
-        run: cargo check --workspace --locked --offline -j 1
+        run: cargo check --workspace --locked --offline
       - name: Offline workspace tests
-        run: cargo test --workspace --locked --offline -j 1 -- --test-threads=1
+        run: cargo test --workspace --locked --offline -- --test-threads=1
       - name: Offline CLI tests
-        run: cargo test --manifest-path cli/Cargo.toml --locked --offline -j 1
+        run: cargo test --manifest-path cli/Cargo.toml --locked --offline
       - name: Offline Root-only external consumer tests
-        run: cargo test --manifest-path tests/external-consumer/Cargo.toml --locked --offline -j 1 -- --test-threads=1
+        run: cargo test --manifest-path tests/external-consumer/Cargo.toml --locked --offline -- --test-threads=1
       - name: G4 fresh-process and CLI acceptance
-        run: .\scripts\run_g4_acceptance.ps1 -TargetDirectory $env:CARGO_TARGET_DIR
+        run: .\scripts\run_g4_acceptance.ps1 -TargetDirectory $env:CARGO_TARGET_DIR -BuildJobs $env:CARGO_BUILD_JOBS

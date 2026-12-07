@@ -1,4 +1,7 @@
-param([string] $TargetDirectory)
+param(
+    [string] $TargetDirectory,
+    [int] $BuildJobs = 1
+)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -55,16 +58,16 @@ function Normalize-Archive([object[]] $Items) {
 
 Push-Location $repo
 try {
-    Invoke-Cargo @('test', '-p', 'reliquary-runtime-gateway', '--locked', '--offline', '-j', '1', '--target-dir', $target, 'g4_t04_joined_vectors_context_retrieval_and_confirmed_use', '--', '--test-threads=1')
+    Invoke-Cargo @('test', '-p', 'reliquary-runtime-gateway', '--locked', '--offline', '-j', $BuildJobs, '--target-dir', $target, 'g4_t04_joined_vectors_context_retrieval_and_confirmed_use', '--', '--test-threads=1')
     $env:G4_EXPORT_DIR = "$exportDir-repeat"
-    Invoke-Cargo @('test', '-p', 'reliquary-runtime-gateway', '--locked', '--offline', '-j', '1', '--target-dir', $target, 'g4_t04_joined_vectors_context_retrieval_and_confirmed_use', '--', '--test-threads=1')
+    Invoke-Cargo @('test', '-p', 'reliquary-runtime-gateway', '--locked', '--offline', '-j', $BuildJobs, '--target-dir', $target, 'g4_t04_joined_vectors_context_retrieval_and_confirmed_use', '--', '--test-threads=1')
     $first = Get-Content -LiteralPath (Join-Path $exportDir 'witness.json') -Raw | ConvertFrom-Json
     $second = Get-Content -LiteralPath (Join-Path $env:G4_EXPORT_DIR 'witness.json') -Raw | ConvertFrom-Json
     if (($first.semantics | ConvertTo-Json -Depth 32 -Compress) -ne ($second.semantics | ConvertTo-Json -Depth 32 -Compress)) { throw 'Regenerated authored semantic witnesses are not deterministic.' }
     $env:G4_EXPORT_DIR = $exportDir
-    Invoke-Cargo @('build', '--manifest-path', 'cli/Cargo.toml', '--locked', '--offline', '-j', '1', '--target-dir', $target)
-    Invoke-Cargo @('build', '--manifest-path', 'tests/external-consumer/Cargo.toml', '--locked', '--offline', '-j', '1', '--target-dir', $target)
-    Invoke-Cargo @('test', '--manifest-path', 'tests/external-consumer/Cargo.toml', '--locked', '--offline', '-j', '1', '--target-dir', $target, '--', '--ignored', '--test-threads=1')
+    Invoke-Cargo @('build', '--manifest-path', 'cli/Cargo.toml', '--locked', '--offline', '-j', $BuildJobs, '--target-dir', $target)
+    Invoke-Cargo @('build', '--manifest-path', 'tests/external-consumer/Cargo.toml', '--locked', '--offline', '-j', $BuildJobs, '--target-dir', $target)
+    Invoke-Cargo @('test', '--manifest-path', 'tests/external-consumer/Cargo.toml', '--locked', '--offline', '-j', $BuildJobs, '--target-dir', $target, '--', '--ignored', '--test-threads=1')
 
     $cli = Join-Path $target 'debug\reliquary.exe'
     $consumer = Join-Path $target 'debug\reliquary-external-consumer-check.exe'
