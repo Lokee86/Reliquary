@@ -47,6 +47,7 @@ impl ConfiguredEmbeddingEndpoint {
                 "embedding credential is missing or has the wrong provider type",
             ))?;
         let client = reqwest::blocking::Client::builder()
+            .connect_timeout(REQUEST_TIMEOUT)
             .timeout(completion_limited.then_some(REQUEST_TIMEOUT))
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -300,9 +301,13 @@ fn read_response_bytes(
     response: reqwest::blocking::Response,
     limit: usize,
 ) -> Result<Vec<u8>, String> {
+    let take = u64::try_from(limit)
+        .ok()
+        .and_then(|limit| limit.checked_add(1))
+        .ok_or_else(|| "provider response read limit overflowed".to_owned())?;
     let mut bytes = Vec::new();
     response
-        .take((limit + 1) as u64)
+        .take(take)
         .read_to_end(&mut bytes)
         .map_err(|_| "provider response read failed".to_owned())?;
     Ok(bytes)
@@ -503,6 +508,7 @@ impl ConfiguredGeneralEndpoint {
         let api_key = secret.clone();
         let account_id = account_id.map(str::to_owned);
         let client = reqwest::blocking::Client::builder()
+            .connect_timeout(REQUEST_TIMEOUT)
             .timeout(completion_limited.then_some(REQUEST_TIMEOUT))
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -1156,6 +1162,7 @@ impl ConfiguredDecisionEndpoint {
         completion_limited: bool,
     ) -> Result<Self, DecisionEndpointError> {
         let client = reqwest::blocking::Client::builder()
+            .connect_timeout(REQUEST_TIMEOUT)
             .timeout(completion_limited.then_some(REQUEST_TIMEOUT))
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())

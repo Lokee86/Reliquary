@@ -63,6 +63,7 @@ impl GovernedService {
             &policy_path,
             &stage.join(SEALED_POLICY),
             self.profile(),
+            b"policy",
             &key,
         )?;
         policy_stage.close().map_err(io_error)?;
@@ -77,7 +78,7 @@ impl GovernedService {
         let context_key = if context_path.try_exists()? {
             storage::read_context_key(&context_path)?;
             let sealed = stage.join(SEALED_CONTEXT_KEY);
-            sealed_policy::seal(&context_path, &sealed, self.profile(), &key)?;
+            sealed_policy::seal(&context_path, &sealed, self.profile(), b"context-key", &key)?;
             extra_files.push(SEALED_CONTEXT_KEY);
             Some(hash_file(&sealed)?)
         } else {
@@ -177,7 +178,7 @@ fn restore(
         return Err(verification());
     }
     let policy_path = stage.join(POLICY);
-    sealed_policy::open(&encrypted, &policy_path, profile, &key)?;
+    sealed_policy::open(&encrypted, &policy_path, profile, b"policy", &key)?;
     let policy = open_policy(&policy_path, profile, manifest.revision)?;
     let (owners, owner_digest) =
         copy_and_verify_owners(backup, stage, &recovered, |owner, target, _| {
@@ -194,7 +195,7 @@ fn restore(
             return Err(verification());
         }
         let context_path = stage.join(storage::CONTEXT_KEY_FILE);
-        sealed_policy::open(&sealed, &context_path, profile, &key)?;
+        sealed_policy::open(&sealed, &context_path, profile, b"context-key", &key)?;
         storage::read_context_key(&context_path)?;
         extra_files.push(storage::CONTEXT_KEY_FILE);
     }
@@ -320,18 +321,44 @@ fn hash_file(path: &Path) -> Result<[u8; 32], ProductError> {
 }
 
 fn open_regular(path: &Path) -> Result<File, ProductError> {
-    if !path.symlink_metadata().map_err(io_error)?.is_file() {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path).map_err(io_error)?;
+    let metadata = file.metadata().map_err(io_error)?;
+    if !metadata.is_file() {
         return Err(verification());
     }
-    File::open(path).map_err(io_error)
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(verification());
+        }
+    }
+    Ok(file)
 }
 
 fn new_file(path: &Path) -> Result<File, ProductError> {
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(io_error)
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path).map_err(io_error)
 }
 
 pub(super) fn copy_file(from: &Path, to: &Path) -> Result<(), ProductError> {

@@ -76,12 +76,20 @@ fn decode(bytes: Option<Zeroizing<Vec<u8>>>) -> Result<Option<MasterKey>, Master
         .transpose()
 }
 
+pub(super) fn same(left: &MasterKey, right: &MasterKey) -> bool {
+    let mut diff = 0u8;
+    for (&a, &b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    std::hint::black_box(diff) == 0
+}
+
 /// The caller holds the configuration's write lock and has checked for absence.
 pub(super) fn store_new(path: &Path, key: &MasterKey) -> Result<MasterKey, MasterKeyError> {
     let account = account(path);
     write(&account, key)?;
     match load(path)? {
-        Some(stored) if *stored == **key => Ok(stored),
+        Some(stored) if same(&stored, key) => Ok(stored),
         _ => Err(MasterKeyError::WriteRejected),
     }
 }
@@ -181,13 +189,13 @@ impl ProfileWrappingKeyStore {
         key: &MasterKey,
     ) -> Result<(), MasterKeyError> {
         match Self::load(profile, generation)? {
-            Some(stored) if *stored == **key => return Ok(()),
+            Some(stored) if same(&stored, key) => return Ok(()),
             Some(_) => return Err(MasterKeyError::Changed),
             None => {}
         }
         os::write(Self::SERVICE, &Self::account(profile, generation), key)?;
         match Self::load(profile, generation)? {
-            Some(stored) if *stored == **key => Ok(()),
+            Some(stored) if same(&stored, key) => Ok(()),
             _ => Err(MasterKeyError::WriteRejected),
         }
     }
