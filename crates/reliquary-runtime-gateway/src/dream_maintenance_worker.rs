@@ -68,7 +68,13 @@ impl DreamMaintenanceLifecycle {
                 .worker
                 .lock()
                 .map_err(|_| GatewayError::RegistryPoisoned)?;
-            if worker.is_none() {
+            if worker
+                .as_ref()
+                .is_none_or(std::thread::JoinHandle::is_finished)
+            {
+                if let Some(dead) = worker.take() {
+                    let _ = dead.join();
+                }
                 let control = self.control.clone();
                 *worker = Some(
                     thread::Builder::new()

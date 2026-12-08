@@ -80,7 +80,7 @@ impl GovernanceIpcEndpoint {
         request: &Request,
     ) -> Result<Response> {
         let request = encode(request)?;
-        let runtime = runtime()?;
+        let runtime = client_runtime()?;
         runtime.block_on(async {
             let mut stream = timed(IO_TIMEOUT, async {
                 native::connect(&self.0)
@@ -161,6 +161,14 @@ impl GovernanceIpcConnection {
             }
         }))
     }
+}
+
+fn client_runtime() -> Result<Runtime> {
+    Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()
+        .map_err(|_| GovernanceIpcError::Unavailable)
 }
 
 fn runtime() -> Result<Runtime> {
