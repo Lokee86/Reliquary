@@ -109,7 +109,7 @@ Grouped Dream writes use publication IDs derived from the capture, source and pu
 
 ## Failure, recovery, and invariants
 
-Important guarantees are owner/file-kind matching, no cross-owner write, deterministic retry identity, typed replay, and all-or-rejected grouped publication where the operation defines a group. An interrupted or uncertain publication is reconciled from owner records and stable operation ids; callers must not infer success from a prepared value alone. Verified copy/reconciliation APIs preserve source owners and reopen the result before reporting verification.
+Important guarantees are owner/file-kind matching, no cross-owner write, deterministic retry identity, typed replay, and all-or-rejected grouped publication where the operation defines a group. An interrupted or uncertain publication is reconciled from owner records and stable operation ids; callers must not infer success from a prepared value alone. Verified copy/reconciliation APIs preserve source owners, hash sources via streaming I/O, sync parent directories on Unix publication boundaries (`maintenance_prune` and `archive_prune`), and reopen the result before reporting verification. Turn appends check branch ancestry structurally without rehydrating turn payloads, and fixed-pool Dream appends update the cached writer lease proof only after a successful commit.
 
 Cold replay validates Entity separation confirmations against the recording REL's publication prefix without opening the peer. Existing 2.1 files start with an empty confirmation history. An owner-session historical proof includes confirmations and withdrawals through their own cut and verifies that the cut includes the Memory, Perception and comparison-receipt state present at publication.
 

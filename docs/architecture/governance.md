@@ -86,6 +86,8 @@ The governing service accepts a signed one-use handoff from a configured host an
 
 The profile directory contains admitted REL copies and a private custody directory. The operator registers the owner ID in policy and stages a quiesced REL in custody. Enrollment installs a verified plain or passphrase-protected copy. Conversion installs a verified service-managed encrypted copy. Encrypted enrollment records the source witness and the wrapped data key before committing the file. A restart can finish enrollment when the staged ciphertext matches that witness. Service requests use the installed owner and current profile grants. Direct read access to a plain file depends on the filesystem. Running services hold an exclusive profile directory lease.
 
+Policy SQLite opens enforce `SQLITE_OPEN_NOFOLLOW`, `PRAGMA foreign_keys = ON`, and `trusted_schema = OFF`. Sealed backup artifacts apply distinct domain separation between policy and context-key payloads, bind final-chunk framing into AEAD AADs, enforce Unix `0o600`/`O_NOFOLLOW` and Windows reparse-point checks plus owner-only DACLs on private backup directories, and cap uncommitted separation reviews per session while preserving committed review idempotency. Local IPC clients run on a `current_thread` runtime with zeroized frame buffers and bounded Windows `ERROR_PIPE_BUSY` waits, and `CompanionOAuthLoopback` resets accepted sockets to blocking mode with zeroized header buffers.
+
 ## Related docs
 
 - [Gateway and host lifecycle](gateway.md)

@@ -59,11 +59,15 @@ def smoke(binary: Path, stage: Path, package_version: str) -> None:
     if not owner.is_file():
         raise RuntimeError("rel create reported success without creating the REL")
     json_object(run([str(binary), "rel", "info", str(owner)]), "rel info")
-    asyncio.run(smoke_mcp(binary, owner, version["version"]))
+    asyncio.run(smoke_mcp(binary, owner, version["version"], read_only=True))
+    asyncio.run(smoke_mcp(binary, owner, version["version"], read_only=False))
 
-async def smoke_mcp(binary: Path, owner: Path, version: str) -> None:
+async def smoke_mcp(binary: Path, owner: Path, version: str, *, read_only: bool) -> None:
+    args = [str(binary), "mcp", "--rel", str(owner)]
+    if read_only:
+        args.append("--read-only")
     child = await asyncio.create_subprocess_exec(
-        str(binary), "mcp", "--rel", str(owner), "--read-only",
+        *args,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
     )
 
@@ -99,8 +103,9 @@ async def smoke_mcp(binary: Path, owner: Path, version: str) -> None:
         await send("tools/list", 2, {})
         tools = (await receive(2)).get("tools", [])
         expected = {"memory_context_retrieval", "archive_read", "echo_read", "memory_read",
-                    "memory_traverse", "create_memory", "lookup_anchors",
-                    "pin_anchor", "modify_anchor", "delete_anchor"}
+                    "memory_traverse", "lookup_anchors"}
+        if not read_only:
+            expected |= {"create_memory", "pin_anchor", "modify_anchor", "delete_anchor"}
         if {tool.get("name") for tool in tools} != expected:
             raise RuntimeError("MCP tool list differs from the standalone contract")
     finally:

@@ -78,7 +78,7 @@ Copied-source preparation binds explicit retention to the verified completed use
 
 The key invariants are: no semantic output is treated as truth without validation; source evidence must match the owner’s accepted records; mutation is explicit and owner-local; bounded inputs are rejected before expensive reads or provider work where possible; and durable publication goes through a typed owner-session method. Recovery is performed by rereading/replaying owner state and retrying the same stable workflow identity, not by rewriting store files in Application.
 
-Audit discovery and draft preparation retain a content-free provider failure through Application. Observation draft failures identify synthesis, receptor generation, embedding or verification from the relevant stage. Gateway uses these facts when the existing scheduler defers a page. [Observation draft workflow](../../crates/reliquary-application/src/observation_drafts.rs)
+Audit discovery and draft preparation retain a content-free provider failure through Application. Observation draft failures identify synthesis, receptor generation, embedding or verification from the relevant stage. Gateway uses these facts when the existing scheduler defers a page. Memory Context investigations enforce bounded iteration, per-step lookup, and serialized prompt-size limits; agentic traversal bounds concurrent anchor evaluation with a fixed worker pool; rewrite closure expansion runs in linear BFS/worklist order; and fixed-pool Dream slot guards recover cleanly from poisoned mutexes. [Observation draft workflow](../../crates/reliquary-application/src/observation_drafts.rs)
 
 ## Code map and protecting tests
 

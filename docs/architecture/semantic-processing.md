@@ -47,7 +47,7 @@ Imported Memories receive historical Freshness from the accepted Archive turn wh
 
 ### Fixed-pool Dream
 
-Native imports and normal Dream capture up to 128 ready sources per owner. A live pass can start with one ready Memory. Each source nominates up to 12 eligible same-owner candidates, including one rare exact reference when applicable. A pair nominated in either direction has one evaluation. Classification and required verification share a local ceiling of eight calls in flight. The owner saves checked results in pages. Restart continues from the first missing step.
+Native imports and normal Dream capture up to 128 ready sources per owner. A live pass can start with one ready Memory. Each source nominates up to 12 eligible same-owner candidates, including one rare exact reference when applicable. A pair nominated in either direction has one evaluation. Classification and required verification share a local ceiling of eight calls in flight. Scoped worker pools in Dream frontier evaluation and Graph Leiden scan-and-merge join all spawned threads before propagating errors or panics and reuse cached candidate slices. The owner saves checked results in pages. Restart continues from the first missing step.
 
 The owner resolves supersession and duplicate lifecycle changes before publishing incidental links. It retains accepted graph history and checks current source authority, activity and revisions before committing each group. First cycles settle once through the existing REL Freshness or PHY admission path. [Implementation and recovery](../../crates/reliquary-application/src/dream_fixed_pool.rs) · [Specification](../planning/dream-fixed-pool-spec-2026-12-04.md)
 
