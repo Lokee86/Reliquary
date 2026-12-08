@@ -410,6 +410,36 @@ impl CapabilityRouter {
             }
         }
         if let Ok(mut state) = self.state.lock() {
+            // Preserve ownership debt accrued concurrently while self.state was unlocked.
+            let new_debt: Vec<_> = state.ownership_debt.difference(&debt).copied().collect();
+            for capability in new_debt {
+                next_debt.insert(capability);
+                if matches!(
+                    states.get(&capability),
+                    Some(
+                        HostCapabilityState::Ready
+                            | HostCapabilityState::ExecutionOnlyReady
+                            | HostCapabilityState::NativeOnly
+                    )
+                ) {
+                    states.insert(capability, HostCapabilityState::UnknownStatusHeld);
+                }
+            }
+            for &(capability, _) in &state.owned_operation_ids {
+                next_debt.insert(capability);
+                if !debt.contains(&capability)
+                    && matches!(
+                        states.get(&capability),
+                        Some(
+                            HostCapabilityState::Ready
+                                | HostCapabilityState::ExecutionOnlyReady
+                                | HostCapabilityState::NativeOnly
+                        )
+                    )
+                {
+                    states.insert(capability, HostCapabilityState::UnknownStatusHeld);
+                }
+            }
             state.contracts = contracts;
             state.states = states;
             state.ownership_debt = next_debt;

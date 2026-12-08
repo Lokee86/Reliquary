@@ -202,8 +202,11 @@ impl PerceptionLifecycle {
 
 impl Drop for PerceptionLifecycle {
     fn drop(&mut self) {
-        self.control.stopping.store(true, Ordering::Release);
-        self.control.wake.notify_all();
+        {
+            let _guard = self.control.admissions.lock();
+            self.control.stopping.store(true, Ordering::Release);
+            self.control.wake.notify_all();
+        }
         if let Ok(worker) = self.worker.get_mut()
             && let Some(worker) = worker.take()
         {
@@ -349,7 +352,10 @@ fn run(control: &Arc<Control>) {
                 });
             }
         }
-        if !progress && let Ok(admissions) = control.admissions.lock() {
+        if !progress
+            && let Ok(admissions) = control.admissions.lock()
+            && !control.stopping.load(Ordering::Acquire)
+        {
             let _guard = control.wake.wait_timeout(admissions, POLL_INTERVAL);
         }
     }

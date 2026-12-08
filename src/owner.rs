@@ -219,11 +219,18 @@ impl Rel {
     }
 
     fn open_unlocked(path: &Path, protection: PassphraseProtection) -> Result<Self, ProductError> {
+        Self::open_protected(path, Arc::new(protection))
+    }
+
+    pub(crate) fn open_protected(
+        path: &Path,
+        protection: Arc<PassphraseProtection>,
+    ) -> Result<Self, ProductError> {
         let session = RelSession::open_protected_path(path, protection.owner(), protection.key())?;
         Ok(Self {
             path: Arc::new(path.to_path_buf()),
             session: Arc::new(session),
-            protection: Some(Arc::new(protection)),
+            protection: Some(protection),
         })
     }
 

@@ -18,13 +18,12 @@ impl ConversationQueue {
                 error.to_string(),
             ))
         })?;
-        let existed = path.exists();
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .open(&path)?;
-        if !existed {
+        if file.metadata()?.len() == 0 {
             file.write_all(&owner_header(owner))?;
             file.sync_all()?;
             sync_dir(&dir)?;
