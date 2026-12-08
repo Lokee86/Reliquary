@@ -61,7 +61,7 @@ Each successful one-shot CLI invocation writes one JSON object to stdout. A fail
 - Operator workflows and recovery: [Operator workflow](docs/operator-workflow.md)
 - Contributor workflow: [Development workflow](docs/development/workflow.md)
 - Documentation navigation: [Documentation index](docs/INDEX.md)
-- Canonical architecture: [System](docs/architecture/system.md), [storage](docs/architecture/storage.md), [owner session](docs/architecture/owner-session.md), [application](docs/architecture/application.md), [semantic processing](docs/architecture/semantic-processing.md), [gateway](docs/architecture/gateway.md), [Switchboard](docs/architecture/switchboard.md)
+- Canonical architecture: [System](docs/architecture/system.md), [storage](docs/architecture/storage.md), [owner session](docs/architecture/owner-session.md), [application](docs/architecture/application.md), [semantic processing](docs/architecture/semantic-processing.md), [gateway](docs/architecture/gateway.md), [governance](docs/architecture/governance.md), [Switchboard](docs/architecture/switchboard.md)
 
 ## Benchmarks and case studies
 
@@ -80,7 +80,7 @@ On a real project archive of 55,724 turns, the full Memory toolkit answered **3/
 
 ## Limits
 
-The normal runtime supports current REL 2.1 and PHY 2.1 files. It does not read REL 2.0/FRS07 or provide the offline converter. Reliquary is an embedded library and local CLI, not a network service or daemon. Provider readiness checks are distinct from provider calls; only `config verify --online` sends synthetic probe requests. Search and display are inspection operations and do not assert that a host consumed a Memory.
+The normal runtime supports current REL 2.1 and PHY 2.1 files. It does not read REL 2.0/FRS07 or provide the offline converter. Reliquary is an embedded library and local CLI, not a network service; optional profile governance runs a local OS-authenticated IPC service (`reliquary governance <CONFIG> serve`). Provider readiness checks are distinct from provider calls; only `config verify --online` sends synthetic probe requests. Search and display are inspection operations and do not assert that a host consumed a Memory.
 
 ## License
 

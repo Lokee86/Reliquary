@@ -59,7 +59,7 @@ impl ServiceConfig {
         GovernedService::open(&self.policy, &self.directory, self.profile_id, key)
     }
 
-    fn google_client_secret(&self) -> Result<Option<String>, ProductError> {
+    fn google_client_secret(&self) -> Result<Option<Zeroizing<String>>, ProductError> {
         Ok(self
             .google_client_secret_file
             .as_ref()
@@ -67,7 +67,7 @@ impl ServiceConfig {
             .transpose()?
             .map(|mut secret| {
                 secret.truncate(secret.trim_end().len());
-                secret
+                Zeroizing::new(secret)
             }))
     }
 
@@ -85,7 +85,7 @@ impl ServiceConfig {
             service.mount_phylactery(*owner, path)?;
         }
         let mut daemon = GovernedDaemon::new(service);
-        let client_secret = self.google_client_secret()?;
+        let client_secret = self.google_client_secret()?.map(|secret| (*secret).clone());
         if let Some(client_id) = self.google_client_id {
             daemon = daemon.with_google_oauth(client_id, client_secret)?;
         }
@@ -128,7 +128,9 @@ pub(super) fn run(args: &[String]) -> Result<Value, ProductError> {
                 target,
                 phy,
                 client_id,
-                config.google_client_secret()?,
+                config
+                    .google_client_secret()?
+                    .map(|secret| (*secret).clone()),
                 open_login,
             )?;
             Ok(json!({"ok":true,"profile_id":config.profile_id}))

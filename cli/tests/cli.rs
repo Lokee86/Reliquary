@@ -800,3 +800,39 @@ fn temporal_archive_flags_are_rejected_for_non_hybrid_mode_before_open() {
             .contains("--scope archive requires --mode hybrid")
     );
 }
+
+#[test]
+fn option_values_starting_with_dash_and_json_literal_are_preserved() {
+    let temp = Temp::new("dash-values");
+    let path = temp.path("project.rel");
+    let path = path.to_str().unwrap();
+    assert!(command(&["rel", "create", path]).status.success());
+
+    let added = command(&[
+        "rel",
+        "memory",
+        "add",
+        path,
+        "--title",
+        "-10 degree threshold",
+        "--content",
+        "--json",
+        "--category",
+        "project",
+        "--type",
+        "fact",
+    ]);
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let added: Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(added["memory"]["title"], "-10 degree threshold");
+    assert_eq!(added["memory"]["content"], "--json");
+
+    let bad_reclaim = command(&["rel", "reclaim", "--bad", path]);
+    assert!(!bad_reclaim.status.success());
+    let err: Value = serde_json::from_slice(&bad_reclaim.stderr).unwrap();
+    assert_eq!(err["error"]["kind"], "invalid_input");
+}

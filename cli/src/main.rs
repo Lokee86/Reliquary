@@ -115,15 +115,48 @@ fn main() -> ExitCode {
     }
 }
 
+fn strip_json_flag(args: Vec<String>) -> Result<Vec<String>, ProductError> {
+    let mut cleaned = Vec::with_capacity(args.len());
+    let mut seen_json = false;
+    let mut iter = args.into_iter().peekable();
+    while let Some(arg) = iter.next() {
+        if arg == "--json" {
+            if seen_json {
+                return Err(invalid("duplicate CLI option: --json"));
+            }
+            seen_json = true;
+            continue;
+        }
+        let takes_value = arg.starts_with("--")
+            && !matches!(
+                arg.as_str(),
+                "--apply"
+                    | "--dry-run"
+                    | "--online"
+                    | "--process"
+                    | "--stdin"
+                    | "--live-status"
+                    | "--read-only"
+                    | "--passphrase"
+                    | "--unlock"
+                    | "--plain"
+                    | "--version"
+                    | "--help"
+            );
+        cleaned.push(arg);
+        if takes_value && let Some(value) = iter.next() {
+            cleaned.push(value);
+        }
+    }
+    Ok(cleaned)
+}
+
 fn run_cli(
-    mut args: Vec<String>,
+    args: Vec<String>,
     input: impl BufRead,
     mut output: impl Write,
 ) -> Result<bool, ProductError> {
-    if args.iter().filter(|arg| *arg == "--json").count() > 1 {
-        return Err(invalid("duplicate CLI option: --json"));
-    }
-    args.retain(|arg| arg != "--json");
+    let mut args = strip_json_flag(args)?;
     if args.first().is_some_and(|arg| arg == "--config") {
         if args.len() < 3 || args[1].starts_with('-') || args[2].starts_with('-') {
             return Err(invalid("expected --config <FILE> followed by a command"));

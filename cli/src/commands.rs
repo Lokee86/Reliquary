@@ -101,9 +101,10 @@ pub(super) fn history(args: &[String]) -> Result<Value, reliquary_memory::Produc
         );
     }
     if args.first().map(String::as_str) == Some("proof") {
-        if args.len() != 2 {
+        if args.len() < 2 {
             return Err(invalid("history proof requires PATH"));
         }
+        validate_options(args, 2, &[])?;
         return Ok(
             json!({"operation":"history_proof","proof":rel_file::read(&args[1], |owner| owner.current_historical_proof())?}),
         );
@@ -254,9 +255,10 @@ pub(super) fn repair(args: &[String]) -> Result<Value, reliquary_memory::Product
     )
 }
 pub(super) fn reclaim(args: &[String]) -> Result<Value, reliquary_memory::ProductError> {
-    if args.len() != 2 {
+    if args.len() < 2 {
         return Err(invalid("reclaim requires SOURCE DESTINATION"));
     }
+    validate_options(args, 2, &[])?;
     let plan = VerifiedCopyPlan::prepare(&args[0])?;
     let report = reclaim_storage_copy(&plan, &args[0], &args[1])?;
     Ok(
@@ -264,8 +266,9 @@ pub(super) fn reclaim(args: &[String]) -> Result<Value, reliquary_memory::Produc
     )
 }
 pub(super) fn reconcile(args: &[String]) -> Result<Value, reliquary_memory::ProductError> {
-    if args.len() != 3 {
+    if args.len() < 3 {
         return Err(invalid("reconcile requires LEFT RIGHT DESTINATION"));
     }
+    validate_options(args, 3, &[])?;
     Ok(json!({"operation":"reconcile","report":reconcile_rel(&args[0], &args[1], &args[2])?}))
 }

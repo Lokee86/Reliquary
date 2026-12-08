@@ -100,8 +100,20 @@ fn route_report(route: ModelRoute) -> Value {
     }
 }
 
-fn redacted_url(url: &str) -> &str {
-    url.split_once('?').map_or(url, |(base, _)| base)
+fn redacted_url(url: &str) -> String {
+    let without_query = url.split_once(['?', '#']).map_or(url, |(base, _)| base);
+    let Some((scheme, rest)) = without_query.split_once("://") else {
+        return without_query.to_owned();
+    };
+    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if path.is_empty() {
+        format!("{scheme}://{host}")
+    } else {
+        format!("{scheme}://{host}/{path}")
+    }
 }
 
 fn credential(args: &[String], input: impl Read) -> Result<Value, ProductError> {

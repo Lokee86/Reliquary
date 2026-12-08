@@ -64,7 +64,10 @@ pub(super) fn validate_options(
         ) {
             index += 1;
         } else {
-            if index + 1 >= args.len() || args[index + 1].starts_with('-') {
+            let Some(next) = args.get(index + 1) else {
+                return Err(invalid(format!("missing value for {flag}")));
+            };
+            if options.iter().any(|(name, _)| *name == next.as_str()) {
                 return Err(invalid(format!("missing value for {flag}")));
             }
             index += 2;

@@ -38,11 +38,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), ProductError> {
     let backend = open(args, read_only)?;
     let stopped = Arc::new(AtomicBool::new(false));
     let server = Server {
-        state: Arc::new(Mutex::new(State {
-            backend,
-            read_only,
-            packages: tools::Packages::default(),
-        })),
+        backend: Arc::new(backend),
+        read_only,
+        packages: Arc::new(std::sync::Mutex::new(tools::Packages::default())),
         stopped: Arc::clone(&stopped),
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -86,12 +84,12 @@ fn open(args: &[String], read_only: bool) -> Result<Backend, ProductError> {
                 ));
             }
             let (client, target) = governance_command::target(Path::new(config_path), rel, scope)?;
-            Ok(Backend::Governed(Governed {
+            Ok(Backend::Governed(Mutex::new(Governed {
                 client,
                 target,
                 session: None,
                 sign_in: None,
-            }))
+            })))
         }
         (None, None) => {
             let access = if read_only {
@@ -113,14 +111,10 @@ fn open(args: &[String], read_only: bool) -> Result<Backend, ProductError> {
 }
 
 struct Server {
-    state: Arc<Mutex<State>>,
-    stopped: Arc<AtomicBool>,
-}
-
-struct State {
-    backend: Backend,
+    backend: Arc<Backend>,
     read_only: bool,
-    packages: tools::Packages,
+    packages: Arc<std::sync::Mutex<tools::Packages>>,
+    stopped: Arc<AtomicBool>,
 }
 
 impl ServerHandler for Server {
@@ -137,7 +131,9 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(tools::definitions()))
+        Ok(ListToolsResult::with_all_items(tools::definitions(
+            self.read_only,
+        )))
     }
 
     async fn call_tool(
@@ -145,30 +141,64 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
-        let mut state = Arc::clone(&self.state).lock_owned().await;
+        let backend = Arc::clone(&self.backend);
+        let packages = Arc::clone(&self.packages);
+        let read_only = self.read_only;
         let stopped = Arc::clone(&self.stopped);
         let cancelled = context.ct;
-        let result = tokio::task::spawn_blocking(move || {
-            let continue_work = || !cancelled.is_cancelled() && !stopped.load(Ordering::Acquire);
-            if !continue_work() {
+        let result = async move {
+            let continue_now = !cancelled.is_cancelled() && !stopped.load(Ordering::Acquire);
+            if !continue_now {
                 return Err(unavailable("MCP call was interrupted"));
             }
-            let operation = tools::operation(request, &state.packages)?;
-            if state.read_only && operation.is_write() {
+            let operation = {
+                let guard = packages
+                    .lock()
+                    .map_err(|_| unavailable("MCP package cache is unavailable"))?;
+                tools::operation(request, &guard)?
+            };
+            if read_only && operation.is_write() {
                 return Err(ProductError::new(
                     ProductErrorKind::Unauthorized,
                     "MCP is mounted read-only",
                 ));
             }
             let context = matches!(operation, StandaloneOperation::Context { .. });
-            let reply = state.backend.call(operation, continue_work)?;
-            if context {
-                state.packages.retain(&reply);
+            let reply = match &*backend {
+                Backend::Plain { .. } => {
+                    let backend = Arc::clone(&backend);
+                    tokio::task::spawn_blocking(move || {
+                        let continue_work =
+                            || !cancelled.is_cancelled() && !stopped.load(Ordering::Acquire);
+                        let Backend::Plain { host, runtime } = &*backend else {
+                            unreachable!();
+                        };
+                        host.instance.standalone_operation(
+                            host.rel,
+                            host.phy.map(ActivePhyRecall::new),
+                            RelDependencyScope::All,
+                            runtime.as_ref(),
+                            operation,
+                            continue_work,
+                        )
+                    })
+                    .await
+                    .map_err(|_| unavailable("MCP tool execution failed"))??
+                }
+                Backend::Governed(governed) => {
+                    let mut guard = governed.lock().await;
+                    if cancelled.is_cancelled() || stopped.load(Ordering::Acquire) {
+                        return Err(unavailable("MCP call was interrupted"));
+                    }
+                    guard.call(operation)?
+                }
+            };
+            if context && let Ok(mut guard) = packages.lock() {
+                guard.retain(&reply);
             }
             Ok(reply)
-        })
-        .await
-        .map_err(|_| ErrorData::internal_error("MCP tool execution failed", None))?;
+        }
+        .await;
         Ok(match result {
             Ok(value) => CallToolResult::structured(value),
             Err(error) => CallToolResult::structured_error(json!({"error": error_json(&error)})),
@@ -182,27 +212,7 @@ enum Backend {
         host: LocalHost,
         runtime: Option<ConfiguredRuntime>,
     },
-    Governed(Governed),
-}
-
-impl Backend {
-    fn call(
-        &mut self,
-        operation: StandaloneOperation,
-        continue_work: impl Fn() -> bool,
-    ) -> Result<Value, ProductError> {
-        match self {
-            Self::Plain { host, runtime } => host.instance.standalone_operation(
-                host.rel,
-                host.phy.map(ActivePhyRecall::new),
-                RelDependencyScope::All,
-                runtime.as_ref(),
-                operation,
-                continue_work,
-            ),
-            Self::Governed(governed) => governed.call(operation),
-        }
-    }
+    Governed(Mutex<Governed>),
 }
 
 struct Governed {
@@ -270,7 +280,11 @@ fn unavailable(message: &str) -> ProductError {
 }
 
 fn open_browser(url: &str) -> Result<(), ProductError> {
-    if !url.starts_with("https://") || url.chars().any(char::is_control) {
+    if !url.starts_with("https://")
+        || url
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace() || ch == '"')
+    {
         return Err(unavailable(
             "The service did not return a usable sign-in URL",
         ));

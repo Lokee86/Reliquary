@@ -362,4 +362,40 @@ fn plain_stdio_mcp_supports_exact_reads_owner_scope_durable_saves_and_pin_revisi
         "{private_exact}"
     );
     restarted.finish();
+
+    // Read-only MCP must hide write tools from tools/list.
+    let mut ro_child = Command::new(env!("CARGO_BIN_EXE_reliquary"))
+        .args(["mcp", "--rel", primary_path, "--read-only"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ro = Mcp {
+        input: ro_child.stdin.take(),
+        output: BufReader::new(ro_child.stdout.take().unwrap()),
+        child: ro_child,
+        next_id: 1,
+    };
+    ro.initialize();
+    let ro_tools: Vec<String> = ro.tools()["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(ro_tools.contains(&"memory_context_retrieval".to_owned()));
+    assert!(ro_tools.contains(&"lookup_anchors".to_owned()));
+    for write_tool in [
+        "create_memory",
+        "pin_anchor",
+        "modify_anchor",
+        "delete_anchor",
+    ] {
+        assert!(
+            !ro_tools.contains(&write_tool.to_owned()),
+            "read-only MCP unexpectedly advertised {write_tool}"
+        );
+    }
+    ro.finish();
 }

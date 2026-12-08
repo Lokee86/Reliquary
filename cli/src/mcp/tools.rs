@@ -7,7 +7,10 @@ use reliquary_memory::{
 use rmcp::model::{CallToolRequestParams, Tool};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::Arc,
+};
 
 const MAX_PACKAGES: usize = 50;
 
@@ -44,7 +47,11 @@ impl Packages {
     fn previous(&self, ids: &[String]) -> (Vec<ContextSourceReference>, usize) {
         let mut references = Vec::new();
         let mut unavailable = 0;
+        let mut seen = BTreeSet::new();
         for requested in ids {
+            if !seen.insert(requested.as_str()) {
+                continue;
+            }
             let Some((_, sources)) = self.0.iter().find(|(id, _)| id == requested) else {
                 unavailable += 1;
                 continue;
@@ -163,7 +170,11 @@ pub(super) fn operation(
         "tool": request.name,
         "arguments": request.arguments.unwrap_or_default(),
     }))
-    .map_err(|_| invalid("Unknown tool or invalid tool arguments. Use the tools/list schema."))?;
+    .map_err(|error| {
+        invalid(format!(
+            "Unknown tool or invalid tool arguments ({error}). Use the tools/list schema."
+        ))
+    })?;
     Ok(match call {
         Call::MemoryContextRetrieval(Context {
             question,
@@ -254,7 +265,7 @@ pub(super) fn operation(
     })
 }
 
-pub(super) fn definitions() -> Vec<Tool> {
+pub(super) fn definitions(read_only: bool) -> Vec<Tool> {
     let text = json!({"type":"string","minLength":1});
     let scope = json!({"type":"string","enum":["rel","phy"]});
     let priority = json!({"type":"string","enum":["low","normal","high"]});
@@ -268,7 +279,7 @@ pub(super) fn definitions() -> Vec<Tool> {
             &["reference"],
         )
     };
-    vec![
+    let mut tools = vec![
         tool(
             "memory_context_retrieval",
             "Ask Reliquary about earlier work. Returns sourced claims, evidence references and gaps.",
@@ -293,45 +304,50 @@ pub(super) fn definitions() -> Vec<Tool> {
             "Explore eligible graph neighbors from a known exact Memory.",
         ),
         tool(
-            "create_memory",
-            "Save explicit text when the user asks you to remember it. Reuse the request ID on retry.",
-            json!({"scope":scope,"request_id":{"type":"string","minLength":1,"maxLength":256},
-                "title":text,"content":text,"category":text,"type":text}),
-            &[
-                "scope",
-                "request_id",
-                "title",
-                "content",
-                "category",
-                "type",
-            ],
-        ),
-        tool(
             "lookup_anchors",
             "Find saved Pins in the selected REL or PHY.",
             json!({"scope":scope,"query":{"type":"string","maxLength":2500}}),
             &["scope"],
         ),
-        tool(
-            "pin_anchor",
-            "Save a standing instruction when the user asks to pin it.",
-            json!({"scope":scope,"text":text,"priority":priority}),
-            &["scope", "text"],
-        ),
-        tool(
-            "modify_anchor",
-            "Edit a current Pin. For a clear reaffirmation or softening, use a priority-only adjustment.",
-            json!({"scope":scope,"id":id,"revision":revision,"text":text,"priority":priority,
-                "adjust_priority":{"type":"string","enum":["reaffirm","soften"]}}),
-            &["scope", "id", "revision"],
-        ),
-        tool(
-            "delete_anchor",
-            "Remove the specified current Pin when the user asks.",
-            json!({"scope":scope,"id":id,"revision":revision}),
-            &["scope", "id", "revision"],
-        ),
-    ]
+    ];
+    if !read_only {
+        tools.extend([
+            tool(
+                "create_memory",
+                "Save explicit text when the user asks you to remember it. Reuse the request ID on retry.",
+                json!({"scope":scope,"request_id":{"type":"string","minLength":1,"maxLength":256},
+                    "title":text,"content":text,"category":text,"type":text}),
+                &[
+                    "scope",
+                    "request_id",
+                    "title",
+                    "content",
+                    "category",
+                    "type",
+                ],
+            ),
+            tool(
+                "pin_anchor",
+                "Save a standing instruction when the user asks to pin it.",
+                json!({"scope":scope,"text":text,"priority":priority}),
+                &["scope", "text"],
+            ),
+            tool(
+                "modify_anchor",
+                "Edit a current Pin. For a clear reaffirmation or softening, use a priority-only adjustment.",
+                json!({"scope":scope,"id":id,"revision":revision,"text":text,"priority":priority,
+                    "adjust_priority":{"type":"string","enum":["reaffirm","soften"]}}),
+                &["scope", "id", "revision"],
+            ),
+            tool(
+                "delete_anchor",
+                "Remove the specified current Pin when the user asks.",
+                json!({"scope":scope,"id":id,"revision":revision}),
+                &["scope", "id", "revision"],
+            ),
+        ]);
+    }
+    tools
 }
 
 fn tool(
