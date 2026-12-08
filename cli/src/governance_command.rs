@@ -298,5 +298,5 @@ fn open_login(url: &str) {
 }
 
 fn recovery_secret(prompt: &str) -> Result<Zeroizing<String>, ProductError> {
-    Ok(Zeroizing::new(rpassword::prompt_password(prompt)?))
+    Ok(crate::rel_file::prompt_secret(prompt)?)
 }

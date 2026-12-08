@@ -1,7 +1,10 @@
 //! Owner-local passphrase interaction for normal REL commands.
 
 use reliquary_memory::{Gateway, OwnerId, OwnerKind, ProductError, ProductErrorKind, Rel, RelRead};
-use std::{io::BufRead, path::Path};
+use std::{
+    io::{self, BufRead, IsTerminal, Write},
+    path::Path,
+};
 use zeroize::Zeroizing;
 
 pub(crate) fn has_passphrase(path: &Path) -> bool {
@@ -9,10 +12,23 @@ pub(crate) fn has_passphrase(path: &Path) -> bool {
         .is_ok_and(|info| info.is_some_and(|header| header.is_passphrase_protected()))
 }
 
+pub(crate) fn prompt_secret(prompt: &str) -> io::Result<Zeroizing<String>> {
+    if !io::stdin().is_terminal() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "interactive secret prompt requires a terminal",
+        ));
+    }
+    // Keep interactive prompts off stdout so JSON output and MCP stdio framing stay intact.
+    let mut stderr = io::stderr().lock();
+    stderr.write_all(prompt.as_bytes())?;
+    stderr.flush()?;
+    drop(stderr);
+    rpassword::read_password().map(Zeroizing::new)
+}
+
 pub(crate) fn prompt() -> Result<Zeroizing<String>, ProductError> {
-    Ok(Zeroizing::new(rpassword::prompt_password(
-        "REL passphrase: ",
-    )?))
+    Ok(prompt_secret("REL passphrase: ")?)
 }
 
 pub(crate) fn passphrase(
@@ -33,7 +49,7 @@ pub(crate) fn passphrase(
     }
     let secret = prompt()?;
     if confirm {
-        let repeated = Zeroizing::new(rpassword::prompt_password("Confirm REL passphrase: ")?);
+        let repeated = prompt_secret("Confirm REL passphrase: ")?;
         if *secret != *repeated {
             return Err(super::invalid("REL passphrase confirmation did not match"));
         }

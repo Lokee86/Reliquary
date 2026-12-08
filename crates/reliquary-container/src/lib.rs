@@ -1015,13 +1015,30 @@ impl Container {
                 let object = frame.object();
                 let prefix = &mut prefix[..object.length.min(REPLAY_PREFIX_BYTES as u64) as usize];
                 frame.read_exact(prefix)?;
-                if version_clock::needs_full_payload(prefix) {
-                    bytes.clear();
-                    bytes.extend_from_slice(prefix);
-                    frame.read_to_end(&mut bytes)?;
-                    clock.observe_frame(&bytes)?;
-                } else {
-                    clock.observe_frame(prefix)?;
+                match version_clock::clock_read(prefix) {
+                    version_clock::ClockRead::PrefixOnly => {
+                        clock.observe_frame(prefix)?;
+                    }
+                    version_clock::ClockRead::ExtendedPrefix(limit) => {
+                        bytes.clear();
+                        bytes.extend_from_slice(prefix);
+                        let target = object.length.min(limit as u64) as usize;
+                        if target > bytes.len() {
+                            let start = bytes.len();
+                            bytes.resize(target, 0);
+                            frame.read_exact(&mut bytes[start..])?;
+                        }
+                        clock.observe_frame(&bytes)?;
+                    }
+                    version_clock::ClockRead::FullBounded(limit) => {
+                        if object.length > limit as u64 {
+                            return Err(ContainerError::InvalidVersionRecord);
+                        }
+                        bytes.clear();
+                        bytes.extend_from_slice(prefix);
+                        frame.read_to_end(&mut bytes)?;
+                        clock.observe_frame(&bytes)?;
+                    }
                 }
                 directory.record(object, prefix);
                 Ok(())
@@ -2329,5 +2346,35 @@ mod tests {
                 "alias did not reopen after release"
             );
         }
+    }
+
+    #[test]
+    fn grouped_clock_rejects_unbounded_insomnia_count_and_oversized_external_frame() {
+        let d = Dir::new();
+        let oversized_count = d.0.join("insomnia-huge-count.rel");
+        let mut writer = Container::create(&oversized_count, rel(), [9; 16]).unwrap();
+        let mut group = vec![0; 84];
+        group[..8].copy_from_slice(b"RELINSC7");
+        group[64..72].copy_from_slice(&1u64.to_le_bytes());
+        group[72..76].copy_from_slice(&u32::MAX.to_le_bytes());
+        writer.append(&group).unwrap();
+        writer.sync().unwrap();
+        drop(writer);
+        assert!(matches!(
+            Container::open_read_only(&oversized_count),
+            Err(ContainerError::InvalidVersionRecord)
+        ));
+
+        let oversized_external = d.0.join("external-oversized.rel");
+        let mut writer = Container::create(&oversized_external, rel(), [10; 16]).unwrap();
+        let mut external = vec![0; grouped_clock::MAX_EXTERNAL_FRAME_BYTES + 1];
+        external[..8].copy_from_slice(b"RELXMEM2");
+        writer.append(&external).unwrap();
+        writer.sync().unwrap();
+        drop(writer);
+        assert!(matches!(
+            Container::open_read_only(&oversized_external),
+            Err(ContainerError::InvalidVersionRecord)
+        ));
     }
 }

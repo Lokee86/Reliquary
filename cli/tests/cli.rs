@@ -196,6 +196,21 @@ fn rel_memory_inspection_matches_the_created_revision_and_is_read_only() {
         verified["owner"]["owner_id"],
         locked["protection"]["owner_id"]
     );
+
+    // Non-terminal secret prompts must fail cleanly without touching stdout (preserving JSON/MCP framing).
+    let prompted = Command::new(env!("CARGO_BIN_EXE_reliquary"))
+        .args(["rel", "verify", encrypted])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!prompted.status.success());
+    assert!(
+        prompted.stdout.is_empty(),
+        "unexpected stdout bytes during non-terminal passphrase prompt: {:?}",
+        String::from_utf8_lossy(&prompted.stdout)
+    );
+    let err: Value = serde_json::from_slice(&prompted.stderr).unwrap();
+    assert!(err["error"]["message"].as_str().is_some());
 }
 
 #[test]

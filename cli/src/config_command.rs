@@ -163,7 +163,8 @@ pub(crate) fn read_key(stdin: bool, input: impl Read) -> Result<SecretString, Pr
         }
         SecretString::new(key.trim_end_matches(['\r', '\n']))
     } else {
-        SecretString::new(rpassword::prompt_password("API key: ").map_err(read_error)?)
+        let key = crate::rel_file::prompt_secret("API key: ").map_err(read_error)?;
+        SecretString::new(key.as_str())
     };
     key.map_err(|error| invalid(error.to_string()))
 }
