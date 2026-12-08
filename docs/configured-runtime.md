@@ -132,6 +132,8 @@ For a standalone Memory Retrieval Decision route backed by OpenRouter Jev, Switc
 
 A standalone evaluation host can use `configured_runtime_without_completion_limits` to bind the local configuration with provider transport deadlines and the General completion response-size cap disabled. Explicit caller limits and validation of typed embedding and decision responses still apply.
 
+Switchboard's configured General endpoint can report provider token counts to an observer on an individual text or required-tool completion. The observer receives one receipt per provider request, including continuation turns and failed requests. Separate requests made inside a tool callback retain their own accounting. Receipts distinguish provider-reported input and output counts from missing usage and include the HTTP status on provider rejection.
+
 ## Security and persisted state
 
 Credential values are encrypted in the config and redacted from readiness/inventory reports. The master key is held by the OS credential service, not a sibling plaintext file. The service record is keyed by config path. A legacy companion `<config-stem>.master-key.json` may be imported only by the guarded migration path: Switchboard authenticates existing ciphertext, imports and rereads the key, authenticates again, and deletes the companion only after successful verification. Failed migration keeps the companion for retry and returns an error. The CVCFG file and ciphertext are not rewritten by this key migration.
