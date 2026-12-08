@@ -26,6 +26,15 @@ pub(super) struct ReplayDirectory {
     entries: Vec<ReplayEntry>,
 }
 
+impl Drop for ReplayDirectory {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        for entry in &mut self.entries {
+            entry.prefix.zeroize();
+        }
+    }
+}
+
 impl ReplayDirectory {
     pub(super) fn new(extent: u64, complete: bool) -> Self {
         Self {

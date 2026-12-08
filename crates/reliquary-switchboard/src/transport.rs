@@ -268,6 +268,7 @@ fn decode_embedding_response(
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
+const MAX_UNLIMITED_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) fn validated_http_url(value: &str) -> Result<reqwest::Url, &'static str> {
     let url = reqwest::Url::parse(value).map_err(|_| "route URL is invalid")?;
@@ -672,11 +673,13 @@ impl ConfiguredGeneralEndpoint {
         if self.completion_limited {
             response_bytes(response).map_err(GeneralEndpointError::Failure)
         } else {
-            let mut response = response;
-            let mut bytes = Vec::new();
-            response.read_to_end(&mut bytes).map_err(|_| {
-                GeneralEndpointError::Failure("provider response read failed".into())
-            })?;
+            let bytes = read_response_bytes(response, MAX_UNLIMITED_RESPONSE_BYTES)
+                .map_err(GeneralEndpointError::Failure)?;
+            if bytes.len() > MAX_UNLIMITED_RESPONSE_BYTES {
+                return Err(GeneralEndpointError::Failure(
+                    "provider response exceeded the 64 MiB safety ceiling".into(),
+                ));
+            }
             Ok(bytes)
         }
     }

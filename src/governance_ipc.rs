@@ -20,6 +20,7 @@ use reliquary_governance::ProfileId;
 use serde::{Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::runtime::{Builder, Runtime};
+use zeroize::Zeroizing;
 
 const MAX_FRAME: usize = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -186,8 +187,8 @@ async fn timed<T>(timeout: Duration, operation: impl Future<Output = Result<T>>)
         .map_err(|_| GovernanceIpcError::Connection)?
 }
 
-fn encode(value: &impl Serialize) -> Result<Vec<u8>> {
-    let bytes = serde_json::to_vec(value).map_err(|_| GovernanceIpcError::Payload)?;
+fn encode(value: &impl Serialize) -> Result<Zeroizing<Vec<u8>>> {
+    let bytes = Zeroizing::new(serde_json::to_vec(value).map_err(|_| GovernanceIpcError::Payload)?);
     frame_size(bytes.len())?;
     Ok(bytes)
 }
@@ -216,7 +217,7 @@ async fn read_frame<T: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) 
         .await
         .map_err(|_| GovernanceIpcError::Connection)? as usize;
     frame_size(size)?;
-    let mut bytes = vec![0; size];
+    let mut bytes = Zeroizing::new(vec![0; size]);
     stream
         .read_exact(&mut bytes)
         .await
