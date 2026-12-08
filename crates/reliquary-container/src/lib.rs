@@ -366,14 +366,7 @@ pub struct PhysicalCursor<'a> {
     done: bool,
     select: Option<fn(&[u8]) -> bool>,
     directory: &'a [ReplayEntry],
-    prefix: [u8; REPLAY_PREFIX_BYTES],
-}
-
-impl Drop for PhysicalCursor<'_> {
-    fn drop(&mut self) {
-        use zeroize::Zeroize;
-        self.prefix.zeroize();
-    }
+    prefix: zeroize::Zeroizing<[u8; REPLAY_PREFIX_BYTES]>,
 }
 
 pub struct FramePayloadReader<'a> {
@@ -1199,7 +1192,7 @@ impl Container {
             done: false,
             select: None,
             directory: &[],
-            prefix: [0; REPLAY_PREFIX_BYTES],
+            prefix: zeroize::Zeroizing::new([0; REPLAY_PREFIX_BYTES]),
         })
     }
 

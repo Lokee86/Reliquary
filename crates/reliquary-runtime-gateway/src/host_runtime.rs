@@ -312,7 +312,7 @@ fn require_executable(capability: RuntimeCapability) -> Result<(), GatewayError>
 fn require_host_contract(
     router: &CapabilityRouter,
     capability: RuntimeCapability,
-    gateway_binding: usize,
+    gateway_binding: u64,
 ) -> Result<(), GatewayError> {
     ensure_host_router(router, gateway_binding)?;
     let contract_ready = router
@@ -326,10 +326,7 @@ fn require_host_contract(
     }
 }
 
-fn ensure_host_router(
-    router: &CapabilityRouter,
-    gateway_binding: usize,
-) -> Result<(), GatewayError> {
+fn ensure_host_router(router: &CapabilityRouter, gateway_binding: u64) -> Result<(), GatewayError> {
     if router.belongs_to(gateway_binding) {
         Ok(())
     } else {

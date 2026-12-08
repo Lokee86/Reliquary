@@ -45,8 +45,8 @@ impl PartialEq for RelMount {
 impl Eq for RelMount {}
 
 impl Instance {
-    pub(crate) fn gateway_binding(&self) -> usize {
-        Arc::as_ptr(&self.owners) as usize
+    pub(crate) fn gateway_binding(&self) -> u64 {
+        self.gateway_id
     }
 
     pub fn principal(&self) -> &str {

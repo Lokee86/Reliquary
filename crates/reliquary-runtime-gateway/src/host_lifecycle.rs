@@ -235,13 +235,13 @@ struct State {
 /// and never restores authority while prior host work has unknown ownership.
 pub struct CapabilityRouter {
     adapter: Arc<dyn TrustedHostAdapter>,
-    gateway_binding: usize,
+    gateway_binding: u64,
     configured: BTreeSet<RuntimeCapability>,
     transition: Mutex<()>,
     state: Mutex<State>,
 }
 impl CapabilityRouter {
-    pub(crate) fn connect(adapter: Arc<dyn TrustedHostAdapter>, gateway_binding: usize) -> Self {
+    pub(crate) fn connect(adapter: Arc<dyn TrustedHostAdapter>, gateway_binding: u64) -> Self {
         let configured = adapter.configured_capabilities();
         let router = Self {
             adapter,
@@ -283,7 +283,7 @@ impl CapabilityRouter {
     pub(crate) fn adapter(&self) -> &dyn TrustedHostAdapter {
         self.adapter.as_ref()
     }
-    pub(crate) fn belongs_to(&self, gateway_binding: usize) -> bool {
+    pub(crate) fn belongs_to(&self, gateway_binding: u64) -> bool {
         self.gateway_binding == gateway_binding
     }
     /// Track an operation once durable host ownership is possible. Only a
