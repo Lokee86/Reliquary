@@ -3390,7 +3390,7 @@ dependencies = [
 
 [[package]]
 name = "reliquary-cli"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "reliquary-memory",
  "rmcp",
@@ -3527,7 +3527,7 @@ dependencies = [
 
 [[package]]
 name = "reliquary-memory"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
