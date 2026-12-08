@@ -1,13 +1,21 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static ACTIVE_GUARDS: Mutex<usize> = Mutex::new(0);
 
 pub(crate) struct InterruptGuard;
 
 impl InterruptGuard {
     pub fn install() -> std::io::Result<Self> {
-        INTERRUPTED.store(false, Ordering::Release);
-        platform::install()?;
+        let mut active = ACTIVE_GUARDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *active == 0 {
+            INTERRUPTED.store(false, Ordering::Release);
+            platform::install()?;
+        }
+        *active += 1;
         Ok(Self)
     }
 
@@ -18,7 +26,13 @@ impl InterruptGuard {
 
 impl Drop for InterruptGuard {
     fn drop(&mut self) {
-        platform::remove();
+        let mut active = ACTIVE_GUARDS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *active = active.saturating_sub(1);
+        if *active == 0 {
+            platform::remove();
+        }
     }
 }
 

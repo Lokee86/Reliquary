@@ -30,8 +30,15 @@ pub(crate) fn run(args: &[String], mut input: impl BufRead) -> Result<Value, Pro
     ];
     let protected = if rel.create {
         false
+    } else if let Some(header) = Rel::protected_info(&rel.path)? {
+        if header.is_passphrase_protected() {
+            return Err(invalid(
+                "passphrase-protected RELs cannot be configured for headless plain MCP; unlock or enroll the REL in a governing service first",
+            ));
+        }
+        true
     } else {
-        Rel::protected_info(&rel.path)?.is_some_and(|header| !header.is_passphrase_protected())
+        false
     };
     if protected {
         if option(args, "--config").is_some() {

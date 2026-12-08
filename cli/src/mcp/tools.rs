@@ -189,7 +189,7 @@ pub(super) fn operation(
                 earlier,
                 unavailable_packages,
                 request_time_ns: now_ns()?,
-                calendar_zone: std::env::var("TZ").unwrap_or_else(|_| "UTC".into()),
+                calendar_zone: default_calendar_zone(),
             }
         }
         Call::ArchiveRead(Exact { reference }) => StandaloneOperation::Exact {
@@ -385,4 +385,30 @@ fn source_schema() -> Value {
                 "start_node":coordinate,"end_node":coordinate,"generation":bytes32,"archive_version":number,
                 "start_byte":number,"end_byte":number}},
     ]})
+}
+
+fn default_calendar_zone() -> String {
+    if let Ok(tz) = std::env::var("TZ") {
+        let trimmed = tz.trim().trim_start_matches(':');
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(target) = std::fs::read_link("/etc/localtime")
+            && let Some(text) = target.to_str()
+            && let Some((_, zone)) = text.rsplit_once("/zoneinfo/")
+            && !zone.is_empty()
+        {
+            return zone.to_owned();
+        }
+        if let Ok(contents) = std::fs::read_to_string("/etc/timezone") {
+            let trimmed = contents.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    "UTC".to_owned()
 }

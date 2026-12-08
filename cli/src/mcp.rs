@@ -84,12 +84,12 @@ fn open(args: &[String], read_only: bool) -> Result<Backend, ProductError> {
                 ));
             }
             let (client, target) = governance_command::target(Path::new(config_path), rel, scope)?;
-            Ok(Backend::Governed(Mutex::new(Governed {
+            Ok(Backend::Governed(Arc::new(Mutex::new(Governed {
                 client,
                 target,
                 session: None,
                 sign_in: None,
-            })))
+            }))))
         }
         (None, None) => {
             let access = if read_only {
@@ -186,11 +186,28 @@ impl ServerHandler for Server {
                     .map_err(|_| unavailable("MCP tool execution failed"))??
                 }
                 Backend::Governed(governed) => {
-                    let mut guard = governed.lock().await;
+                    let mut guard = Arc::clone(governed).lock_owned().await;
                     if cancelled.is_cancelled() || stopped.load(Ordering::Acquire) {
                         return Err(unavailable("MCP call was interrupted"));
                     }
-                    guard.call(operation)?
+                    let mut task =
+                        std::pin::pin!(tokio::task::spawn_blocking(move || guard.call(operation)));
+                    let mut cancel = std::pin::pin!(cancelled.cancelled());
+                    std::future::poll_fn(|cx| {
+                        use std::future::Future;
+                        if stopped.load(Ordering::Acquire) || cancel.as_mut().poll(cx).is_ready() {
+                            return std::task::Poll::Ready(Err(unavailable(
+                                "MCP call was interrupted",
+                            )));
+                        }
+                        match task.as_mut().poll(cx) {
+                            std::task::Poll::Ready(joined) => std::task::Poll::Ready(
+                                joined.map_err(|_| unavailable("MCP tool execution failed"))?,
+                            ),
+                            std::task::Poll::Pending => std::task::Poll::Pending,
+                        }
+                    })
+                    .await?
                 }
             };
             if context && let Ok(mut guard) = packages.lock() {
@@ -212,7 +229,7 @@ enum Backend {
         host: LocalHost,
         runtime: Option<ConfiguredRuntime>,
     },
-    Governed(Mutex<Governed>),
+    Governed(Arc<Mutex<Governed>>),
 }
 
 struct Governed {
