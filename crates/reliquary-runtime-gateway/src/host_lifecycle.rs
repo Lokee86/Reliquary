@@ -3,8 +3,8 @@
 //! A negotiated declaration is only a contract claim. Production integrations
 //! must independently verify the remote implementation's behavior.
 use crate::{
-    HandoffReceipt, HostCancelOutcome, HostOperationStatus, RuntimeCapability,
-    host_runtime::{HostOperation, HostQueueGuarantees, HostReconcileStatus, TrustedHostAdapter},
+    RuntimeCapability,
+    host_runtime::{HostQueueGuarantees, HostReconcileStatus, TrustedHostAdapter},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},

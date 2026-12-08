@@ -144,7 +144,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: '1.100.0'
-          components: rustfmt
+          components: rustfmt, clippy
       - name: Prepare shared build cache and local temporary paths
         run: |
           New-Item -ItemType Directory -Force work/tmp | Out-Null
@@ -167,6 +167,11 @@ jobs:
           cargo fmt --manifest-path tests/external-consumer/Cargo.toml --check
       - name: Offline workspace build
         run: cargo check --workspace --locked --offline
+      - name: Offline clippy correctness checks
+        run: |
+          cargo clippy --workspace --locked --offline --no-deps -- -A warnings -D clippy::correctness
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --manifest-path cli/Cargo.toml --locked --offline --no-deps -- -A warnings -D clippy::correctness
       - name: Offline workspace tests
         run: cargo test --workspace --locked --offline -- --test-threads=1
       - name: Offline CLI tests

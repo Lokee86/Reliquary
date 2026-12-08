@@ -169,6 +169,7 @@ impl RecoveryBundle {
 }
 
 pub(crate) struct RotationOutcome {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) recovery_bundle: RecoveryBundle,
     pub(crate) retirement_pending: bool,
 }

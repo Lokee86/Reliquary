@@ -265,8 +265,8 @@ fn validate_target(
         Err(_) => {
             let header = Rel::protected_info(file)?
                 .ok_or_else(|| invalid("use the registered owner ID for a plain governed REL"))?;
-            if !header.is_passphrase_protected()
-                && header.governing_profile_id != config.profile_id.to_string()
+            if let Some(profile_id) = header.governing_profile_id.as_deref()
+                && profile_id != config.profile_id.to_string()
             {
                 return Err(invalid("REL and configured governing profile differ"));
             }
