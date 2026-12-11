@@ -38,6 +38,8 @@ Expected result: formatting, compilation, relevant tests and dependency checks p
 
 The detached CLI and external consumer each lock the Root package version. Refresh their lockfiles alongside the workspace lock when preparing a Core release. Check the detached manifests with locked dependency resolution before tagging. The standalone generator writes LF-terminated checksum files on every platform so the Linux publishing job can verify Windows ZIPs.
 
+The standalone release smoke test starts the packaged MCP server on a disposable REL and checks that its version matches the CLI. It checks the exact `tools/list` in both modes. Read-only mode (`reliquary mcp --rel <path> --read-only`) exposes `memory_context_retrieval`, `archive_read`, `echo_read`, `memory_read`, `memory_traverse`, and `lookup_anchors`. Writable mode (`reliquary mcp --rel <path>`) adds `create_memory`, `pin_anchor`, `modify_anchor`, and `delete_anchor`.
+
 For shared profile policy changes, run `cargo test -p reliquary-governance --locked --offline -j 1 -- --test-threads=1`. The catalog tests cover synthetic identity claims and a separate process competing with the final publication fence. [Profile governance](../architecture/governance.md)
 
 For Community recompute, the focused Root test covers archived graph members. The real-corpus acceptance runs preview, apply, and fresh reopen on an inactive copy according to the [Leiden execution plan](../planning/leiden-community-recomputation-plan-2026-11-18.md).
