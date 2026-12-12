@@ -107,7 +107,7 @@ The [pair of writers](../../crates/reliquary-owner-session/src/session/conversat
 
 The [work handoff](../../crates/reliquary-owner-session/src/session/conversation_move/work.rs) records unfinished Episodes, explicit retention requests and the digest of any saved extraction. A saved extraction can resume only with the same authorized destination and evidence contained in the moved transcript. Issue new local claims. Never reuse the old writer’s lease. Completed Episodes stay complete on return.
 
-A split Memory stays withheld, including after a return. Queue each distinct eligible passage on its own side for extraction. Settlement follows transferred Memory IDs once, in the receiving REL’s audit order. Unsettled Memories continue through local Entity and Dream processing.
+A split Memory stays withheld, including after a return. Queue each distinct eligible passage on its own side for extraction. Settlement follows transferred Memory IDs once, in the receiving REL’s audit order. Unsettled Memories continue through local Entity and Dream processing. Releasing a moved import retires only its unfinished Dream pool. Comparisons made against the old graph cannot settle work in the new REL.
 
 A return matches Memory identities through the accepted move lineage. Reusing a body appends a provenance revision. That revision forces review of old citations through the existing Observation standing check. Missing evidence stays hidden, and terminal deletion and rewind exclusions still apply. Manual Relationships continue to require eligible participants and evidence. Claims and manual edges stay local. The original private reference can follow a matching activated receipt only on an authorized mount. The PHY file stays unchanged.
 

@@ -19,6 +19,7 @@ fn dream_pair_frame(prefix: &[u8]) -> bool {
         || crate::records::insomnia_completion::is_grouped_completion(payload)
         || payload.starts_with(maintenance::PREFIX)
         || payload.starts_with(fixed::PREFIX)
+        || payload.starts_with(crate::records::import::MOVE_MAGIC)
         || [b"RELDRB", b"RELDRG", b"RELDRS", b"RELDRM", b"RELDRP"]
             .iter()
             .any(|marker| payload.starts_with(*marker))
@@ -38,6 +39,15 @@ pub(crate) struct DreamPairs {
     supersessions: BTreeMap<(MemoryId, MemoryId), GroupedDreamSupersession>,
     maintenance: maintenance::Maintenance,
     pub(super) fixed: Option<fixed::FixedDreamCapture>,
+}
+
+/// Departure retires the old pool. Its jobs are bound to that owner's
+/// population and can no longer publish through the released import.
+pub(super) fn retire_import(fixed: &mut Option<FixedDreamCapture>, id: &str) {
+    if matches!(fixed.as_ref().map(|capture|&capture.scope),Some(FixedDreamScope::Import(epoch)) if epoch==id)
+    {
+        *fixed = None;
+    }
 }
 
 impl DreamPairs {
@@ -73,6 +83,10 @@ impl DreamPairs {
                     return Err(invalid());
                 }
                 state.apply_batch(batch)?;
+            } else if payload.starts_with(crate::records::import::MOVE_MAGIC) {
+                let (id, _) = crate::records::import::moved_epoch(payload)
+                    .map_err(OwnerSessionError::Record)?;
+                retire_import(&mut state.fixed, &id);
             } else if payload.starts_with(maintenance::PREFIX) {
                 state.replay_maintenance(payload, |id| memories.contains(&id))?;
             } else if payload.starts_with(fixed::PREFIX) {

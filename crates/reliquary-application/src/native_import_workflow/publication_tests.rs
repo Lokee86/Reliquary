@@ -11,7 +11,10 @@ use crate::{
 use reliquary_insomnia::{InsomniaCandidate, InsomniaExtraction, InsomniaOwnership};
 use reliquary_owner_session::{
     CompletionCheck, FixedDreamScope, GraphAdmission, MemoryVectorRow, RelSession,
-    model::{ImportedBranch, ImportedConversation, ImportedMessage, InsomniaEpisodeId},
+    model::{
+        CompatibilityProfileId, ImportedBranch, ImportedConversation, ImportedMessage,
+        InsomniaEpisodeId, MemoryId, MoveRequest,
+    },
 };
 use reliquary_switchboard::GeneralEndpoint;
 use std::{
@@ -153,30 +156,7 @@ fn prepared_real_import_publication_keeps_epoch_fence_and_reopens() {
     let claim = writer
         .claim_native_import_episode(&staged.import_id, episode, "worker", 30, 1000)
         .unwrap();
-    let prepared = prepare_native_ingest_from_claim(
-        &claim,
-        InsomniaExtraction {
-            candidates: [("Release rollout", rollout), ("Release rollback", rollback)]
-                .into_iter()
-                .map(|(title, content)| InsomniaCandidate {
-                    authority_kind: "direct".into(),
-                    category: "fact".into(),
-                    memory_type: "project".into(),
-                    temporal_status: "current".into(),
-                    ownership: InsomniaOwnership::Project,
-                    title: title.into(),
-                    content: content.into(),
-                    source_node_id: "n".into(),
-                    source_quote: content.into(),
-                    authority_source: None,
-                    grounding_source: None,
-                    routing_mentions: vec![],
-                })
-                .collect(),
-            rejected: vec![],
-        },
-    )
-    .unwrap();
+    let prepared = two_memories(&claim, rollout, rollback);
     assert_eq!(prepared.project_memories().count(), 2);
     drop(writer);
     let before = fs::read(&path).unwrap();
@@ -255,33 +235,13 @@ fn prepared_real_import_publication_keeps_epoch_fence_and_reopens() {
     assert_eq!(ids.len(), 2);
     let turn = writer.read_session().rel_turn_count();
     assert_eq!(turn, 25);
-    let profile = writer
-        .publish_native_import_profile(&staged.import_id, profile())
-        .unwrap();
-    let rows: Vec<_> = ids
-        .iter()
-        .map(|&id| {
-            let record = writer.read_session().current_memory(id).unwrap().record;
-            MemoryVectorRow {
-                memory_id: record.id,
-                revision: record.revision,
-                body_id: record.body_id,
-                vector: vec![1.0, 0.0],
-            }
-        })
-        .collect();
-    writer
-        .publish_native_import_memory_vectors(&staged.import_id, profile, &rows)
-        .unwrap();
-    let script = Script::default();
+    let (profile, rows, script) = start_dream(&mut writer, &staged.import_id, &ids);
     let run = FixedDreamRun {
         scope: FixedDreamScope::Import(staged.import_id.clone()),
         profile,
         model: script.model(),
         route_policy: [0; 32],
     };
-    evaluate_step(&mut DreamOwnerWriter::Rel(&mut writer), &run, &ids, &script);
-    assert_eq!(script.calls(), [1, 0]);
     drop(writer);
     writer = RelWriter::open_path_current(&path).unwrap();
     evaluate_step(&mut DreamOwnerWriter::Rel(&mut writer), &run, &ids, &script);
@@ -347,4 +307,189 @@ fn prepared_real_import_publication_keeps_epoch_fence_and_reopens() {
     }
     drop(reopened);
     fs::remove_file(path).unwrap();
+}
+
+fn two_memories(
+    claim: &reliquary_owner_session::RelInsomniaClaimInput,
+    rollout: &str,
+    rollback: &str,
+) -> crate::PreparedIngest {
+    prepare_native_ingest_from_claim(
+        claim,
+        InsomniaExtraction {
+            candidates: [("Release rollout", rollout), ("Release rollback", rollback)]
+                .into_iter()
+                .map(|(title, content)| InsomniaCandidate {
+                    authority_kind: "direct".into(),
+                    category: "fact".into(),
+                    memory_type: "project".into(),
+                    temporal_status: "current".into(),
+                    ownership: InsomniaOwnership::Project,
+                    title: title.into(),
+                    content: content.into(),
+                    source_node_id: "n".into(),
+                    source_quote: content.into(),
+                    authority_source: None,
+                    grounding_source: None,
+                    routing_mentions: vec![],
+                })
+                .collect(),
+            rejected: vec![],
+        },
+    )
+    .unwrap()
+}
+
+fn memory_vectors(rel: &RelSession, ids: &[MemoryId]) -> Vec<MemoryVectorRow> {
+    ids.iter()
+        .map(|&id| {
+            let record = rel.current_memory(id).unwrap().record;
+            MemoryVectorRow {
+                memory_id: record.id,
+                revision: record.revision,
+                body_id: record.body_id,
+                vector: vec![1.0, 0.0],
+            }
+        })
+        .collect()
+}
+
+fn start_dream(
+    writer: &mut RelWriter,
+    import: &str,
+    ids: &[MemoryId],
+) -> (CompatibilityProfileId, Vec<MemoryVectorRow>, Script) {
+    let profile = writer
+        .publish_native_import_profile(import, profile())
+        .unwrap();
+    let rows = memory_vectors(writer.read_session(), ids);
+    writer
+        .publish_native_import_memory_vectors(import, profile, &rows)
+        .unwrap();
+    let script = Script::default();
+    let run = FixedDreamRun {
+        scope: FixedDreamScope::Import(import.into()),
+        profile,
+        model: script.model(),
+        route_policy: [0; 32],
+    };
+    evaluate_step(&mut DreamOwnerWriter::Rel(writer), &run, ids, &script);
+    assert_eq!(script.calls(), [1, 0]);
+    (profile, rows, script)
+}
+
+#[test]
+fn moving_during_fixed_dream_retires_only_the_departed_pool() {
+    use crate::native_import_source::{
+        HermesCopiedAuthor, HermesCopiedMessage, HermesCopiedRole, HermesCopiedSnapshot,
+        HermesCopyScope, NativeImportPlan,
+    };
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join(format!(
+        "moving-dream-{}-{}.rel",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let target = path.with_extension("destination.rel");
+    let mut writer = RelWriter::create_current_path(&path, [66; 16]).unwrap();
+    let mut destination = RelWriter::create_current_path(&target, [67; 16]).unwrap();
+    let scope = HermesCopyScope::new("project".into(), "release".into()).unwrap();
+    let rollout = "The release uses a staged rollout.";
+    let rollback = "A rollback can be triggered from the dashboard.";
+    let staged = NativeImportPlan::from_hermes_copy(HermesCopiedSnapshot {
+        scope: scope.clone(),
+        branch_id: None,
+        source_revision: None,
+        messages: vec![HermesCopiedMessage {
+            message_uid: "n".into(),
+            role: HermesCopiedRole::User,
+            timestamp_ns: 1,
+            content: format!("{rollout} {rollback}"),
+            author: Some(HermesCopiedAuthor {
+                id: Some("alice".into()),
+                is_bot: Some(false),
+            }),
+        }],
+    })
+    .unwrap()
+    .stage(&mut writer, "alice", || true)
+    .unwrap();
+    let mut episode = None;
+    writer
+        .read_session()
+        .scoped_insomnia_status(Some(&staged.import_id), 30, |r| episode = Some(r.id))
+        .unwrap();
+    let claim = writer
+        .claim_native_import_episode(&staged.import_id, episode.unwrap(), "worker", 30, 1000)
+        .unwrap();
+    let prepared = two_memories(&claim, rollout, rollback);
+    commit_prepared_native_import_with_routed_receipts(
+        &mut writer,
+        &staged.import_id,
+        &prepared,
+        &claim.work,
+        "test",
+        "v1",
+        31,
+        &[],
+    )
+    .unwrap();
+    let ids = writer.native_import_memory_ids(&staged.import_id).unwrap();
+    start_dream(&mut writer, &staged.import_id, &ids);
+    let pool = writer
+        .read_session()
+        .management_read()
+        .fixed_dream_capture()
+        .unwrap()
+        .id;
+    let request = MoveRequest {
+        id: "mid-dream".into(),
+        head: staged.source_sha256,
+        conversation: scope.conversation_id(),
+        source_id: scope.session_id().into(),
+        namespace: scope.namespace("alice"),
+        source: writer.owner_id(),
+        destination: destination.owner_id(),
+    };
+    let t = writer
+        .prepare_conversation_move(&destination, request)
+        .unwrap();
+    writer.move_conversation(&mut destination, &t).unwrap();
+    assert!(writer.finish_fixed_dream(pool).is_err());
+    drop((writer, destination));
+    let old = RelSession::open_path_current(&path).unwrap();
+    let next = RelSession::open_path_current(&target).unwrap();
+    assert!(old.management_read().fixed_dream_capture().is_none());
+    assert!(next.management_read().fixed_dream_capture().is_none());
+    let targets = next.moved_processing_targets().collect::<Vec<_>>();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(next.perception_source_cut().settlements, 0);
+    let rows = memory_vectors(&next, &targets);
+    drop((old, next));
+
+    // Local processing must settle the two transferred Memories exactly once.
+    let mut destination = RelWriter::open_path_current(&target).unwrap();
+    let profile = destination
+        .publish_compatibility_profile(profile())
+        .unwrap();
+    destination.publish_memory_vectors(profile, &rows).unwrap();
+    let script = Script::default();
+    let run = FixedDreamRun {
+        scope: FixedDreamRun::live_scope(destination.owner_id(), None, script.model(), [0; 32]),
+        profile,
+        model: script.model(),
+        route_policy: [0; 32],
+    };
+    let mut owner = DreamOwnerWriter::Rel(&mut destination);
+    evaluate_step(&mut owner, &run, &targets, &script);
+    evaluate_step(&mut owner, &run, &targets, &script);
+    let capture = publish_step(&mut owner, &run, &targets);
+    settle_fixed_dream(&mut owner, capture, 40).unwrap();
+    drop(destination);
+    let reopened = RelSession::open_path_current(&target).unwrap();
+    assert_eq!(reopened.perception_source_cut().settlements, 2);
+    drop(reopened);
+    fs::remove_file(path).unwrap();
+    fs::remove_file(target).unwrap();
 }

@@ -127,6 +127,11 @@ pub(super) fn validate(
                 .map_err(reliquary_container::ContainerError::from)?;
         }
         let frame_payload = buffer.as_slice();
+        if frame_payload.starts_with(crate::records::import::MOVE_MAGIC) {
+            let (id, _) = crate::records::import::moved_epoch(frame_payload)
+                .map_err(OwnerSessionError::Record)?;
+            super::dream_pairs::retire_import(&mut fixed, &id);
+        }
         if let Some(imports) = &mut imports {
             if crate::records::import::is_import_epoch_marker(frame_payload) {
                 imports

@@ -66,6 +66,7 @@ impl RelWriter {
             return Err(OwnerSessionError::Record(err));
         }
         self.session.writer_lease_proof = self.container.writer_lease_proof();
+        super::super::dream_pairs::retire_import(&mut self.session.common.dream_pairs.fixed, &id);
         self.session.clear_active_import_source();
         self.verified_dream_import = None;
         Ok(())
@@ -276,16 +277,30 @@ impl RelSession {
                 result.insert((c.clone(), n.clone()));
             }
         }
-        if result.is_empty() {
-            for ep in [record.source_episode_id, typed.map(|s| s.source_episode_id)]
-                .into_iter()
-                .flatten()
-            {
-                let id = EpisodeId(ep);
-                let episode = self.archive.episode(id).ok_or_else(conflict)?;
-                for n in self.archive.episode_node_ids(id)?.ok_or_else(conflict)? {
-                    result.insert((episode.conversation_id.clone(), n.to_owned()));
+        // A model can cite another conversation as its authority. In that
+        // case content_source and the Episode's initiating turn are distinct.
+        for (ep, node) in [
+            (record.source_episode_id, record.source_node_id.as_deref()),
+            (
+                typed.map(|r| r.source_episode_id),
+                typed.map(|r| r.source_node_id.as_str()),
+            ),
+        ] {
+            let Some(ep) = ep else { continue };
+            let id = EpisodeId(ep);
+            let episode = self.archive.episode(id).ok_or_else(conflict)?;
+            let nodes = self.archive.episode_node_ids(id)?.ok_or_else(conflict)?;
+            if let Some(node) = node {
+                if !nodes.contains(&node) {
+                    return Err(conflict());
                 }
+                result.insert((episode.conversation_id.clone(), node.to_owned()));
+            } else if result.is_empty() {
+                result.extend(
+                    nodes
+                        .into_iter()
+                        .map(|n| (episode.conversation_id.clone(), n.to_owned())),
+                );
             }
         }
         Ok(result)
