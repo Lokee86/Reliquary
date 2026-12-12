@@ -165,6 +165,22 @@ impl Archive {
         conversation: &str,
         node: &str,
     ) -> Result<Option<ImportedTurnReference<'_>>, ArchiveError> {
+        for entry in self.moves.iter().rev().filter(|m| {
+            m.phase == moves::MovePhase::Activate && m.transfer.request.conversation == conversation
+        }) {
+            if let Some(message) = entry
+                .transfer
+                .messages()
+                .iter()
+                .position(|m| m.source_id == node)
+            {
+                return Ok(Some(ImportedTurnReference {
+                    receipt: Cow::Borrowed(&entry.transfer.receipt),
+                    conversation: 0,
+                    message,
+                }));
+            }
+        }
         for (key, slot) in &self.import_receipts {
             if slot.contains(conversation) {
                 let receipt = self.read_import_receipt(key, slot)?;

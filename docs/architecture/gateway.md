@@ -93,6 +93,10 @@ A Context retrieval projection binds the exact inspected revisions and final pac
 
 Gateway derives a stable explicit Memory request ID from the trusted host turn and recording REL generation. The worker checks the originally admitted PHY route. Outcome reads recheck the source grant and standing and confirm the exact private revision when the result lives in PHY. [Explicit Memory API](../public-product-api.md#explicit-memory-requests)
 
+### Conversation handoff
+
+[Gateway move publication](../../crates/reliquary-runtime-gateway/src/instance_native_import.rs) checks both owner grants and any routed PHY under the active credential. It reserves the two mounted writers in owner order. The host persists its intent before calling, publishes the destination binding against the matching receipt and blocks conflicting chat edits until completion. Hosts must handle `UnsupportedVersion` by requiring an updated Core. [Move API](../public-product-api.md#conversation-moves)
+
 ## Failure, recovery, and invariants
 
 Authorization is checked at the Instance boundary and again for sensitive operations such as owner mutation, queue cancellation, and external memory delivery. Stale prepared retrieval is rejected against current owner state. Unknown host status leaves an operation held for later reconciliation; it is not interpreted as success or failure. Queue and stream journals replay bounded local state after restart; external recipient replay requires a fresh authorized snapshot. A real host's durability, status, idempotency, and cancellation behavior is outside the proof boundary of Gateway unit tests.

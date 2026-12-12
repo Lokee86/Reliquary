@@ -567,3 +567,20 @@ pub(crate) mod ego;
 pub(crate) mod external_source;
 #[path = "host_project_source.rs"]
 pub(crate) mod project_source;
+
+impl Instance {
+    pub(super) fn passphrase_for_move(
+        &self,
+        owner: OwnerId,
+    ) -> Result<Option<Arc<reliquary_owner_session::PassphraseProtection>>, ProductError> {
+        Ok(self
+            .gateway
+            .mounted
+            .lock()
+            .map_err(|_| {
+                ProductError::new(ProductErrorKind::Unavailable, "owner registry unavailable")
+            })?
+            .get(&owner)
+            .and_then(|row| row.passphrase.as_ref().map(|p| p.0.clone())))
+    }
+}

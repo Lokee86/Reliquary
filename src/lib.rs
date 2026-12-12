@@ -1,4 +1,4 @@
-//! Supported 2.1 product API for Reliquary owners and trusted hosts.
+//! Supported product API for Reliquary owners and trusted hosts.
 //!
 //! The public boundary deliberately exposes opaque owner handles and immutable
 //! snapshots. Mutable containers and semantic stores remain internal.

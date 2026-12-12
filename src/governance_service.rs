@@ -120,6 +120,13 @@ pub enum GovernedRelOperation {
         request: crate::SourceProcessingRequest,
         source_identity: Option<GovernedSourceIdentity>,
     },
+    MoveSource {
+        source_identity: Option<GovernedSourceIdentity>,
+        destination: GovernedRelTarget,
+        conversation: String,
+        preceding_head: [u8; 32],
+        move_id: String,
+    },
     ChangeSource {
         source_identity: Option<GovernedSourceIdentity>,
         conversation: String,
@@ -189,6 +196,9 @@ impl GovernedRelOperation {
             Self::Capture {
                 source_identity, ..
             }
+            | Self::MoveSource {
+                source_identity, ..
+            }
             | Self::ChangeSource {
                 source_identity, ..
             }
@@ -240,6 +250,13 @@ impl GovernedRelOperation {
                 crate::SourceProcessingAction::Resume => Permission::ResumeWork,
                 crate::SourceProcessingAction::Retry { .. } => Permission::RetryWork,
             }],
+            Self::MoveSource { .. } => vec![
+                Permission::ReadArchive,
+                Permission::ReadEcho,
+                Permission::ReadMemory,
+                Permission::ExportOwner,
+                Permission::WithdrawSource,
+            ],
             Self::ChangeSource { delete: true, .. } => vec![Permission::WithdrawSource],
             Self::ChangeSource { .. } => vec![Permission::RewindSource],
             Self::ReadCopiedSource { .. } => vec![Permission::ReadArchive, Permission::ReadEcho],
@@ -342,6 +359,9 @@ impl GovernedRelOperation {
                     plan = plan.bind_hermes_live_source(phy, Some(uid))?;
                 }
                 encode(instance.stage_native_import(owner, plan)?)
+            }
+            Self::MoveSource { .. } => {
+                unreachable!("moves authorize both scopes before publication")
             }
             Self::ChangeSource {
                 source_identity: _,
@@ -719,6 +739,62 @@ impl GovernedService {
                 .map(|id| id.principal.clone())
                 .unwrap_or_else(|| format!("governed:{source_profile}"))
         });
+        if let MoveSource {
+            destination,
+            conversation,
+            preceding_head,
+            move_id,
+            ..
+        } = &operation
+        {
+            if session.host_login.is_none() || target.owner == destination.owner {
+                return Err(denied());
+            }
+            let mut requests: Vec<_> = operation
+                .permissions()
+                .into_iter()
+                .map(|p| target.request(p))
+                .collect();
+            requests.extend(
+                [
+                    Permission::CaptureTurn,
+                    Permission::ImportArchive,
+                    Permission::ImportEcho,
+                    Permission::CreateMemory,
+                ]
+                .map(|p| destination.request(p)),
+            );
+            requests.push(phy_request(session, Permission::OperatePhy));
+            self.catalog
+                .authorize(&session.actor, &requests)
+                .map_err(policy_error)?;
+            self.ensure_mounted(target.owner)?;
+            self.ensure_mounted(destination.owner)?;
+            let grants = [
+                OwnerGrant::OperateRel(target.owner),
+                OwnerGrant::OperateRel(destination.owner),
+                OwnerGrant::OperatePhylactery(session.phy()),
+            ];
+            let instance = self.instance(session, grants, source_principal.as_deref())?;
+            let scope = copied_scope(&source_profile, conversation.clone())?;
+            let _writes = self.writes.lock().map_err(|_| unavailable())?;
+            let keys = [
+                self.registered_protection(target.owner)?,
+                self.registered_protection(destination.owner)?,
+            ];
+            return self.publish(session, &requests, || {
+                let result = instance.move_copy_with_keys(
+                    target.owner,
+                    destination.owner,
+                    &scope,
+                    *preceding_head,
+                    move_id,
+                    keys.each_ref()
+                        .map(|entry| entry.as_ref().map(|(_, key)| key)),
+                )?;
+                Ok(publish(encode(result)?))
+            })?;
+        }
         let capture = matches!(operation, Capture { .. });
         let host_write = capture || matches!(operation, ChangeSource { .. });
         if (host_write || legacy.is_some()) && session.host_login.is_none() {

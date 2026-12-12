@@ -19,7 +19,7 @@ pub struct EntityMentionCommit {
     pub new_entity: Option<(String, String)>,
 }
 
-fn commit(
+pub(super) fn commit(
     common: &mut CommonState,
     container: &mut Container,
     mut request: EntityMentionCommit,

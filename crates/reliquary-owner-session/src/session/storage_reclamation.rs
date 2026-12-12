@@ -145,8 +145,9 @@ fn write_candidate(
     admission: &GraphAdmission,
     faults: ReclamationFaults,
 ) -> Result<(), String> {
-    let mut target =
-        Container::create(path, source.identity(), source.owner_id()).map_err(|e| e.to_string())?;
+    let mut target = source
+        .create_plain_like(path, source.owner_id())
+        .map_err(|e| e.to_string())?;
     let mut relocated = BTreeMap::new();
     let mut digest = Sha256::new();
     let mut copied_frame = false;

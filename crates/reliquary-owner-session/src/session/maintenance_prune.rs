@@ -291,7 +291,7 @@ fn write_terminal_candidate(
         .len();
     let mut target = match protection {
         Some((owner, key)) => source.create_protected_like(candidate, owner, key),
-        None => Container::create(candidate, source.identity(), source.owner_id()),
+        None => source.create_plain_like(candidate, source.owner_id()),
     }
     .map_err(|e| e.to_string())?;
     let mut skipped = BTreeSet::new();

@@ -12,9 +12,9 @@ Root exports opaque owner handles, product workflows, immutable read values and 
 
 Governed admission checks the profile's active PHY and owner grants for plain and encrypted RELs. The service supplies the key when its registered owner is encrypted. Core also lets an owner unlock a portable REL directly with a passphrase. [REL encryption](architecture/storage.md#rel-encryption) · [Profile governance](architecture/governance.md)
 
-The current owner formats are REL 2.1 and PHY 2.1. `Rel` and `Phylactery` expose identity, path and `OwnerInfo` for current owners. `OwnerId` is a 16-byte identity displayed as 32 hexadecimal characters.
+Core opens REL 2.1, REL 2.2 and PHY 2.1. `OwnerInfo.format` reports the version read from the active container. `Rel` and `Phylactery` expose identity, path and `OwnerInfo` for current owners. `OwnerId` is a 16-byte identity displayed as 32 hexadecimal characters.
 
-`Rel::create(path)` requires a new path and allocates a fresh owner ID. The new header uses `Unspecified`. Opening or verifying an existing 2.1 REL reports its stored `Unspecified`, `Organization`, `Project`, or `Connection` value and original owner ID. Hosted authority comes from the authenticated principal's owner grants.
+`Rel::create(path)` requires a new path and allocates a fresh owner ID. The new 2.2 header uses `Unspecified`. Opening or verifying an existing REL reports its stored `Unspecified`, `Organization`, `Project`, or `Connection` value and original owner ID. Hosted authority comes from the authenticated principal's owner grants.
 
 `Gateway::mount_owner_path` admits the selected current owner once and returns its ID. Supply the previously reviewed or registered ID when it is known. Core checks it and the requested file kind on the same leased handle before registering the mount. A detached owner snapshot and a subsequent trusted mount remain independent.
 
@@ -158,7 +158,7 @@ For native turns, call `admit_native_memory_retention` with the exact Archive co
 
 Use `Instance::memory_retention_status` with the request ID and the source conversation when known. The current grant and source standing govern the reply. `saved` identifies the verified owner, Memory ID, and revision. Other outcomes are `queued`, `held`, `unresolved`, and `unavailable`. Repeating the same request binding returns the existing outcome. An explicit request and its status lookup award no retrieval Freshness.
 
-REL and PHY keep their 2.1 headers. Readers that predate the explicit request records can reject an owner containing those records. Update the compatible host builds before enabling the tool for a shared owner. [Implementation spec](planning/create-memory-tool-spec-2026-11-29.md)
+Explicit Memory requests preserve the current header version. Readers that predate the explicit request records can reject an owner containing those records. Update the compatible host builds before enabling the tool for a shared owner. [Implementation spec](planning/create-memory-tool-spec-2026-11-29.md)
 
 ## Native and copied-source import contracts
 
@@ -199,6 +199,16 @@ semantic processing and does not bind its semantic processing plan.
 A running host uses `SourceProcessingControls` for one profile and principal. It serializes `status`, `command` and `permits_dispatch` with its existing source-processing scheduler. The host passes its own mounted operator Instance and verifies the current source journal and withdrawal fence before retrying. Hosts that track Archive vector follow-up separately pass its busy state through `command_with_follow_up`. Core checks `OperateRel` and independently checks `OperatePhylactery` when the open import has a recorded private destination.
 
 The optional status section includes admission disposition, the control revision, open import work counts and up to 32 exact held Episode targets. An action carries a bounded request ID and the expected control revision. Retry also carries the target's import ID, Episode ID and work revision. An accepted Pause persists the gate and signals the owned job. A Resume opens admission. A checked Retry commits the existing held-work transition under the owner writer. A lost reply replays the recorded result for the same command. Reopening finishes a pending retry intent before allowing dispatch. [Operator workflow](operator-workflow.md#hosted-source-processing-controls) · [Control types](../src/processing_control.rs)
+
+### Conversation moves
+
+Call `Instance::move_hermes_copy(source, destination, &scope, head, move_id)` for a settled copied chat. Both RELs must be mounted for writing with `OperateRel` grants. Keep the original profile, conversation identity and exact current head. Persist a unique move ID and the requested route before calling. For governed access, `GovernedRelOperation::MoveSource` checks export and withdrawal on the source and capture and import on the destination.
+
+The current writer requires both import epochs to be closed. Finish pending capture and rewind work before retrying. A Memory with citations outside the moving branch stays out of the destination. The move does not run fresh extraction, recompute Communities or invoke a model. Project-backed external attachments cannot be copied as owned payloads.
+
+On success use `ConversationMoveReceipt.resulting_head` for the next extension, rewind or delete. Preserve the original capture receipts. An interrupted operation retries with the same arguments. A changed request needs a new ID. Route only against the pending host intent. A previously returned receipt describes history and cannot switch the current route. Moving back is a new move from today's owner with today's head. It preserves intervening rewinds and cannot undo deletion.
+
+Upgrade all clients before a move. A first move may upgrade either or both 2.1 RELs in place at their mount names. Keep room for a second physical copy of each 2.1 file. Older readers reject 2.2 with `UnsupportedVersion`. Keep the [offline original and migration files](architecture/storage.md#rel-22-conversation-moves) together until recovery is complete. Never reopen a backup as a second active owner.
 
 ## Bounded inspection and Community projections
 
@@ -273,7 +283,7 @@ Rewrite, prune, repair, reclaim, copy, and reconciliation operations create a ne
 
 Public REL reconciliation requires both inputs to have the same owner identity. Identical and strict-prefix histories use a verified exact-copy path; supported divergent REL histories use semantic replay into a distinct destination and report replay counts. Divergent tails containing unsupported authenticated user-operation evidence are rejected rather than silently dropped. The internal Application verified-copy helpers also support same-owner REL/PHY prefix copies. There is no public Root/CLI PHY reconciliation API, cross-owner reconciliation, arbitrary semantic merge, or in-place rewrite.
 
-The public facade is a hard cut from the old `Cva` name; there is no compatibility alias. Normal runtime opens only current 2.1 REL/PHY files and has no 2.0/FRS07 reader or converter. Arbitrary Dream/Insomnia maintenance, a deployed network daemon, unrestricted provider administration, and public mutable store/Container access are outside this API.
+The public facade is a hard cut from the old `Cva` name; there is no compatibility alias. Normal runtime opens REL 2.1, REL 2.2 and PHY 2.1 files and has no 2.0/FRS07 reader or converter. Arbitrary Dream/Insomnia maintenance, a deployed network daemon, unrestricted provider administration, and public mutable store/Container access are outside this API.
 
 ## Errors and compatibility
 
@@ -281,7 +291,7 @@ Fallible product methods return `ProductError` or a more specific configuration 
 
 The serialized `ProductErrorKind` values are `wrong_format`, `admission`, `unauthorized`, `revoked`, `unavailable`, `unsupported`, `stale`, `conflict`, `writer_unavailable`, `publication_collision`, `io`, `verification`, and `invalid_input` (defined in [`src/error.rs`](../src/error.rs)), mapped exhaustively from Gateway, queue, and management errors. `ProtectedRelInfo.governing_profile_id` is `Option<String>` (`None` for passphrase-protected RELs, omitted in JSON), and `Rel::open_protected` / `Gateway::open_quiesced_rel` support quiesced verification, reconciliation, and inspection of passphrase-protected RELs. Refresh current cut/revision evidence after stale/conflict failures; inspect the existing writer after writer-unavailable; choose a new destination after publication collision. Authorization, format and verification failures require correcting the underlying authority/input or preserving the file for investigation, rather than blind publication retries.
 
-Runtime accepts the current REL 2.1 / PHY 2.1 format. It does not read the retired 2.0/FRS07 format or convert it. Public APIs intentionally use `Rel`, not the historical `Cva` facade. Copy maintenance creates a new verified destination and fails if that destination already exists.
+Runtime accepts REL 2.1, REL 2.2 and PHY 2.1. It does not read the retired 2.0/FRS07 format or convert it. Public APIs intentionally use `Rel`, not the historical `Cva` facade. Copy maintenance creates a new verified destination and fails if that destination already exists.
 
 A covered runtime failure exposes `ProductError::diagnostic()`. Its safe projection carries `code`, `summary`, `operation_ref`, `action` and optional provider status or retry delay. `safe_diagnostic()` also supplies a coarse projection for errors without a specific cause. A host can bind one reference to its synchronous call and reuse the returned detail at the error boundary. Use `kind()` for the existing recovery contract. An operation reference is an opaque log correlation value.
 

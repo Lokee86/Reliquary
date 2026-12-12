@@ -20,7 +20,7 @@ Documentation is part of the implementation. Update the canonical owner and affe
 
 ## Product invariants
 
-- Runtime admission supports current REL 2.1 and PHY 2.1. Old-format conversion is an offline, separately scoped operation.
+- Runtime admission supports REL 2.1 and 2.2 and PHY 2.1. Old-format conversion is an offline, separately scoped operation.
 - REL and PHY owner files are independent owners. Access to one does not grant access to another.
 - Only authenticated Instances with owner-specific grants perform hosted operations. Revocation is checked by the operation paths; filesystem paths and identifiers are not credentials.
 - Writes publish through the owning session and its durable commit boundary. Do not describe a completed in-memory step as durable until the product operation reports success.

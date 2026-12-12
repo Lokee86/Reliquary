@@ -7,6 +7,7 @@ pub(crate) mod copied_source;
 mod fragment_passages;
 mod history;
 mod import_receipts;
+pub(crate) mod moves;
 mod payload;
 mod publications;
 mod retained;
@@ -90,6 +91,7 @@ pub struct Archive {
     fragment_definitions: BTreeMap<crate::FragmentId, crate::FragmentDefinition>,
     fragment_versions: BTreeMap<crate::FragmentId, u64>,
     conversation_tombstones: BTreeMap<String, crate::ConversationTombstone>,
+    moves: Vec<moves::MovePublication>,
     copied_sources: copied_source::CopiedSources,
     conversation_titles: BTreeMap<String, crate::ConversationTitle>,
     archive_version: u64,
@@ -120,6 +122,7 @@ impl Archive {
             fragment_definitions: BTreeMap::new(),
             fragment_versions: BTreeMap::new(),
             conversation_tombstones: BTreeMap::new(),
+            moves: vec![],
             copied_sources: copied_source::CopiedSources::default(),
             conversation_titles: BTreeMap::new(),
             archive_version: 0,
@@ -334,11 +337,11 @@ impl Archive {
         {
             return Err(ArchiveError::InvalidField("terminal conversation"));
         }
-        if self.source_removed(&input.conversation_id, &input.id)
+        if self.blocked_turn(&input.conversation_id, &input.id)
             || input
                 .parent_id
                 .as_deref()
-                .is_some_and(|parent| self.source_removed(&input.conversation_id, parent))
+                .is_some_and(|parent| self.blocked_turn(&input.conversation_id, parent))
         {
             return Err(ArchiveError::InvalidField("removed copied source"));
         }
@@ -510,6 +513,20 @@ impl Archive {
         Ok(true)
     }
 
+    fn blocked_episode(
+        &self,
+        conversation_id: &str,
+        start_node_id: &str,
+        end_node_id: &str,
+    ) -> bool {
+        self.source_range_removed(conversation_id, start_node_id, end_node_id)
+            && !self.last_move(conversation_id).is_some_and(|m| {
+                m.phase == moves::MovePhase::Prepare
+                    && !self.blocked_turn(conversation_id, start_node_id)
+                    && !self.blocked_turn(conversation_id, end_node_id)
+            })
+    }
+
     /// Finalize an Episode over an ancestor-to-descendant range. Its stable ID
     /// depends only on conversation and endpoint node identities.
     pub fn put_episode(
@@ -527,7 +544,7 @@ impl Archive {
         if self.conversation_tombstones.contains_key(conversation_id) {
             return Err(ArchiveError::InvalidField("terminal conversation"));
         }
-        if self.source_range_removed(conversation_id, start_node_id, end_node_id) {
+        if self.blocked_episode(conversation_id, start_node_id, end_node_id) {
             return Err(ArchiveError::InvalidEpisodeRange);
         }
         let end = self.require_node(conversation_id, end_node_id)?;
@@ -1106,11 +1123,11 @@ impl Archive {
                 validate_text(&node.id, "node id")?;
                 validate_text(&node.conversation_id, "conversation id")?;
                 validate_text(&node.role, "role")?;
-                if self.source_removed(&node.conversation_id, &node.id)
+                if self.blocked_turn(&node.conversation_id, &node.id)
                     || node
                         .parent_id
                         .as_deref()
-                        .is_some_and(|parent| self.source_removed(&node.conversation_id, parent))
+                        .is_some_and(|parent| self.blocked_turn(&node.conversation_id, parent))
                 {
                     return Err(ArchiveError::CorruptRecord(
                         "turn uses removed copied source",

@@ -83,14 +83,23 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<AcceptedCopiedSourceChange, Archive
 }
 
 impl Archive {
+    pub(super) fn terminal_node(&self, c: &str, node: &str) -> bool {
+        self.copied_sources
+            .removed_nodes
+            .get(c)
+            .is_some_and(|rows| rows.contains_key(node))
+    }
+
     pub fn source_removal_version(&self) -> u64 {
         self.copied_sources.removal_version
     }
 
     pub fn source_removed_at(&self, conversation: &str, node: &str, removal_cut: u64) -> bool {
-        self.conversation_tombstones
-            .get(conversation)
-            .is_some_and(|tombstone| tombstone.archive_version <= removal_cut)
+        self.move_removed_at(conversation, node, removal_cut)
+            || self
+                .conversation_tombstones
+                .get(conversation)
+                .is_some_and(|tombstone| tombstone.archive_version <= removal_cut)
             || self
                 .copied_sources
                 .removed_nodes
@@ -116,7 +125,8 @@ impl Archive {
         {
             return true;
         }
-        let Some(removed) = self.copied_sources.removed_nodes.get(conversation) else {
+        let removed = self.copied_sources.removed_nodes.get(conversation);
+        if removed.is_none() && self.moves.is_empty() {
             return false;
         };
         let mut current = Some(end);
@@ -127,9 +137,10 @@ impl Archive {
             if turn.archive_version > range_archive_version {
                 return false;
             }
-            if removed
-                .get(id)
-                .is_some_and(|version| *version <= removal_cut)
+            if self.move_removed_at(conversation, id, removal_cut)
+                || removed
+                    .and_then(|rows| rows.get(id))
+                    .is_some_and(|version| *version <= removal_cut)
             {
                 return true;
             }
@@ -185,6 +196,17 @@ impl Archive {
         conversation_id: &str,
         source_sha256: &[u8; 32],
     ) -> Result<Option<CopiedSourceHead>, ArchiveError> {
+        if let Some(entry) = self.move_head(source_sha256) {
+            let t = &entry.transfer;
+            return Ok((t.request.namespace == namespace
+                && t.request.source_id == source_id
+                && t.request.conversation == conversation_id)
+                .then(|| CopiedSourceHead {
+                    branch_id: t.branch.clone(),
+                    node_id: t.leaf().map(str::to_owned),
+                    archive_version: entry.version,
+                }));
+        }
         if let Some(index) = self.copied_sources.resulting_heads.get(source_sha256) {
             let Some(accepted) = self.copied_sources.changes.get(*index) else {
                 return Ok(None);
@@ -249,7 +271,9 @@ impl Archive {
         conversation: &str,
         head: &CopiedSourceHead,
     ) -> bool {
-        if self.conversation_tombstones.contains_key(conversation)
+        if self.last_move(conversation).is_some_and(|r| {
+            r.version > head.archive_version || r.phase != moves::MovePhase::Activate
+        }) || self.conversation_tombstones.contains_key(conversation)
             || self
                 .copied_sources
                 .branch_rewinds
@@ -332,6 +356,11 @@ impl Archive {
             )?
             .ok_or_else(invalid)?;
         if !valid_identifier(&request.event_id) {
+            return Err(invalid());
+        }
+        if self.last_move(conversation).is_some_and(|r| {
+            r.phase != moves::MovePhase::Activate || r.version > head.archive_version
+        }) {
             return Err(invalid());
         }
         let archive_version = self.next_archive_version()?;

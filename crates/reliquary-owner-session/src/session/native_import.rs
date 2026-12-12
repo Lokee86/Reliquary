@@ -81,7 +81,10 @@ pub(super) fn validate_native_import_receipts(
                     .collect::<String>();
                 let id = import_id(container.owner_id(), &key);
                 if prefix.open_epoch().is_some()
-                    || !(rewind_heads.contains(&head)
+                    || !(archive
+                        .move_head(&head)
+                        .is_some_and(|m| m.version < change.receipt.archive_version)
+                        || rewind_heads.contains(&head)
                         || (received.contains(&id)
                             && matches!(
                                 prefix.status(&id),

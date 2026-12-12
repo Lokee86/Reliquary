@@ -1,4 +1,4 @@
-//! Physical REL/PHY container framing for the canonical 2.1 format.
+//! Physical REL/PHY container framing for REL 2.1/2.2 and PHY 2.1.
 //!
 //! This crate intentionally admits one signature/version pair. Format conversion
 //! belongs in a separate offline program, never in normal container open paths.
@@ -17,7 +17,9 @@ const FRAME_HEADER_LEN: u64 = 8;
 const SCAN_BUFFER_SIZE: usize = 64 * 1024;
 // Physical validation usually reads only frame headers and clock prefixes.
 const VALIDATION_BUFFER_SIZE: usize = 8 * 1024;
-const CURRENT_VERSION: FormatVersion = FormatVersion { major: 2, minor: 1 };
+pub const FORMAT_2_1: FormatVersion = FormatVersion { major: 2, minor: 1 };
+pub const REL_2_2: FormatVersion = FormatVersion { major: 2, minor: 2 };
+mod upgrade;
 
 mod checkpoint;
 pub use checkpoint::{CheckpointClock, LeasedContainer, PhysicalCheckpoint, VerifiedPrefix};
@@ -430,6 +432,7 @@ impl TailRepairPlan {
 /// Open file and lease. A shared lease backs readers; writers and repair sessions
 /// hold an exclusive lease for their full lifetime.
 pub struct Container {
+    version: FormatVersion,
     file: File,
     protection: Option<Arc<ProtectedStream>>,
     path: PathBuf,
@@ -455,19 +458,43 @@ impl Container {
         identity: ContainerIdentity,
         owner_id: [u8; 16],
     ) -> Result<Self, ContainerError> {
+        let version = match identity.file_kind {
+            FileKind::Reliquary => REL_2_2,
+            FileKind::Phylactery => FORMAT_2_1,
+        };
+        Self::create_version(path.as_ref(), identity, owner_id, version)
+    }
+
+    pub fn create_plain_like(
+        &self,
+        path: impl AsRef<Path>,
+        owner_id: [u8; 16],
+    ) -> Result<Self, ContainerError> {
+        if self.protection.is_some() {
+            return Err(ContainerError::ProtectionRequired);
+        }
+        Self::create_version(path.as_ref(), self.identity, owner_id, self.version)
+    }
+
+    fn create_version(
+        path: &Path,
+        identity: ContainerIdentity,
+        owner_id: [u8; 16],
+        version: FormatVersion,
+    ) -> Result<Self, ContainerError> {
         validate_identity(identity)?;
-        let path = path.as_ref();
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
             .create_new(true)
             .open(path)?;
         acquire_exclusive(&file)?;
-        let header = encode_header(identity, owner_id);
+        let header = encode_header(identity, owner_id, version);
         file.write_all(&header)?;
         file.sync_all()?;
         file.seek(SeekFrom::Start(HEADER_LEN))?;
         Ok(Self::from_lease(
+            version,
             file,
             path,
             identity,
@@ -478,6 +505,7 @@ impl Container {
     }
 
     fn from_lease(
+        version: FormatVersion,
         file: File,
         path: &Path,
         identity: ContainerIdentity,
@@ -486,6 +514,7 @@ impl Container {
         protection: Option<ProtectedStream>,
     ) -> Self {
         Self {
+            version,
             file,
             protection: protection.map(Arc::new),
             path: path.to_path_buf(),
@@ -512,7 +541,7 @@ impl Container {
         owner: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<Self, ContainerError> {
-        Self::create_encrypted_rel(path.as_ref(), scope, owner, key, None)
+        Self::create_encrypted_rel(path.as_ref(), scope, owner, key, None, REL_2_2)
     }
 
     pub fn create_passphrase_rel(
@@ -526,6 +555,7 @@ impl Container {
             protection.owner(),
             protection.key(),
             Some(protection.wrapped()),
+            REL_2_2,
         )
     }
 
@@ -546,7 +576,14 @@ impl Container {
         if !stream.matches_key(key) {
             return Err(ContainerError::ProtectionAuthentication);
         }
-        Self::create_encrypted_rel(path, self.identity.scope, owner, key, stream.wrapped_key())
+        Self::create_encrypted_rel(
+            path,
+            self.identity.scope,
+            owner,
+            key,
+            stream.wrapped_key(),
+            self.version,
+        )
     }
 
     fn create_encrypted_rel(
@@ -555,13 +592,15 @@ impl Container {
         owner: ProtectedOwner,
         key: &ProtectionKey,
         wrapped_key: Option<WrappedKey>,
+        version: FormatVersion,
     ) -> Result<Self, ContainerError> {
         let identity = ContainerIdentity::reliquary(scope);
         let mut file = Self::create_protected_file(path)?;
         let stream = ProtectedStream::create(&mut file, owner, key, wrapped_key)?;
-        stream.append_bytes(&mut file, &encode_header(identity, owner.owner_id))?;
+        stream.append_bytes(&mut file, &encode_header(identity, owner.owner_id, version))?;
         file.sync_all()?;
         Ok(Self::from_lease(
+            version,
             file,
             path,
             identity,
@@ -669,12 +708,13 @@ impl Container {
             offset += count as u64;
             header = &mut header[count..];
         }
-        let (identity, owner_id) = decode_header(&bytes)?;
+        let (identity, owner_id, version) = decode_header(&bytes)?;
         check_kind(identity, Some(FileKind::Reliquary))?;
         if owner_id != expected.owner_id {
             return Err(ContainerError::WrongOwner);
         }
         Ok(Self::from_lease(
+            version,
             file,
             path,
             identity,
@@ -748,12 +788,14 @@ impl Container {
         owner: Option<[u8; 16]>,
     ) -> Result<Self, ContainerError> {
         let mut file = Self::open_file_for_lease(path, mode, false)?;
-        let (identity, owner_id) = read_header(&mut file)?;
+        let (identity, owner_id, version) = read_header(&mut file)?;
         check_kind(identity, kind)?;
         if owner.is_some_and(|expected| expected != owner_id) {
             return Err(ContainerError::WrongOwner);
         }
-        Ok(Self::from_lease(file, path, identity, owner_id, mode, None))
+        Ok(Self::from_lease(
+            version, file, path, identity, owner_id, mode, None,
+        ))
     }
 
     fn open_file_for_lease(
@@ -795,10 +837,19 @@ impl Container {
         self.write_epoch
     }
     pub fn version(&self) -> FormatVersion {
-        CURRENT_VERSION
+        self.version
     }
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Refresh the name after a verified same-volume installation.
+    pub fn rebind_installed_path(&mut self, path: &Path) -> Result<(), ContainerError> {
+        if !self.names_same_file(path)? {
+            return Err(ContainerError::UnstableSnapshot);
+        }
+        self.path = path.to_path_buf();
+        Ok(())
     }
 
     /// Stable identity of the opened physical file, independent of its path.
@@ -1381,11 +1432,15 @@ impl PhysicalCursor<'_> {
     }
 }
 
-fn encode_header(identity: ContainerIdentity, owner_id: [u8; 16]) -> [u8; HEADER_LEN as usize] {
+fn encode_header(
+    identity: ContainerIdentity,
+    owner_id: [u8; 16],
+    version: FormatVersion,
+) -> [u8; HEADER_LEN as usize] {
     let mut bytes = [0; HEADER_LEN as usize];
     bytes[..8].copy_from_slice(&MAGIC);
-    bytes[8..10].copy_from_slice(&CURRENT_VERSION.major.to_le_bytes());
-    bytes[10..12].copy_from_slice(&CURRENT_VERSION.minor.to_le_bytes());
+    bytes[8..10].copy_from_slice(&version.major.to_le_bytes());
+    bytes[10..12].copy_from_slice(&version.minor.to_le_bytes());
     bytes[12..16].copy_from_slice(&(HEADER_LEN as u32).to_le_bytes());
     bytes[16] = match identity.file_kind {
         FileKind::Reliquary => 1,
@@ -1401,7 +1456,9 @@ fn encode_header(identity: ContainerIdentity, owner_id: [u8; 16]) -> [u8; HEADER
     bytes
 }
 
-fn read_header(file: &mut File) -> Result<(ContainerIdentity, [u8; 16]), ContainerError> {
+fn read_header(
+    file: &mut File,
+) -> Result<(ContainerIdentity, [u8; 16], FormatVersion), ContainerError> {
     let mut bytes = [0; HEADER_LEN as usize];
     file.seek(SeekFrom::Start(0))?;
     file.read_exact(&mut bytes).map_err(header_read_error)?;
@@ -1418,7 +1475,7 @@ fn header_read_error(error: io::Error) -> ContainerError {
 
 fn decode_header(
     bytes: &[u8; HEADER_LEN as usize],
-) -> Result<(ContainerIdentity, [u8; 16]), ContainerError> {
+) -> Result<(ContainerIdentity, [u8; 16], FormatVersion), ContainerError> {
     if protected::is_signature(&bytes[..8]) {
         return Err(ContainerError::ProtectionRequired);
     }
@@ -1436,7 +1493,7 @@ fn decode_header(
         major: u16::from_le_bytes([bytes[8], bytes[9]]),
         minor: u16::from_le_bytes([bytes[10], bytes[11]]),
     };
-    if version != CURRENT_VERSION {
+    if version != FORMAT_2_1 && !(version == REL_2_2 && bytes[16] == 1) {
         return Err(ContainerError::UnsupportedVersion(version));
     }
     let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
@@ -1460,7 +1517,7 @@ fn decode_header(
     };
     let identity = ContainerIdentity { file_kind, scope };
     validate_identity(identity)?;
-    Ok((identity, bytes[24..40].try_into().unwrap()))
+    Ok((identity, bytes[24..40].try_into().unwrap(), version))
 }
 
 fn validate_identity(identity: ContainerIdentity) -> Result<(), ContainerError> {
@@ -1509,6 +1566,81 @@ mod tests {
     }
     fn rel() -> ContainerIdentity {
         ContainerIdentity::reliquary(ReliquaryScope::Project)
+    }
+
+    #[test]
+    fn upgrade_copies_legacy_rel_with_unchanged_frames_and_protection() {
+        let d = Dir::new();
+        let owner = ProtectedOwner {
+            profile_id: [3; 16],
+            owner_id: [5; 16],
+            key_id: [9; 16],
+        };
+        let key = ProtectionKey::from_bytes([4; 32]);
+        let pass = PassphraseProtection::create(owner.owner_id, "test only").unwrap();
+        for mode in 0..3 {
+            let p = d.0.join(format!("old{mode}"));
+            let dst = d.0.join(format!("new{mode}"));
+            let (mut c, k) = match mode {
+                0 => (
+                    Container::create_version(&p, rel(), owner.owner_id, FORMAT_2_1).unwrap(),
+                    None,
+                ),
+                1 => (
+                    Container::create_encrypted_rel(&p, rel().scope, owner, &key, None, FORMAT_2_1)
+                        .unwrap(),
+                    Some(&key),
+                ),
+                _ => (
+                    Container::create_encrypted_rel(
+                        &p,
+                        rel().scope,
+                        pass.owner(),
+                        pass.key(),
+                        Some(pass.wrapped()),
+                        FORMAT_2_1,
+                    )
+                    .unwrap(),
+                    Some(pass.key()),
+                ),
+            };
+            c.append(b"synthetic turn for 2.2").unwrap();
+            c.sync().unwrap();
+            let mut old = Vec::new();
+            c.physical_bytes().unwrap().read_to_end(&mut old).unwrap();
+            let checkpoint = c.capture_checkpoint(None).unwrap().0;
+            let upgraded = c.upgrade_rel_copy(&dst, k).unwrap();
+            assert_eq!(upgraded.version(), REL_2_2);
+            assert_eq!(upgraded.identity(), c.identity());
+            assert_eq!(upgraded.read_frames().unwrap(), c.read_frames().unwrap());
+            assert_eq!(upgraded.protected_owner(), c.protected_owner());
+            drop(upgraded);
+            assert!(c.upgrade_rel_copy(&dst, k).is_err());
+            drop(c);
+            assert_eq!(fs::read(&p).unwrap(), old);
+            if mode == 2 {
+                PassphraseProtection::unlock(&dst, "test only").unwrap();
+            }
+            if mode == 0 {
+                let (_, prefix) =
+                    Container::prepare_checkpoint_open(&dst, false, FileKind::Reliquary, None)
+                        .unwrap()
+                        .finish(Some(checkpoint))
+                        .unwrap();
+                assert!(prefix.is_none());
+            }
+        }
+        let phy = d.0.join("user.phy");
+        let c = Container::create(&phy, ContainerIdentity::phylactery(), [1; 16]).unwrap();
+        assert_eq!(c.version(), FORMAT_2_1);
+        drop(c);
+        let mut bytes = fs::read(&phy).unwrap();
+        bytes[10] = 2;
+        fs::write(&phy, bytes).unwrap();
+        assert!(matches!(
+            Container::open_writer(phy),
+            Err(ContainerError::UnsupportedVersion(REL_2_2))
+        ));
     }
 
     #[test]
@@ -1724,8 +1856,8 @@ mod tests {
     fn version_reservations_and_bound_envelopes_replay_in_2_1() {
         let d = Dir::new();
         let p = d.0.join("clock.rel");
-        let mut c = Container::create(&p, rel(), [5; 16]).unwrap();
-        assert_eq!(c.version(), FormatVersion { major: 2, minor: 1 });
+        let mut c = Container::create_version(&p, rel(), [5; 16], FORMAT_2_1).unwrap();
+        assert_eq!(c.version(), FORMAT_2_1);
         assert_eq!(c.reserve_version(Some(100)).unwrap(), 1);
         c.append_bound_publication_envelope(1, b"MEMORY01body")
             .unwrap();
@@ -1988,7 +2120,7 @@ mod tests {
         let d = Dir::new();
         let p = d.0.join("data.rel");
         let mut c = Container::create(&p, rel(), [7; 16]).unwrap();
-        assert_eq!(c.version(), CURRENT_VERSION);
+        assert_eq!(c.version(), REL_2_2);
         let object = c.append(b"hello").unwrap();
         c.sync().unwrap();
         drop(c);
@@ -2003,7 +2135,7 @@ mod tests {
         );
         let bytes = fs::read(&p).unwrap();
         assert_eq!(&bytes[..8], &MAGIC);
-        assert_eq!(&bytes[8..12], &[2, 0, 1, 0]);
+        assert_eq!(&bytes[8..12], &[2, 0, 2, 0]);
         assert_eq!(&bytes[12..16], &40u32.to_le_bytes());
     }
 
@@ -2155,7 +2287,7 @@ mod tests {
                 .unwrap()
                 .read_exact(&mut raw_header)
                 .unwrap();
-            assert_eq!(raw_header, encode_header(rel(), [5; 16]));
+            assert_eq!(raw_header, encode_header(rel(), [5; 16], REL_2_2));
             let mut complete = Vec::new();
             right
                 .next_frame()

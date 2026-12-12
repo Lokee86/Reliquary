@@ -15,7 +15,88 @@ use reliquary_application::native_import_source::{
 use reliquary_owner_session::{MemoryRetentionBinding, MemoryRetentionStatus};
 use sha2::{Digest, Sha256};
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationMoveReceipt {
+    pub move_id: String,
+    pub source: [u8; 16],
+    pub destination: [u8; 16],
+    pub previous_head: [u8; 32],
+    pub resulting_head: [u8; 32],
+    pub receipt_digest: [u8; 32],
+    pub transfer_digest: [u8; 32],
+    pub generation: u64,
+    pub histories: [[u8; 32]; 2],
+}
+
 impl Instance {
+    pub fn move_hermes_copy(
+        &self,
+        request: reliquary_owner_session::model::MoveRequest,
+        keys: [Option<&reliquary_owner_session::ProtectionKey>; 2],
+    ) -> Result<ConversationMoveReceipt, GatewayError> {
+        let from = OwnerId::from_bytes(request.source);
+        let to = OwnerId::from_bytes(request.destination);
+        if from == to {
+            return Err(GatewayError::NativeImportConflict);
+        }
+        self.with_processing_publication(|| {
+            let _credentials = self
+                .credential_publication
+                .read()
+                .map_err(|_| GatewayError::RegistryPoisoned)?;
+            self.authorize_rel_access(from)?;
+            self.authorize_rel_access(to)?;
+            let _topology = self
+                .rel_topology
+                .read()
+                .map_err(|_| GatewayError::RegistryPoisoned)?;
+            let get = |id| -> Result<_, GatewayError> {
+                let owners = self
+                    .owners
+                    .read()
+                    .map_err(|_| GatewayError::RegistryPoisoned)?;
+                match owners.get(&id) {
+                    Some(MountedOwner::RelWriter(w)) => Ok(Arc::clone(w)),
+                    _ => Err(GatewayError::WriterUnavailable),
+                }
+            };
+            let a = get(from.min(to))?;
+            let b = get(from.max(to))?;
+            let mut left = a
+                .writer
+                .lock()
+                .map_err(|_| GatewayError::RegistryPoisoned)?;
+            let mut right = b
+                .writer
+                .lock()
+                .map_err(|_| GatewayError::RegistryPoisoned)?;
+            let (source, destination) = if from < to {
+                (&mut *left, &mut *right)
+            } else {
+                (&mut *right, &mut *left)
+            };
+            let plan = source.prepare_conversation_move(destination, request)?;
+            if let Some(phy) = plan.receipt.copied_source_phy {
+                self.authorize_ego_phy(OwnerId::from_bytes(phy))?;
+            }
+            self.ensure_credential_active()?;
+            source.upgrade_move_pair(destination, &plan.request.id, keys)?;
+            source.move_conversation(destination, &plan)?;
+            self.ensure_credential_active()?;
+            Ok(ConversationMoveReceipt {
+                move_id: plan.request.id,
+                source: plan.request.source,
+                destination: plan.request.destination,
+                previous_head: plan.request.head,
+                resulting_head: plan.receipt.import_key,
+                receipt_digest: plan.receipt.receipt_digest,
+                transfer_digest: plan.digest,
+                generation: plan.lineage.len() as u64 + 1,
+                histories: plan.histories,
+            })
+        })?
+    }
+
     pub fn prepare_memory_retention(
         &self,
         owner: OwnerId,

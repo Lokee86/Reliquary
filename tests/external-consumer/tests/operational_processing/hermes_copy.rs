@@ -1,4 +1,6 @@
 use super::*;
+#[path = "hermes_copy/conversation_moves.rs"]
+mod conversation_moves;
 
 #[path = "hermes_copy/maintenance.rs"]
 mod maintenance;

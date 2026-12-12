@@ -44,6 +44,10 @@ impl HermesCopyScope {
         })
     }
 
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
     /// Stable native key. The receipt retains the separate original session ID.
     pub fn conversation_id(&self) -> String {
         let mut digest = Sha256::new();

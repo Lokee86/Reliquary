@@ -7,8 +7,9 @@ pub(super) fn write_filtered_without_manifest(
     path: &Path,
     removed: &BTreeSet<u64>,
 ) -> Result<(), String> {
-    let mut target =
-        Container::create(path, source.identity(), source.owner_id()).map_err(|e| e.to_string())?;
+    let mut target = source
+        .create_plain_like(path, source.owner_id())
+        .map_err(|e| e.to_string())?;
     let mut relocated = BTreeMap::new();
     for_each_frame(source, |object, bytes| {
         if removed.contains(&object.offset) {

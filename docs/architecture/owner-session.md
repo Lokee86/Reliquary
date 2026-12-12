@@ -101,6 +101,16 @@ The governing service can resolve a named accepted copied-source receipt or the 
 
 Terminal Memory pruning reuses the same validated frame transform for ordinary copies and protected artifacts. A candidate retains the source's storage mode. For an encrypted REL, the transform reads the authenticated stream under the writer lease and writes encrypted frames directly to the candidate. Reopening the candidate verifies the terminal manifest, retained history and owner clocks.
 
+## Moving a copied conversation
+
+The [pair of writers](../../crates/reliquary-owner-session/src/session/conversation_move.rs) validates the captured branch and eligible evidence before upgrading either REL. The transfer preserves exact turns, local attachments, Echoes, Episodes, ordinary Memories and tracked Freshness. Shared branch evidence remains accessible in the source. Incomplete provenance cannot bring another chat into the destination.
+
+A return matches Memory identities through the accepted move lineage. Reusing a body appends a provenance revision. That revision forces review of old citations through the existing Observation standing check. Missing evidence stays hidden, and terminal deletion and rewind exclusions still apply. Manual Relationships continue to require eligible participants and evidence. Claims and manual edges stay local. The original private reference can follow a matching activated receipt only on an authorized mount. The PHY file stays unchanged.
+
+The writer remaps [internal Memory links](../../crates/reliquary-owner-session/src/session/conversation_move/links.rs) when both endpoints travel. A transferred mention can bind to an existing Entity only through current, uncontested identity evidence. Other matches remain unresolved. [Vector reuse](../../crates/reliquary-owner-session/src/session/conversation_move/vectors.rs) checks the Memory body or Archive fragment input and embedding profile. Rebuild incomplete generations through ordinary vector publication.
+
+[Disposable move test](../../tests/external-consumer/tests/operational_processing/hermes_copy/conversation_moves.rs) · [Storage and recovery](storage.md#rel-22-conversation-moves)
+
 ## Fixed-pool Dream recovery
 
 Each REL or PHY owns its pending Dream capture. The versioned `RELDRX01` records bind candidate pairs to immutable Memory revisions and the captured inference inputs. Synced result pages record checked classifications, verification outcomes and ineligible work. Reopen restores the same capture and reuses a checked classification for any outstanding verification.

@@ -63,7 +63,8 @@ pub fn prune_terminal_relationship_descriptions_copy(
     let digest = manifest.digest()?;
     let source_bytes = fs::metadata(source_path).map_err(|e| e.to_string())?.len();
     let staged = StagedCopy::create(destination)?;
-    let mut dest = Container::create(&staged.path, source.identity(), source.owner_id())
+    let mut dest = source
+        .create_plain_like(&staged.path, source.owner_id())
         .map_err(|e| e.to_string())?;
     let mut seen = BTreeSet::new();
     let mut generations = BTreeMap::new();

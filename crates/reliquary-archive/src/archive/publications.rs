@@ -26,6 +26,10 @@ impl Archive {
             bound_reservation: publication.envelope.bound_reservation,
         };
         let (first_local, first_global, import_receipt_key) = match publication.body {
+            Body::Applying(payload) if payload.starts_with(moves::MARKER) => {
+                self.replay_move(container, &payload[8..])?;
+                (archive_version, coordinate.global_version, None)
+            }
             Body::Applying(payload) => {
                 let record = decode_record(payload)?.ok_or_else(invalid_coordinate)?;
                 if matches!(
@@ -158,7 +162,7 @@ impl Archive {
         validate_text(&episode.conversation_id, "conversation id")?;
         validate_text(&episode.start_node_id, "Episode start node id")?;
         validate_text(&episode.end_node_id, "Episode end node id")?;
-        if self.source_range_removed(
+        if self.blocked_episode(
             &episode.conversation_id,
             &episode.start_node_id,
             &episode.end_node_id,

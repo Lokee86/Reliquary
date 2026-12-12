@@ -246,7 +246,7 @@ impl Container {
         ))
     }
 
-    fn hash_physical_bytes(
+    pub(super) fn hash_physical_bytes(
         &self,
         offset: u64,
         end: u64,

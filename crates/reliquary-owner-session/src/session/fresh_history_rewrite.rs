@@ -131,7 +131,9 @@ pub fn rewrite_memory_history_copy(
         FileKind::Reliquary => {
             let session = RelSession::open(&source, graph_admission, [], [])
                 .map_err(|error| error.to_string())?;
-            if !session.archive.copied_source_changes().is_empty() {
+            if !session.archive.copied_source_changes().is_empty()
+                || !session.archive.moves().is_empty()
+            {
                 return Err("fresh-history rewrite cannot preserve copied source changes".into());
             }
             if session.observation_publication_version() != 0 {
@@ -200,7 +202,8 @@ pub fn rewrite_memory_history_copy(
     }
 
     let staged = StagedCopy::create(destination_path)?;
-    let mut target = Container::create(&staged.path, source.identity(), destination_owner_id)
+    let mut target = source
+        .create_plain_like(&staged.path, destination_owner_id)
         .map_err(|error| error.to_string())?;
     super::create::initialize_owner(&mut target).map_err(|error| error.to_string())?;
     for payload in dependency_frames {

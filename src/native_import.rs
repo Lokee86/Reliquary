@@ -127,7 +127,66 @@ impl NativeImportPlan {
     }
 }
 
+pub use reliquary_runtime_gateway::ConversationMoveReceipt;
+
 impl Instance {
+    /// Transfer only evidence from a completed authenticated copy. The same move ID is retryable.
+    pub fn move_hermes_copy(
+        &self,
+        source: OwnerId,
+        destination: OwnerId,
+        scope: &HermesCopyScope,
+        head: [u8; 32],
+        move_id: &str,
+    ) -> Result<ConversationMoveReceipt, ProductError> {
+        let keys = [
+            self.passphrase_for_move(source)?,
+            self.passphrase_for_move(destination)?,
+        ];
+        self.move_copy_with_keys(
+            source,
+            destination,
+            scope,
+            head,
+            move_id,
+            keys.each_ref().map(|key| key.as_ref().map(|p| p.key())),
+        )
+    }
+
+    pub(crate) fn move_copy_with_keys(
+        &self,
+        source: OwnerId,
+        destination: OwnerId,
+        scope: &HermesCopyScope,
+        head: [u8; 32],
+        move_id: &str,
+        keys: [Option<&reliquary_owner_session::ProtectionKey>; 2],
+    ) -> Result<ConversationMoveReceipt, ProductError> {
+        self.require(OwnerGrant::OperateRel(source))?;
+        self.require(OwnerGrant::OperateRel(destination))?;
+        if source == destination
+            || move_id.is_empty()
+            || move_id.len() > 128
+            || !move_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".:_-".contains(&b))
+        {
+            return Err(ProductError::invalid("invalid conversation move identity"));
+        }
+        Ok(self.inner.move_hermes_copy(
+            reliquary_owner_session::model::MoveRequest {
+                id: move_id.to_owned(),
+                source: source.as_bytes(),
+                destination: destination.as_bytes(),
+                head,
+                source_id: scope.session_id().to_owned(),
+                namespace: scope.namespace(self.principal()),
+                conversation: scope.conversation_id(),
+            },
+            keys,
+        )?)
+    }
+
     /// Check the current writable recording owner and derive a stable request binding.
     pub fn prepare_memory_retention(
         &self,

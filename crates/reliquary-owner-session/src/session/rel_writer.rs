@@ -161,6 +161,7 @@ impl RelWriter {
         path: impl AsRef<Path>,
         expected: Option<[u8; 16]>,
     ) -> Result<Self, OwnerSessionError> {
+        Self::recover_move_upgrade(path.as_ref(), expected, None)?;
         let (container, session, checkpoint) =
             super::checkpoint::open(path.as_ref(), true, expected)?;
         Ok(Self {
@@ -176,6 +177,7 @@ impl RelWriter {
         owner: ProtectedOwner,
         key: &ProtectionKey,
     ) -> Result<Self, OwnerSessionError> {
+        Self::recover_move_upgrade(path.as_ref(), Some(owner.owner_id), Some((owner, key)))?;
         let (container, session, checkpoint) =
             super::checkpoint::open_protected(path.as_ref(), true, owner, key)?;
         Ok(Self {
@@ -806,7 +808,7 @@ impl RelWriter {
         Ok(id)
     }
 
-    fn admit_finalized_archive_episode(
+    pub(super) fn admit_finalized_archive_episode(
         &mut self,
         id: reliquary_archive::EpisodeId,
     ) -> Result<(), OwnerSessionError> {

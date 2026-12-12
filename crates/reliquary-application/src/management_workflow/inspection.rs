@@ -235,6 +235,7 @@ pub fn inspection_cut(read: &ManagementRead<'_>) -> InspectionCut {
 
 #[derive(Clone, Copy, Debug)]
 pub struct MountedOwnerInfo {
+    pub format: &'static str,
     pub scope: OwnerScope,
     pub memory_count: usize,
     pub memory_version: u64,
@@ -246,6 +247,7 @@ pub struct MountedOwnerInfo {
 pub fn mounted_owner_info(read: ManagementRead<'_>) -> MountedOwnerInfo {
     let cut = inspection_cut(&read);
     MountedOwnerInfo {
+        format: read.rel.map_or("2.1", |r| r.format_version()),
         scope: read.rel.map_or(OwnerScope::Unspecified, |rel| rel.scope()),
         memory_count: read.memory_count(),
         memory_version: cut.memory,

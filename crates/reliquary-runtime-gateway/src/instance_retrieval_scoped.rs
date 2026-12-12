@@ -393,11 +393,37 @@ impl Instance {
             }
         }
         let mut withdrawn = BTreeSet::new();
+        let mut pending = Vec::new();
         for (owner, sources) in source_owners {
             match self.with_reliquary(owner, |rel| {
                 for (id, source) in sources {
                     if rel.routed_memory_source_removed(source) {
                         withdrawn.insert(id);
+                        if let Some(route) = rel.routed_move_destination(source) {
+                            pending.push((id, source.clone(), route));
+                        }
+                    }
+                }
+            }) {
+                Ok(()) | Err(GatewayError::UnknownOwner(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        // Never acquire two REL read guards together. Only a matching activation
+        // on an authorized, mounted destination releases the hidden PHY result.
+        let mut seen = BTreeSet::new();
+        while let Some((id, mut proof, (owner, key))) = pending.pop() {
+            let target = OwnerId::from_bytes(owner);
+            if !self.rel_grants.contains(&target) || !seen.insert((id, key)) {
+                continue;
+            }
+            proof.owner_id = owner.iter().map(|b| format!("{b:02x}")).collect();
+            match self.with_reliquary(target, |rel| {
+                if rel.received_routed_move(key, &proof) {
+                    if !rel.routed_memory_source_removed(&proof) {
+                        withdrawn.remove(&id);
+                    } else if let Some(next) = rel.routed_move_destination(&proof) {
+                        pending.push((id, proof, next));
                     }
                 }
             }) {

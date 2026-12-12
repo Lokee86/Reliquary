@@ -299,6 +299,8 @@ pub struct RelSession {
     container_identity: ContainerIdentity,
     #[serde(skip)]
     container_path: PathBuf,
+    #[serde(skip)]
+    rel_2_2: bool,
     history_generation: [u8; 32],
     container_file_identity: (u64, u64),
     #[serde(skip)]
@@ -1183,6 +1185,8 @@ pub use verification_observation::{
     MemoryHistoryCutObservation, MemoryIdPage, MemoryOwnerHistoryObservation,
     MemoryPublicationOrigin, ReadOnlyCurrentOwnerObserver,
 };
+mod conversation_move;
+mod move_upgrade;
 mod rel_writer;
 pub use management::{
     ManagementRead, RelConversationSummary, RelImportedSource, RelSourceTurn, RelTranscriptTurn,

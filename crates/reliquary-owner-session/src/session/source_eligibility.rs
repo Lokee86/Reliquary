@@ -33,6 +33,9 @@ impl<'a> SourceEligibility<'a> {
         if self.cut == 0 || self.archive.source_removal_version() == 0 {
             return true;
         }
+        if self.archive.moved_memory_hidden(record.id.0, self.cut) {
+            return false;
+        }
         let source = record.source_ref.as_ref();
         if source.is_some_and(|source| !matches_owner(&source.owner_id, &self.owner)) {
             return true;
@@ -131,6 +134,62 @@ impl RelSession {
             .memories
             .revision_record(id, Some(revision))
             .is_ok_and(|record| self.source_eligibility().allows(record))
+    }
+
+    /// Follow a private citation using only the signed-in owner's visible, activated
+    /// Archive receipts. The PHY and its original proof are never rewritten.
+    pub fn routed_move_destination(
+        &self,
+        source: &MemorySourceRef,
+    ) -> Option<([u8; 16], [u8; 32])> {
+        if !matches_owner(&source.owner_id, &self.owner_id) {
+            return None;
+        }
+        let episode = self.archive.episode(EpisodeId(source.source_episode_id))?;
+        let c = &episode.conversation_id;
+        let entry = self.archive.last_move(c)?;
+        if entry.phase != reliquary_archive::MovePhase::Depart {
+            return None;
+        }
+        for (conversation, node) in [
+            (Some(c), Some(&episode.start_node_id)),
+            (Some(c), Some(&episode.end_node_id)),
+            (Some(c), Some(&source.source_node_id)),
+            (
+                source.content_source_conversation_id.as_ref(),
+                source.content_source_node_id.as_ref(),
+            ),
+            (
+                source.grounding_source_conversation_id.as_ref(),
+                source.grounding_source_node_id.as_ref(),
+            ),
+        ] {
+            match (conversation, node) {
+                (None, None) => continue,
+                (Some(id), Some(uid))
+                    if id == c
+                        && entry
+                            .transfer
+                            .messages()
+                            .iter()
+                            .any(|m| &m.source_id == uid) => {}
+                _ => return None,
+            }
+        }
+        Some((
+            entry.transfer.request.destination,
+            entry.transfer.receipt.import_key,
+        ))
+    }
+
+    pub fn received_routed_move(&self, receipt: [u8; 32], source: &MemorySourceRef) -> bool {
+        self.archive.move_head(&receipt).is_some_and(|m| {
+            m.transfer.request.destination == self.owner_id
+                && self
+                    .archive
+                    .episode(EpisodeId(source.source_episode_id))
+                    .is_some_and(|e| e.conversation_id == m.transfer.request.conversation)
+        })
     }
 
     /// Check the cited turns of a Memory routed from this REL to a PHY.

@@ -509,6 +509,7 @@ pub use instance_context::{
 };
 mod instance_management;
 mod instance_native_import;
+pub use instance_native_import::ConversationMoveReceipt;
 mod instance_owner;
 mod instance_passive_retrieval;
 mod instance_rel_dependencies;

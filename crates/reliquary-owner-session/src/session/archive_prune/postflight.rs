@@ -20,6 +20,7 @@ pub(super) fn verify_reopened(
             != archive
                 .import_receipts()
                 .map_err(|error| error.to_string())?
+        || retained.moves() != archive.moves()
         || retained.copied_source_changes() != archive.copied_source_changes()
         || retained.project_backing_bindings() != archive.project_backing_bindings()
         || after.archive_vectors.infos() != before.archive_vectors.infos()

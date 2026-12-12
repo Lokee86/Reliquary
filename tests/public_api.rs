@@ -585,7 +585,7 @@ fn current_rel_and_phylactery_reopen_with_stable_identity_and_kind_checks() {
         Phylactery::open(&phy_path).unwrap().owner_id(),
         phy.owner_id()
     );
-    assert_eq!(rel.info().unwrap().format, "2.1");
+    assert_eq!(rel.info().unwrap().format, "2.2");
     assert_eq!(
         Rel::open(&phy_path).err().unwrap().kind(),
         ProductErrorKind::WrongFormat

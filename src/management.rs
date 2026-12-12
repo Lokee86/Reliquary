@@ -280,7 +280,7 @@ impl Instance {
             .inner
             .mounted_management_info(owner.into(), kind == OwnerKind::Phylactery)?;
         Ok(crate::OwnerInfo {
-            format: "2.1",
+            format: info.format,
             kind,
             owner_id: owner,
             scope: info.scope.into(),

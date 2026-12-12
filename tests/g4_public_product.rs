@@ -73,7 +73,7 @@ fn public_product_creates_and_reopens_isolated_rel_and_phy_owners() {
     for (path, expected_id) in rel_paths.iter().zip(rel_ids) {
         assert!(Rel::create(path).is_err());
         let info = Rel::verify(path).unwrap();
-        assert_eq!(info.format, "2.1");
+        assert_eq!(info.format, "2.2");
         assert_eq!(info.kind, OwnerKind::Rel);
         assert_eq!(info.owner_id, expected_id);
         assert_eq!(info.scope, OwnerScope::Unspecified);

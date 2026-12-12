@@ -75,6 +75,7 @@ pub use archive::copied_source::{
     CopiedSourceChangeRequest, CopiedSourceHead,
 };
 pub use archive::file_id_from_bytes;
+pub use archive::moves::{MovePhase, MovePublication, MoveRequest, MovedMemory, Transfer};
 pub use archive::validate_project_file_reference;
 
 /// Identify an import receipt at its physical position during owner replay.
@@ -200,7 +201,9 @@ pub fn copied_source_change_in_frame(
 /// Identify the source removal carriers that can replay against the Archive checkpoint.
 pub fn is_source_removal_publication(payload: &[u8]) -> Result<bool, ArchiveError> {
     Ok(applying_archive_payload(payload)?.is_some_and(|body| {
-        body.starts_with(b"RELCTM01") || body.starts_with(archive::copied_source::MARKER)
+        body.starts_with(archive::moves::MARKER)
+            || body.starts_with(b"RELCTM01")
+            || body.starts_with(archive::copied_source::MARKER)
     }))
 }
 

@@ -101,7 +101,8 @@ pub fn prune_terminal_entity_descriptions_copy(
     let manifest_bytes = manifest.encode()?;
     let source_bytes = fs::metadata(source_path).map_err(|e| e.to_string())?.len();
     let staged = StagedCopy::create(destination)?;
-    let mut target = Container::create(&staged.path, source.identity(), source.owner_id())
+    let mut target = source
+        .create_plain_like(&staged.path, source.owner_id())
         .map_err(|e| e.to_string())?;
     let mut replaced = BTreeSet::new();
     let mut relocated_generations = BTreeMap::new();
