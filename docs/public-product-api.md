@@ -202,9 +202,13 @@ The optional status section includes admission disposition, the control revision
 
 ### Conversation moves
 
-Call `Instance::move_hermes_copy(source, destination, &scope, head, move_id)` for a settled copied chat. Both RELs must be mounted for writing with `OperateRel` grants. Keep the original profile, conversation identity and exact current head. Persist a unique move ID and the requested route before calling. For governed access, `GovernedRelOperation::MoveSource` checks export and withdrawal on the source and capture and import on the destination.
+Call `Instance::move_hermes_copy(source, destination, &scope, head, move_id)` for a staged or settled copied chat. Both RELs must be mounted for writing with `OperateRel` grants. Keep the original profile, conversation identity and exact current head. Persist a unique move ID and the requested route before calling. For governed access, `GovernedRelOperation::MoveSource` checks export and withdrawal on the source and capture and import on the destination.
 
-The current writer requires both import epochs to be closed. Finish pending capture and rewind work before retrying. A Memory with citations outside the moving branch stays out of the destination. The move does not run fresh extraction, recompute Communities or invoke a model. Project-backed external attachments cannot be copied as owned payloads.
+Stage committed turns and reconcile pending rewinds first. An open source import must match this copied chat and head exactly. An unrelated open import or a busy destination blocks the move. Project-backed external attachments cannot be copied as owned payloads.
+
+The move works offline. Check the receipt’s `source_work` and `destination_work` after activation. Resume live processing on each indicated owner with `import_id: None`. Use `work_phy` only for destination work under the original authorization. Governed hosts use `GovernedRelOperation::ResumeMove` with the matching chat and move ID. Save the receipt until processing acknowledges the work. The old import ID is retired at departure.
+
+A completed Dream settlement travels with its Memory. Unfinished extraction retains its explicit save request ID and can resume from a matching checkpoint. When only part of a Memory’s evidence travels, both owners withhold the composite and queue extraction from their own surviving passages. Perception reviews affected claims in their original REL.
 
 On success use `ConversationMoveReceipt.resulting_head` for the next extension, rewind or delete. Preserve the original capture receipts. An interrupted operation retries with the same arguments. A changed request needs a new ID. Route only against the pending host intent. A previously returned receipt describes history and cannot switch the current route. Moving back is a new move from today's owner with today's head. It preserves intervening rewinds and cannot undo deletion.
 

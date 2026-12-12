@@ -60,6 +60,10 @@ pub(super) fn replay(
             session.rel_dependencies.replay(session.owner_id, payload)?;
             continue;
         }
+        // Move activation also advances the local Dream settlement order.
+        if reliquary_archive::move_candidate(payload) {
+            return Ok(false);
+        }
         if reliquary_archive::is_turn_or_branch_publication(payload)?
             || reliquary_archive::is_source_removal_publication(payload)?
         {

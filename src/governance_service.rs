@@ -111,6 +111,11 @@ pub enum GovernedRelOperation {
         echo: Vec<HermesCopiedEcho>,
         verified_user_message: Option<String>,
     },
+    ResumeMove {
+        source_identity: Option<GovernedSourceIdentity>,
+        conversation: String,
+        move_id: String,
+    },
     ResumeCapture {
         import_id: String,
         source_identity: Option<GovernedSourceIdentity>,
@@ -243,7 +248,7 @@ impl GovernedRelOperation {
             Self::ReadEcho { .. } => vec![Permission::ReadEcho],
             Self::Recall { .. } => vec![Permission::Recall],
             Self::Capture { .. } => vec![Permission::CaptureTurn],
-            Self::ResumeCapture { .. } => vec![Permission::AdmitWork],
+            Self::ResumeMove { .. } | Self::ResumeCapture { .. } => vec![Permission::AdmitWork],
             Self::WorkControls => vec![Permission::ViewWork],
             Self::ControlWork { request, .. } => vec![match request.action {
                 crate::SourceProcessingAction::Pause => Permission::PauseWork,
@@ -328,7 +333,7 @@ impl GovernedRelOperation {
             }
             Self::Copy => unreachable!("copy stages a separate protected artifact"),
             Self::Management(_) => unreachable!("management has its own scoped preparation"),
-            Self::ResumeCapture { .. } => {
+            Self::ResumeMove { .. } | Self::ResumeCapture { .. } => {
                 unreachable!("receipt processing is routed before owner operations")
             }
             Self::WorkControls | Self::ControlWork { .. } => {
@@ -685,6 +690,21 @@ impl GovernedService {
                 target,
                 &query,
                 limit,
+                source_identity.as_ref(),
+                publish,
+            );
+        }
+        if let GovernedRelOperation::ResumeMove {
+            move_id,
+            conversation,
+            source_identity,
+        } = operation
+        {
+            return self.resume_move(
+                session,
+                target,
+                &move_id,
+                conversation,
                 source_identity.as_ref(),
                 publish,
             );

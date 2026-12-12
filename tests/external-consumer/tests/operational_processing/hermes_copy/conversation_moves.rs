@@ -222,3 +222,80 @@ fn conversation_moves_round_trip_on_disposable_owners() {
     }
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn staged_conversation_moves_without_model_and_finishes_after_reopen() {
+    let fixture = Fixture::start_with(fixture_response);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(".test-tmp")
+        .join(format!(
+            "unfinished-{}-{}",
+            std::process::id(),
+            fixture.listener.port()
+        ));
+    fs::create_dir_all(&root).unwrap();
+    let paths = [root.join("a.rel"), root.join("b.rel")];
+    for path in &paths {
+        drop(Rel::create(path).unwrap());
+        let mut bytes = fs::read(path).unwrap();
+        bytes[10] = 1;
+        fs::write(path, bytes).unwrap();
+    }
+    let scope = HermesCopyScope::new("profile".into(), "session".into()).unwrap();
+    let (a, b, i, other) = mount_pair(&paths);
+    let first = i
+        .stage_native_import(
+            a,
+            NativeImportPlan::from_hermes_copy(copied(&scope, "branch", "accepted")).unwrap(),
+        )
+        .unwrap();
+    let moved = i
+        .move_hermes_copy(a, b, &scope, first.source_sha256, "offline")
+        .unwrap();
+    assert_eq!(
+        i.move_hermes_copy(a, b, &scope, first.source_sha256, "offline")
+            .unwrap(),
+        moved
+    );
+    assert_eq!(i.processing_status(b, None).unwrap().pending, 1);
+    drop((i, other));
+    let (a, b, i, other) = mount_pair(&paths);
+    assert_eq!(i.processing_status(a, None).unwrap().unfinished(), 0);
+    assert_eq!(i.processing_status(b, None).unwrap().pending, 1);
+    assert!(
+        i.read_hermes_copy_source(a, &scope, first.source_sha256, "accepted", "accepted")
+            .unwrap()
+            .is_none()
+    );
+    let runtime = configured_fixture(
+        &root.join("synthetic.cfg"),
+        &format!("http://{}/v1", fixture.listener),
+        &[
+            (ModelSlot::General, "fixture"),
+            (ModelSlot::EntityResolution, "fixture"),
+        ],
+        true,
+    );
+    let report = i
+        .process_and_drain(
+            b,
+            &runtime,
+            ProcessOptions {
+                import_id: None,
+                destination: None,
+                max_episodes: 2,
+            },
+        )
+        .unwrap();
+    assert_eq!(report.state, ProcessingState::Ready, "{report:?}");
+    assert_eq!(i.processing_status(b, None).unwrap().complete, 1);
+    let original = visible_memory(&i, b);
+    i.move_hermes_copy(b, a, &scope, moved.resulting_head, "return")
+        .unwrap();
+    drop((i, other));
+    let (a, _, i, other) = mount_pair(&paths);
+    assert_eq!(original.1, visible_memory(&i, a).1);
+    assert_eq!(i.processing_status(a, None).unwrap().unfinished(), 0);
+    drop((i, other));
+    fs::remove_dir_all(root).unwrap();
+}

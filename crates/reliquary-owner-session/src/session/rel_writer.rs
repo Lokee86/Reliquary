@@ -510,7 +510,7 @@ impl RelWriter {
             .session
             .insomnia
             .unqueued_orders_matching(max_admissions, |id| {
-                !archive.episode_source_removed(reliquary_archive::EpisodeId(id.0))
+                archive.live_episode_due(reliquary_archive::EpisodeId(id.0))
             });
         for order in eligible {
             let episode = self
@@ -542,7 +542,7 @@ impl RelWriter {
             worker,
             started_at_ns,
             lease_duration_ns,
-            |id| !archive.episode_source_removed(reliquary_archive::EpisodeId(id.0)),
+            |id| archive.live_episode_due(reliquary_archive::EpisodeId(id.0)),
         );
         let Some(work) = self.finish_insomnia_write(claimed)? else {
             self.session.writer_lease_proof = self.container.writer_lease_proof();

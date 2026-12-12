@@ -29,6 +29,7 @@ fn dream_evidence_frame(prefix: &[u8]) -> bool {
         || prefix.starts_with(BEGIN_MAGIC)
         || prefix.starts_with(b"RELDRC")
         || prefix.starts_with(b"RELDRF")
+        || reliquary_archive::move_candidate(prefix)
 }
 
 #[path = "dream_checkpoint.rs"]
@@ -352,6 +353,15 @@ impl DreamEvidenceStore {
                 .read_to_end(&mut buffer)
                 .map_err(|error| error.to_string())?;
             let payload = buffer.as_slice();
+            if reliquary_archive::move_candidate(payload) {
+                let publication = reliquary_archive::move_in_frame(payload)
+                    .map_err(|e| e.to_string())?
+                    .ok_or("invalid Dream move publication")?;
+                if publication.phase == reliquary_archive::MovePhase::Activate {
+                    store.accept_moved_settlements(&publication.transfer)?;
+                }
+                continue;
+            }
             if let Some((frontier, begin)) =
                 super::dream_frontier::FrontierRecord::decode_with_begin(payload)?
             {

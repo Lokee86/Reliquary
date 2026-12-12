@@ -35,6 +35,11 @@ const OWNER: [u8; 16] = [162; 16];
 const AUDIT_PHY: [u8; 16] = [163; 16];
 const CONVERSATION: &str = "Perception acceptance";
 const OLD: &str = "A separate archive pilot limited inactive requests during an earlier trial.";
+const OTHER_POLICY: &str =
+    "Atlas purchase requests require review before payment, according to the finance desk.";
+const RECHECKED: &str =
+    "The finance desk requires review of Atlas purchase requests before payment.";
+const UPDATED_CHILD: &str = "Finance reviews Atlas requests before paying them.";
 const BASE: &str = "Every Atlas purchase request is reviewed before payment is released.";
 const PAIR: &str = "Mira directly supervises the Atlas purchasing desk.";
 const LIMIT: &str = "The Atlas payment policy now exempts emergency purchases from prior review.";
@@ -164,7 +169,15 @@ impl GeneralEndpoint for Script {
                     }
                 };
                 match self.phase {
-                    1 => propose(A, slot("memory", BASE), json!([])),
+                    1 => {
+                        propose(A, slot("memory", BASE), json!([]));
+                        if let Some(extra) = slot("memory", OTHER_POLICY) {
+                            proposals[0]["source_slots"]
+                                .as_array_mut()
+                                .unwrap()
+                                .push(extra);
+                        }
+                    }
                     2 => {
                         propose(B, slot("observation", A), json!([]));
                         let participants = input["participants"].as_array().unwrap();
@@ -220,6 +233,23 @@ impl GeneralEndpoint for Script {
                         json!([])
                     };
                     draft(proposition, input["proposal_sources"].clone(), participants)
+                } else if self.phase == 9 {
+                    let sources = input["source_slots"].as_array().unwrap();
+                    assert!(
+                        !sources
+                            .iter()
+                            .any(|s| s["text"] == BASE || s["text"] == PAIR)
+                    );
+                    // Choose only from the surviving passages, even when the old claim is redacted.
+                    [(RECHECKED, UPDATED_CHILD), (OTHER_POLICY, RECHECKED)]
+                        .into_iter()
+                        .find_map(|(prior, next)| {
+                            sources
+                                .iter()
+                                .find(|r| r["text"] == prior)
+                                .map(|s| draft(next, json!([s["slot"]]), json!([])))
+                        })
+                        .unwrap_or(Value::Null)
                 } else if matches!(proposition, A | B | C) {
                     let (successor, required_text) = match proposition {
                         A => (QUALIFIED, &[BASE, LIMIT][..]),
@@ -390,6 +420,15 @@ impl Fixture {
     }
 
     fn append(&self, sources: &[(String, &str)], activity: usize) -> Vec<MemoryRecord> {
+        self.append_from(sources, activity, None)
+    }
+
+    fn append_from(
+        &self,
+        sources: &[(String, &str)],
+        activity: usize,
+        copy: Option<&str>,
+    ) -> Vec<MemoryRecord> {
         let mut drafts = Vec::new();
         {
             let mut container = Container::open_writer(&self.path).unwrap();
@@ -403,18 +442,37 @@ impl Fixture {
                 );
             }
             for (name, content) in sources {
-                let at = accept(&mut archive, &mut container, name, content);
-                let episode = archive
-                    .put_episode(
-                        &mut container,
-                        CONVERSATION,
-                        name,
-                        name,
-                        EpisodeOrigin::Live,
-                        EpisodeBoundary::Explicit,
-                        at as i64,
-                    )
-                    .unwrap();
+                let (conversation, at, episode) = if let Some(c) = copy
+                    && let Some(node) = archive.node(c, name)
+                {
+                    let episode = archive
+                        .episodes()
+                        .into_iter()
+                        .find(|ep| {
+                            ep.conversation_id == c
+                                && archive
+                                    .episode_node_ids(ep.id)
+                                    .unwrap()
+                                    .unwrap()
+                                    .contains(&name.as_str())
+                        })
+                        .unwrap();
+                    (c, node.timestamp_ns as u64, episode.id)
+                } else {
+                    let at = accept(&mut archive, &mut container, name, content);
+                    let episode = archive
+                        .put_episode(
+                            &mut container,
+                            CONVERSATION,
+                            name,
+                            name,
+                            EpisodeOrigin::Live,
+                            EpisodeBoundary::Explicit,
+                            at as i64,
+                        )
+                        .unwrap();
+                    (CONVERSATION, at, episode)
+                };
                 drafts.push((
                     MemoryDraft {
                         title: name.clone(),
@@ -429,7 +487,7 @@ impl Fixture {
                         parent_id: None,
                         superseded_by: None,
                         source_node_id: Some(name.clone()),
-                        content_source_conversation_id: Some(CONVERSATION.into()),
+                        content_source_conversation_id: Some(conversation.into()),
                         content_source_node_id: Some(name.clone()),
                         grounding_source_conversation_id: None,
                         grounding_source_node_id: None,
@@ -439,7 +497,7 @@ impl Fixture {
                             principal_id: Some("alice".into()),
                             source_episode_id: episode.0,
                             source_node_id: name.clone(),
-                            content_source_conversation_id: Some(CONVERSATION.into()),
+                            content_source_conversation_id: Some(conversation.into()),
                             content_source_node_id: Some(name.clone()),
                             grounding_source_conversation_id: None,
                             grounding_source_node_id: None,
@@ -460,7 +518,16 @@ impl Fixture {
         let mut written = Vec::with_capacity(drafts.len());
         // An explicit first-cycle Begin is admitted at the source's native
         // Memory birth cut. Complete it before creating the next source.
-        for (draft, born) in drafts {
+        for (mut draft, born) in drafts {
+            if let Some(c) = copy
+                && draft.title == "mixed"
+            {
+                draft.grounding_source_conversation_id = Some(c.into());
+                draft.grounding_source_node_id = Some("atlas-policy".into());
+                let source = draft.source_ref.as_mut().unwrap();
+                source.grounding_source_conversation_id = Some(c.into());
+                source.grounding_source_node_id = Some("atlas-policy".into());
+            }
             let row = writer.publish_direct_memory("alice", draft).unwrap().record;
             let pass = format!("initial-{}", row.mutation_id);
             let proof = DreamMemoryCut {
@@ -1451,4 +1518,310 @@ fn shared_empty_batch_replays_before_owner_page_acknowledgment() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn moved_evidence_triggers_perception_reconsideration_and_local_settlement() {
+    use reliquary_application::native_import_source::{
+        HermesCopiedAuthor, HermesCopiedMessage, HermesCopiedRole, HermesCopiedSnapshot,
+        HermesCopyScope, NativeImportPlan,
+    };
+    use reliquary_archive::MoveRequest;
+    let fixture = Fixture::new();
+    let origin = fixture.path.with_extension("original.rel");
+    let target = fixture.path.with_extension("target.rel");
+    let scope = HermesCopyScope::new("test".into(), "atlas".into()).unwrap();
+    let chat = scope.conversation_id();
+    let transfer = |from: &Path, to: &Path, id: &str, head| {
+        let mut source = RelWriter::open_path_current(from).unwrap();
+        let mut dest = RelWriter::open_path_current(to).unwrap();
+        let request = MoveRequest {
+            id: id.into(),
+            head,
+            conversation: chat.clone(),
+            source_id: scope.session_id().into(),
+            namespace: scope.namespace("alice"),
+            source: source.owner_id(),
+            destination: dest.owner_id(),
+        };
+        let t = source.prepare_conversation_move(&dest, request).unwrap();
+        source.move_conversation(&mut dest, &t).unwrap();
+        t
+    };
+    let mut writer = RelWriter::create_current_path(&origin, [57; 16]).unwrap();
+    let messages = [("atlas-policy", BASE), ("relational-source", PAIR)]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (uid, content))| HermesCopiedMessage {
+            message_uid: uid.into(),
+            role: HermesCopiedRole::User,
+            timestamp_ns: 1 + i as i64,
+            content: content.into(),
+            author: Some(HermesCopiedAuthor {
+                id: Some("alice".into()),
+                is_bot: Some(false),
+            }),
+        })
+        .collect();
+    let staged = NativeImportPlan::from_hermes_copy(HermesCopiedSnapshot {
+        scope: scope.clone(),
+        branch_id: None,
+        source_revision: None,
+        messages,
+    })
+    .unwrap()
+    .stage(&mut writer, "alice", || true)
+    .unwrap();
+    let import = writer
+        .read_session()
+        .open_native_import_id()
+        .unwrap()
+        .to_owned();
+    let mut episode = None;
+    writer
+        .read_session()
+        .scoped_insomnia_status(Some(&import), 100, |row| episode = Some(row.id))
+        .unwrap();
+    let inflight = writer
+        .claim_native_import_episode(&import, episode.unwrap(), "original", 100, 500)
+        .unwrap();
+    let checkpoint=serde_json::to_vec(&json!({"version":1,"owner":inflight.owner_id,"episode":inflight.episode.id.0,
+        "model":"already-extracted","destination":null,"extraction":{"candidates":[],"rejected":[]},"evidence":[]})).unwrap();
+    writer
+        .checkpoint_native_import_claim(&import, &inflight, 101, checkpoint)
+        .unwrap();
+    drop(writer);
+    let imported = transfer(&origin, &fixture.path, "seed", staged.source_sha256);
+    let source = RelWriter::open_path_current(&origin).unwrap();
+    assert!(
+        source
+            .validate_native_import_claim(&import, &inflight, 102)
+            .is_err()
+    );
+    drop(source);
+    let mut dest = RelWriter::open_path_current(&fixture.path).unwrap();
+    let resumed = dest
+        .claim_next_insomnia_input("replacement", 200, 500, 8)
+        .unwrap()
+        .unwrap();
+    let saved = reliquary_application::NativeInsomniaExtraction::reopen_checkpoint(
+        &resumed,
+        None,
+        resumed.work.held_payload.as_deref().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(saved.model(), "already-extracted");
+    let prepared = saved.prepare(dest.read_session(), &resumed).unwrap();
+    reliquary_application::commit_prepared_native_ingest(
+        &mut dest,
+        &prepared,
+        &resumed.work,
+        "already-extracted",
+        "v3-4",
+        201,
+    )
+    .unwrap();
+    drop(dest);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    fixture.append_from(
+        &[
+            ("atlas-policy".into(), BASE),
+            ("independent".into(), OTHER_POLICY),
+        ],
+        0,
+        Some(&chat),
+    );
+    let first = run(&fixture, 1, 1, &calls, |items| {
+        claim(items, A).standing == ObservationStanding::Current
+    });
+    let id = observation_id(claim(&first, A).claim.citation);
+    assert_eq!(claim(&first, A).claim.support.len(), 2);
+    fixture.append_from(&window("remaining", Some(PAIR)), 0, Some(&chat));
+    let current = run(&fixture, 2, 3, &calls, |items| {
+        items
+            .iter()
+            .all(|i| i.standing == ObservationStanding::Current)
+    });
+    assert_eq!(
+        claim(&current, B).claim.support,
+        vec![claim(&first, A).claim.citation]
+    );
+    assert!(matches!(
+        claim(&current, RELATIONAL).claim.profile,
+        ObservationProfile::Relational(_)
+    ));
+    let split = fixture
+        .append_from(
+            &[("mixed".into(), "Only the local project note should remain.")],
+            0,
+            Some(&chat),
+        )
+        .remove(0);
+    drop(RelWriter::create_current_path(&target, [66; 16]).unwrap());
+    let moved = transfer(&fixture.path, &target, "leave", imported.receipt.import_key);
+    assert_eq!(moved.work.settled.len(), 2);
+    assert_eq!(moved.work.split, vec![(split.id.0, split.revision)]);
+    assert_eq!(
+        moved.work.reextract.iter().collect::<Vec<_>>(),
+        vec!["atlas-policy"]
+    );
+    let check_queue = |rel: &RelSession, conversation: &str, node: &str| {
+        let mut found = None;
+        rel.scoped_insomnia_status(None, 100, |r| {
+            let ep = rel.episode(r.id).unwrap();
+            if ep.boundary == EpisodeBoundary::MoveExtraction
+                && ep.conversation_id == conversation
+                && ep.start_node_id == node
+                && ep.end_node_id == node
+            {
+                assert!(r.due);
+                let turns = rel.episode_turns(ep.id).unwrap().unwrap();
+                assert_eq!(turns.len(), 1);
+                assert_eq!(turns[0].node_id, node);
+                assert!(found.replace(ep.clone()).is_none());
+            }
+        })
+        .unwrap();
+        found.unwrap()
+    };
+    let fresh = RelSession::open_path_current(&target).unwrap();
+    assert_eq!(fresh.perception_source_cut().settlements, 2);
+    assert_eq!(fresh.perception_settlements_page(0, 2, 8).len(), 2);
+    assert!(fresh.observations_after(None, 16).is_empty());
+    let incoming = check_queue(&fresh, &chat, "atlas-policy");
+    assert!(
+        fresh
+            .resolved_archive_turn(CONVERSATION, "mixed")
+            .unwrap()
+            .is_none()
+    );
+    drop(fresh);
+    let rel = RelSession::open_path_current(&fixture.path).unwrap();
+    let remaining = check_queue(&rel, CONVERSATION, "mixed");
+    assert!(!rel.memory_revision_source_eligible(split.id, split.revision));
+    assert!(matches!(
+        rel.observation(id).unwrap().standing,
+        ObservationStanding::Pending(_)
+    ));
+    assert!(
+        rel.observations_after(None, 16)
+            .iter()
+            .all(|row| row.standing != ObservationStanding::Current)
+    );
+    drop(rel);
+    let reviewed = run(&fixture, 9, 3, &calls, |items| {
+        items
+            .iter()
+            .all(|row| !matches!(row.standing, ObservationStanding::Pending(_)))
+    });
+    let relationship = claim(&current, RELATIONAL).claim.citation.source;
+    let withdrawn = reviewed
+        .iter()
+        .find(|r| r.claim.citation.source == relationship)
+        .unwrap();
+    assert!(matches!(
+        withdrawn.standing,
+        ObservationStanding::Withdrawn(_)
+    ));
+    assert!(withdrawn.claim.proposition.is_empty());
+    assert!(reviewed.iter().any(|r|r.claim.proposition==RECHECKED && r.standing==ObservationStanding::Current),
+        "review outcomes {:?}, calls {:?}",reviewed.iter().map(|r|(&r.claim.proposition,&r.standing)).collect::<Vec<_>>(),calls.lock().unwrap().iter().filter(|c|matches!(c,Call::Verified(_)|Call::Synthesized(_))).collect::<Vec<_>>());
+    assert_eq!(
+        claim(&reviewed, UPDATED_CHILD).claim.support,
+        vec![claim(&reviewed, RECHECKED).claim.citation]
+    );
+    assert!(
+        calls
+            .lock()
+            .unwrap()
+            .contains(&Call::Verified(RECHECKED.into()))
+    );
+    extract_split(
+        &fixture.path,
+        remaining,
+        "Only the local project note should remain.",
+    );
+    extract_split(&target, incoming, BASE);
+    let returned = transfer(&target, &fixture.path, "return", moved.receipt.import_key);
+    assert_eq!(returned.work.settled.len(), 2);
+    assert_eq!(returned.memories.len(), 3);
+    let rel = RelSession::open_path_current(&fixture.path).unwrap();
+    assert!(matches!(
+        rel.observation(observation_id(claim(&current, RELATIONAL).claim.citation))
+            .unwrap()
+            .standing,
+        ObservationStanding::Withdrawn(_)
+    ));
+    assert!(!rel.memory_revision_source_eligible(split.id, split.revision));
+    assert_eq!(rel.perception_source_cut().settlements, 28);
+    drop(rel);
+    for p in [origin, target] {
+        fs::remove_file(p).unwrap();
+    }
+}
+
+/// Execute a queued local split through Insomnia with scripted model replies.
+fn extract_split(path: &Path, episode: reliquary_archive::Episode, quote: &'static str) {
+    #[derive(Clone)]
+    struct Split(String, &'static str);
+    impl GeneralEndpoint for Split {
+        fn model(&self) -> &str {
+            "local-split"
+        }
+        fn complete_json(
+            &self,
+            _: &str,
+            payload: &str,
+            schema: &str,
+            _: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            let Self(node, text) = self;
+            Ok(match schema {
+                "insomnia_authority_disposition_ledger" => {
+                    assert!(payload.contains(text));
+                    json!({"turns":{(node):[{"disposition":"retain","authority_kind":"direct","category":"instruction","type":"project",
+                        "lifecycle":"current","proposition":text,"authority_source_node_id":"","grounding_source_node_id":"","reason":"local note"}]},"evidence_requests":[]})
+                }
+                "insomnia_memory_wording" => {
+                    json!({"candidates":[{"authority_kind":"direct","category":"instruction","memory_type":"project","temporal_status":"current","ownership":"project",
+                    "title":"Project note","content":text,"source_node_id":node,"source_quote":text,"authority_source":null,"grounding_source":null,"routing_mentions":[]}]})
+                }
+                "insomnia_memory_entity_mentions" => json!({"mentions":[]}),
+                _ => panic!("unexpected schema {schema}"),
+            })
+        }
+    }
+    let mut writer = RelWriter::open_path_current(path).unwrap();
+    let work = writer
+        .queue_and_claim_insomnia_episode(episode.id, "local", 500, 500)
+        .unwrap();
+    let claim = reliquary_owner_session::RelInsomniaClaimInput {
+        owner_id: writer.owner_id(),
+        turns: writer
+            .read_session()
+            .episode_turns(episode.id)
+            .unwrap()
+            .unwrap(),
+        episode,
+        work,
+        started_at_ns: 500,
+    };
+    let extracted = reliquary_application::extract_native_insomnia(
+        Split(claim.episode.start_node_id.clone(), quote),
+        &claim,
+        None,
+        |_| unreachable!(),
+    )
+    .unwrap();
+    let prepared = extracted.prepare(writer.read_session(), &claim).unwrap();
+    assert_eq!(prepared.project_memories().next().unwrap().content, quote);
+    reliquary_application::commit_prepared_native_ingest(
+        &mut writer,
+        &prepared,
+        &claim.work,
+        "local-split",
+        "v3-4",
+        501,
+    )
+    .unwrap();
 }

@@ -59,12 +59,14 @@ pub(super) fn validate_native_import_receipts(
 ) -> Result<(), OwnerSessionError> {
     let mut prefix = ImportEpochStore::prefix(container.owner_id());
     let mut received = std::collections::BTreeSet::new();
+    let mut departures = std::collections::BTreeSet::new();
     let mut rewind_heads = std::collections::BTreeSet::new();
     // Archive has already validated every receipt, including repeated raw
     // frames. Check their positions against the epoch and source changes.
     let mut receipts = receipt_positions.iter().peekable();
     let mut markers = container.scan_matching_frames(|payload| {
         is_import_epoch_marker(payload)
+            || reliquary_archive::move_candidate(payload)
             || reliquary_archive::copied_source_change_candidate(payload)
     })?;
     while let Some(marker) = markers.next_frame()? {
@@ -72,6 +74,28 @@ pub(super) fn validate_native_import_receipts(
             received.insert(validate_receipt_at_epoch(&prefix, imports, archive, key)?);
         }
         if !is_import_epoch_marker(marker.payload) {
+            if let Some(m) = reliquary_archive::move_in_frame(marker.payload)?
+                && m.phase == reliquary_archive::MovePhase::Depart
+                && m.transfer.work.open_import
+            {
+                let t = &m.transfer;
+                let id = import_id(
+                    container.owner_id(),
+                    &t.request
+                        .head
+                        .iter()
+                        .map(|v| format!("{v:02x}"))
+                        .collect::<String>(),
+                );
+                if !received.contains(&id)
+                    || !prefix.open_epoch().is_some_and(|e| {
+                        e.import_id == id && e.source_namespace == t.request.namespace
+                    })
+                    || !departures.insert((id, t.receipt.import_key))
+                {
+                    return Err(OwnerSessionError::ManagementConflict);
+                }
+            }
             if let Some(change) = reliquary_archive::copied_source_change_in_frame(marker.payload)?
             {
                 let head = change.request.source_sha256;
@@ -99,6 +123,16 @@ pub(super) fn validate_native_import_receipts(
                 rewind_heads.extend(change.receipt.resulting_head_sha256);
             }
             continue;
+        }
+        if marker
+            .payload
+            .starts_with(crate::records::import::MOVE_MAGIC)
+            && !departures.remove(
+                &crate::records::import::moved_epoch(marker.payload)
+                    .map_err(OwnerSessionError::Record)?,
+            )
+        {
+            return Err(OwnerSessionError::ManagementConflict);
         }
         if marker
             .payload

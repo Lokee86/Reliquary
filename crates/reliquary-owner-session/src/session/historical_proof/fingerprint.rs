@@ -542,6 +542,7 @@ fn episode_value(value: &reliquary_archive::Episode) -> Value {
             reliquary_archive::EpisodeBoundary::CreateMemory => "create_memory",
             reliquary_archive::EpisodeBoundary::ImportEnd => "import_end",
             reliquary_archive::EpisodeBoundary::Explicit => "explicit",
+            reliquary_archive::EpisodeBoundary::MoveExtraction => "move_extraction",
         },
         "source_through_ns": value.source_through_ns, "finalized_at_ns": value.finalized_at_ns,
     })

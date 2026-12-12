@@ -25,6 +25,9 @@ pub struct ConversationMoveReceipt {
     pub receipt_digest: [u8; 32],
     pub transfer_digest: [u8; 32],
     pub generation: u64,
+    pub source_work: bool,
+    pub destination_work: bool,
+    pub work_phy: Option<[u8; 16]>,
     pub histories: [[u8; 32]; 2],
 }
 
@@ -92,9 +95,27 @@ impl Instance {
                 receipt_digest: plan.receipt.receipt_digest,
                 transfer_digest: plan.digest,
                 generation: plan.lineage.len() as u64 + 1,
+                source_work: !plan.work.split.is_empty(),
+                destination_work: !plan.work.pending.is_empty()
+                    || !plan.work.reextract.is_empty()
+                    || plan.work.settled.len() < plan.memories.len(),
+                work_phy: plan.receipt.copied_source_phy,
                 histories: plan.histories,
             })
         })?
+    }
+
+    pub fn moved_work_destination(
+        &self,
+        owner: OwnerId,
+        namespace: &str,
+        chat: &str,
+        id: &str,
+    ) -> Result<Option<Option<OwnerId>>, GatewayError> {
+        self.with_reliquary(owner, |rel| {
+            rel.moved_work_destination(namespace, chat, id)
+                .map(|p| p.map(OwnerId::from_bytes))
+        })
     }
 
     pub fn prepare_memory_retention(

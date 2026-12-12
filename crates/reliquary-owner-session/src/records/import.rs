@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Read;
 
+pub(crate) const MOVE_MAGIC: &[u8; 8] = b"RELIEPM2";
 const START_MAGIC_V1: &[u8; 8] = b"RELIEPS1";
 const COMPLETE_MAGIC_V1: &[u8; 8] = b"RELIEPC1";
 const START_MAGIC: &[u8; 8] = b"RELIEPS2";
@@ -23,6 +24,7 @@ pub(crate) fn is_import_epoch_marker(bytes: &[u8]) -> bool {
         bytes.first_chunk::<8>(),
         Some(
             START_MAGIC
+                | MOVE_MAGIC
                 | COMPLETE_MAGIC
                 | START_MAGIC_V1
                 | COMPLETE_MAGIC_V1
@@ -56,7 +58,12 @@ impl ImportEpochStore {
 
     /// Replay one physical epoch marker into a bounded prefix projection.
     pub(crate) fn ingest_prefix(&mut self, payload: &[u8]) -> Result<(), String> {
-        if payload.starts_with(import_settlement::MAGIC) {
+        if payload.starts_with(MOVE_MAGIC) {
+            let (id, _) = moved_epoch(payload)?;
+            self.check_departure(&id)?;
+            self.open = None;
+            Ok(())
+        } else if payload.starts_with(import_settlement::MAGIC) {
             self.ingest_settlement(ImportFreshnessSettlement::decode(payload)?)
         } else if payload.starts_with(IMPORT_PROCESSING_MAGIC) {
             self.ingest_processing_binding(payload)
@@ -148,6 +155,34 @@ impl ImportEpochStore {
             }
         }
         Ok(store)
+    }
+
+    fn check_departure(&self, id: &str) -> Result<(), String> {
+        if !self.open_epoch().is_some_and(|e| {
+            e.import_id == id
+                && e.format_version == 2
+                && e.source_format == reliquary_archive::HERMES_COPIED_SOURCE_FORMAT
+        }) || self.settlements.contains_key(id)
+        {
+            return Err("invalid copied import departure".into());
+        }
+        Ok(())
+    }
+
+    /// A move releases this one epoch without issuing a completion or Freshness receipt.
+    pub(crate) fn depart(
+        &mut self,
+        container: &mut Container,
+        id: &str,
+        key: [u8; 32],
+    ) -> Result<(), String> {
+        self.check_owner(container)?;
+        self.check_departure(id)?;
+        let bytes = encode(MOVE_MAGIC, &(id, key))?;
+        container.append(&bytes).map_err(|e| e.to_string())?;
+        container.sync().map_err(|e| e.to_string())?;
+        self.open = None;
+        Ok(())
     }
 
     pub fn append_start(
@@ -435,6 +470,9 @@ fn optional_watermark_monotone(a: Option<u64>, b: Option<u64>) -> bool {
         (None, None) => true,
         _ => false,
     }
+}
+pub(crate) fn moved_epoch(bytes: &[u8]) -> Result<(String, [u8; 32]), String> {
+    decode(bytes, MOVE_MAGIC)
 }
 fn encode<T: serde::Serialize>(magic: &[u8; 8], value: &T) -> Result<Vec<u8>, String> {
     let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;

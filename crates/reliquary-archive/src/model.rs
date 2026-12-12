@@ -276,6 +276,7 @@ pub enum EpisodeBoundary {
     CreateMemory,
     ImportEnd,
     Explicit,
+    MoveExtraction,
 }
 
 impl EpisodeBoundary {
@@ -286,6 +287,7 @@ impl EpisodeBoundary {
             Self::CreateMemory => 3,
             Self::ImportEnd => 4,
             Self::Explicit => 5,
+            Self::MoveExtraction => 6,
         }
     }
 
@@ -296,6 +298,7 @@ impl EpisodeBoundary {
             3 => Some(Self::CreateMemory),
             4 => Some(Self::ImportEnd),
             5 => Some(Self::Explicit),
+            6 => Some(Self::MoveExtraction),
             _ => None,
         }
     }
@@ -323,7 +326,7 @@ impl Episode {
         source_through_ns: i64,
         finalized_at_ns: i64,
     ) -> Self {
-        let id = Self::stable_id(&conversation_id, &start_node_id, &end_node_id);
+        let id = Self::stable_id(&conversation_id, &start_node_id, &end_node_id, boundary);
         Self {
             id,
             conversation_id,
@@ -340,8 +343,12 @@ impl Episode {
         conversation_id: &str,
         start_node_id: &str,
         end_node_id: &str,
+        boundary: EpisodeBoundary,
     ) -> EpisodeId {
         let mut hash = Sha256::new();
+        if boundary == EpisodeBoundary::MoveExtraction {
+            hash.update(b"reliquary/move-extraction/v1\0");
+        }
         for value in [conversation_id, start_node_id, end_node_id] {
             hash.update((value.len() as u64).to_le_bytes());
             hash.update(value.as_bytes());

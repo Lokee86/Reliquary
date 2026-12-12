@@ -244,7 +244,7 @@ impl RelSession {
         Ok(Some(nodes))
     }
 
-    pub(super) fn clear_active_import_source(&mut self) {
+    pub(in crate::session) fn clear_active_import_source(&mut self) {
         // An exclusive owner write ends the epoch and discards its derived map.
         let entry = self
             .active_import_source
@@ -352,8 +352,11 @@ impl RelSession {
             )
         });
         for episode in episodes {
+            if self.archive.episode_source_removed(episode.id) {
+                continue;
+            }
             let matches = match &mapped {
-                None => import_id.is_none() && episode.origin == EpisodeOrigin::Live,
+                None => import_id.is_none() && self.archive.live_episode_due(episode.id),
                 Some(mapped) => {
                     episode.origin == EpisodeOrigin::Import
                         && mapped.contains(&episode.conversation_id, &episode.start_node_id)

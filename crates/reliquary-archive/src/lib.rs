@@ -75,7 +75,10 @@ pub use archive::copied_source::{
     CopiedSourceChangeRequest, CopiedSourceHead,
 };
 pub use archive::file_id_from_bytes;
-pub use archive::moves::{MovePhase, MovePublication, MoveRequest, MovedMemory, Transfer};
+pub use archive::moves::{
+    MovePhase, MovePublication, MoveRequest, MoveWork, MovedMemory, MovedRetention,
+    PendingExtraction, Transfer,
+};
 pub use archive::validate_project_file_reference;
 
 /// Identify an import receipt at its physical position during owner replay.
@@ -175,6 +178,21 @@ pub fn source_publication(payload: &[u8]) -> Result<Option<SourcePublication>, A
 pub fn is_turn_or_branch_publication(payload: &[u8]) -> Result<bool, ArchiveError> {
     Ok(applying_archive_payload(payload)?
         .is_some_and(|body| body.starts_with(b"RELTURN2") || body.starts_with(b"RELBRCH1")))
+}
+
+/// Read only the move publications needed to reconstruct owner-local work.
+pub fn move_candidate(prefix: &[u8]) -> bool {
+    matches!(applying_archive_payload(prefix), Ok(Some(body)) if body.starts_with(archive::moves::MARKER))
+}
+pub fn move_in_frame(payload: &[u8]) -> Result<Option<MovePublication>, ArchiveError> {
+    let Some(body) =
+        applying_archive_payload(payload)?.and_then(|b| b.strip_prefix(archive::moves::MARKER))
+    else {
+        return Ok(None);
+    };
+    serde_json::from_slice(body)
+        .map(Some)
+        .map_err(|_| ArchiveError::CorruptRecord("move"))
 }
 
 /// Identify a copied-source change on a physical record prefix.

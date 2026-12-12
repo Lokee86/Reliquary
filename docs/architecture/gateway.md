@@ -95,7 +95,7 @@ Gateway derives a stable explicit Memory request ID from the trusted host turn a
 
 ### Conversation handoff
 
-[Gateway move publication](../../crates/reliquary-runtime-gateway/src/instance_native_import.rs) checks both owner grants and any routed PHY under the active credential. It reserves the two mounted writers in owner order. The host persists its intent before calling, publishes the destination binding against the matching receipt and blocks conflicting chat edits until completion. Hosts must handle `UnsupportedVersion` by requiring an updated Core. [Move API](../public-product-api.md#conversation-moves)
+[Gateway move publication](../../crates/reliquary-runtime-gateway/src/instance_native_import.rs) checks both owner grants and any routed PHY under the active credential. It reserves the two mounted writers in owner order. The host persists its intent before calling, publishes the destination binding against the matching receipt and blocks conflicting chat edits until completion. Persist the work flags on the receipt and resume each indicated owner after activation. The destination continues with its authorized PHY, while the source re-extracts local evidence only. Recheck grants before resuming governed work. Hosts must handle `UnsupportedVersion` by requiring an updated Core. [Move API](../public-product-api.md#conversation-moves)
 
 ## Failure, recovery, and invariants
 

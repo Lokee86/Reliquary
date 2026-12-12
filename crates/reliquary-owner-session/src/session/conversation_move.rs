@@ -2,6 +2,7 @@
 use super::*;
 mod links;
 mod vectors;
+mod work;
 use reliquary_archive::{AttachmentInput, EpisodeId, MovePhase, MoveRequest, Transfer, TurnInput};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +27,7 @@ impl RelWriter {
         path: &Path,
         key: Option<&ProtectionKey>,
     ) -> Result<Self, OwnerSessionError> {
-        self.ensure_write_ready()?;
+        self.session.ensure_write_certain()?;
         let container = self.container.upgrade_rel_copy(path, key)?;
         let session = RelSession::open_leased_current(&container)?;
         if session.history_generation != self.session.history_generation
@@ -48,7 +49,7 @@ impl RelWriter {
         to: &Self,
         request: MoveRequest,
     ) -> Result<Transfer, OwnerSessionError> {
-        self.ensure_write_ready()?;
+        self.check_move_source(&request)?;
         to.ensure_write_ready()?;
         let histories = [
             self.session.history_generation,
@@ -74,6 +75,7 @@ impl RelWriter {
         let c = &request.conversation;
         if self
             .session
+            .archive
             .copied_source_head(&request.namespace, &request.source_id, c, &request.head)?
             .is_none()
         {
@@ -81,7 +83,8 @@ impl RelWriter {
         }
         let mut t = self.session.archive.plan_move(request, histories)?;
         let nodes: BTreeSet<_> = t.messages().iter().map(|m| m.source_id.clone()).collect();
-        let c = &t.request.conversation;
+        let conversation = t.request.conversation.clone();
+        let c = &conversation;
         let mut hash = Sha256::new();
         for message in t.messages() {
             let uid = &message.source_id;
@@ -106,6 +109,7 @@ impl RelWriter {
             }
         }
         let episodes = self.session.transfer_episodes(c, &nodes);
+        self.session.plan_extraction(&mut t, &episodes)?;
         for episode in episodes.values() {
             hash.update(
                 serde_json::to_vec(episode)
@@ -160,6 +164,14 @@ impl RelWriter {
                     selected |= !t.shared.contains(&ep.end_node_id);
                 } else {
                     outside = true;
+                }
+            }
+            if selected && outside {
+                t.work.split.push((id.0, record.revision));
+                for (chat, node) in self.session.extraction_anchors(record)? {
+                    if &chat == c && nodes.contains(&node) && !t.shared.contains(&node) {
+                        t.work.reextract.insert(node);
+                    }
                 }
             }
             if !selected || outside {
@@ -219,6 +231,9 @@ impl RelWriter {
                 ))
                 .map_err(|e| OwnerSessionError::Record(e.to_string()))?,
             );
+            if self.session.common.dreams.settlement_position(id).is_some() {
+                t.work.settled.insert(mapped.0);
+            }
             t.memories.push(reliquary_archive::MovedMemory {
                 origin,
                 source: id.0,
@@ -227,8 +242,10 @@ impl RelWriter {
                 destination_revision,
             });
         }
+        self.session.plan_retentions(&mut t, &episodes)?;
         self.session.bind_moved_fragments(&mut t, &nodes)?;
         t.memories.sort_by_key(|r| r.source);
+        t.work.split.sort();
         hash.update(self.session.moved_links_digest(&t)?);
         t.seal(hash.finalize().into())?;
         self.session.archive.check_move(&t, MovePhase::Depart)?;
@@ -258,6 +275,11 @@ impl RelWriter {
         {
             return Err(conflict());
         }
+        if let Some(start) = self.session.imports.open_epoch().cloned()
+            && self.session.imports.settlement(&start.import_id).is_some()
+        {
+            self.complete_native_import(&start.import_id, start.started_at_ns)?;
+        }
         let id = &t.request.id;
         if let Some(last) = self.session.archive.move_by_id(id) {
             if last.phase != MovePhase::Depart || last.transfer != *t {
@@ -276,7 +298,7 @@ impl RelWriter {
                         .conversation_tombstone(&t.request.conversation)
                         .is_none()
                 {
-                    return to.index_move(&self.session, t);
+                    return self.finish_handoff(to, t);
                 }
                 return Ok(());
             }
@@ -294,8 +316,9 @@ impl RelWriter {
             to.session.archive.check_move(t, MovePhase::Activate)?;
             self.publish_move_phase(t, MovePhase::Depart)?;
         }
+        self.release_import(t)?;
         to.publish_move_phase(t, MovePhase::Activate)?;
-        to.index_move(&self.session, t)
+        self.finish_handoff(to, t)
     }
 
     fn publish_move_phase(
@@ -303,7 +326,11 @@ impl RelWriter {
         t: &Transfer,
         phase: MovePhase,
     ) -> Result<(), OwnerSessionError> {
-        self.ensure_write_ready()?;
+        if phase == MovePhase::Depart {
+            self.check_move_source(&t.request)?;
+        } else {
+            self.ensure_write_ready()?;
+        }
         if let Err(err) = self
             .session
             .archive
@@ -315,6 +342,13 @@ impl RelWriter {
             return Err(err.into());
         }
         self.session.writer_lease_proof = self.container.writer_lease_proof();
+        if phase == MovePhase::Activate {
+            self.session
+                .common
+                .dreams
+                .accept_moved_settlements(t)
+                .map_err(OwnerSessionError::Record)?;
+        }
         Ok(())
     }
 

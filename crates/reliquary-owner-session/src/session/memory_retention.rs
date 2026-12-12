@@ -103,7 +103,63 @@ impl RelSession {
         conversation: Option<&str>,
     ) -> Option<MemoryRetentionStatus> {
         use MemoryRetentionStatus::*;
-        let work = self.insomnia.retention_work(id)?;
+        let mut key = id;
+        for m in self.archive.moves().iter().rev() {
+            let t = &m.transfer;
+            if m.phase != reliquary_archive::MovePhase::Activate
+                || self.archive.last_move(&t.request.conversation) != Some(m)
+            {
+                continue;
+            }
+            if t.work
+                .pending
+                .iter()
+                .any(|p| p.retention.as_ref().is_some_and(|r| r.0 == id))
+            {
+                key = self.moved_retention_key(id);
+                break;
+            }
+            let Some(r) = t.work.retentions.iter().find(|r| r.request == id) else {
+                continue;
+            };
+            let c = &t.request.conversation;
+            if conversation.is_some_and(|scope| scope != c) {
+                return None;
+            }
+            if self.archive_source_removed(c, &r.node)
+                || !self.archive.node(c, &r.node).is_some_and(|n| {
+                    n.role == "user" && n.principal_id.as_deref() == Some(principal)
+                })
+            {
+                return Some(Unavailable {
+                    reason: "source_unavailable",
+                });
+            }
+            let Some((owner, id, revision)) = r.saved else {
+                return Some(Unresolved);
+            };
+            let memory = RetainedMemory {
+                owner,
+                id,
+                revision,
+            };
+            if owner == self.owner_id {
+                if !available_retained_revision(&self.common.memories, &memory).is_some_and(
+                    |record| {
+                        self.source_eligibility().allows(record)
+                            && matches_anchor(record, r.episode, &r.node)
+                    },
+                ) {
+                    return Some(Unavailable {
+                        reason: "memory_unavailable",
+                    });
+                }
+            } else if Some(owner) != t.receipt.copied_source_phy {
+                return None;
+            }
+            return Some(Saved { memory });
+        }
+        let work = self.insomnia.retention_work(key)?;
         let request = work.retention.as_ref()?;
         let episode = self.episode(reliquary_archive::EpisodeId(work.episode_id.0))?;
         if conversation.is_some_and(|id| id != episode.conversation_id) {

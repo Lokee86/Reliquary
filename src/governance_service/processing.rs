@@ -48,6 +48,93 @@ impl GovernedService {
         })
     }
 
+    pub(super) fn resume_move<T>(
+        &self,
+        session: &GovernedPhySession,
+        target: GovernedRelTarget,
+        id: &str,
+        conversation: String,
+        source: Option<&GovernedSourceIdentity>,
+        publish: impl FnOnce(Value) -> T,
+    ) -> Result<T, ProductError> {
+        if session.host_login.is_none() {
+            return Err(denied());
+        }
+        let (profile, default_principal) = self.canonical_capture_identity();
+        let (profile, principal) = source
+            .map(|s| (s.profile.as_str(), s.principal.as_str()))
+            .unwrap_or((&profile, &default_principal));
+        let scope = copied_scope(profile, conversation)?;
+        let owner = target.owner;
+        let mut requests = vec![
+            target.request(Permission::AdmitWork),
+            target.request(Permission::CreateMemory),
+        ];
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        self.ensure_mounted(owner)?;
+        let reader = self.instance_with_principal(principal, [OwnerGrant::ViewRel(owner)])?;
+        let destination = reader
+            .inner
+            .moved_work_destination(
+                owner.into(),
+                &scope.namespace(principal),
+                &scope.conversation_id(),
+                id,
+            )?
+            .ok_or_else(denied)?
+            .map(OwnerId::from);
+        let mut grants = vec![OwnerGrant::OperateRel(owner)];
+        if let Some(phy) = destination {
+            if phy != session.phy() {
+                return Err(denied());
+            }
+            requests.push(phy_request(session, Permission::OperatePhy));
+            grants.push(OwnerGrant::OperatePhylactery(phy));
+        }
+        self.catalog
+            .authorize(&session.actor, &requests)
+            .map_err(policy_error)?;
+        let name = format!("move:{id}");
+        let mut jobs = self.processing.0.lock().map_err(|_| unavailable())?;
+        let mut ready = false;
+        if !jobs.get(&owner).is_some_and(|r| !r.job.is_finished()) {
+            if let Some(old) = jobs.remove(&owner) {
+                ready = old.import_id == name
+                    && old
+                        .job
+                        .join()
+                        .is_ok_and(|r| r.state == crate::ProcessingState::Ready);
+            }
+            if !ready {
+                let mut instance = self.instance_with_principal(principal, grants)?;
+                Arc::make_mut(&mut instance.inner)
+                    .bind_processing_publication(self.scoped_publication_fence(session, &requests));
+                let job = instance.start_processing(
+                    owner,
+                    self.runtime.as_ref().ok_or_else(unavailable)?,
+                    ProcessOptions {
+                        import_id: None,
+                        destination,
+                        ..Default::default()
+                    },
+                )?;
+                jobs.insert(
+                    owner,
+                    RunningImport {
+                        import_id: name,
+                        job,
+                    },
+                );
+            }
+        }
+        drop(jobs);
+        self.publish(session, &requests, || {
+            publish(serde_json::json!({"move_id":id,"ready":ready}))
+        })
+    }
+
     pub(super) fn resume_capture<T>(
         &self,
         session: &GovernedPhySession,

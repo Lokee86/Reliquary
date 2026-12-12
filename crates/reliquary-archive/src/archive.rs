@@ -268,6 +268,15 @@ impl Archive {
             return self.replay_publication(container, object, payload, publication);
         } else if let Some(record) = decode_record(payload)? {
             match &record {
+                Record::Episode(e)
+                    if e.boundary == EpisodeBoundary::MoveExtraction
+                        && (container.version() != reliquary_container::REL_2_2
+                            || e.origin != EpisodeOrigin::Live) =>
+                {
+                    return Err(ArchiveError::CorruptRecord(
+                        "invalid move extraction Episode",
+                    ));
+                }
                 Record::CopiedSourceChange(_) => {
                     return Err(ArchiveError::CorruptRecord(
                         "copied source change has no publication coordinate",
@@ -543,6 +552,12 @@ impl Archive {
         validate_text(conversation_id, "conversation id")?;
         if self.conversation_tombstones.contains_key(conversation_id) {
             return Err(ArchiveError::InvalidField("terminal conversation"));
+        }
+        if boundary == EpisodeBoundary::MoveExtraction
+            && (container.version() != reliquary_container::REL_2_2
+                || origin != EpisodeOrigin::Live)
+        {
+            return Err(ArchiveError::InvalidEpisodeRange);
         }
         if self.blocked_episode(conversation_id, start_node_id, end_node_id) {
             return Err(ArchiveError::InvalidEpisodeRange);

@@ -693,7 +693,10 @@ impl RelSession {
     /// Candidate extraction and external-owner routing remain workflow-owned.
 
     pub fn import_status(&self, import_id: &str) -> Option<ImportEpochStatus> {
-        self.imports.status(import_id)
+        match self.imports.status(import_id)? {
+            ImportEpochStatus::Open(_) if self.open_native_import_id() != Some(import_id) => None,
+            status => Some(status),
+        }
     }
     /// Pin the active Archive generation and its validated matrix and row mapping.
     pub fn archive_vector_view(

@@ -175,6 +175,7 @@ impl Archive {
                 &episode.conversation_id,
                 &episode.start_node_id,
                 &episode.end_node_id,
+                episode.boundary,
             )
             || episode.source_through_ns != end.timestamp_ns
             || episode.finalized_at_ns < episode.source_through_ns

@@ -71,6 +71,10 @@ impl Instance {
                 local.extend(row.local.into_iter().filter(|id| seen_local.insert(*id)));
                 private.extend(row.routed.into_iter().filter(|id| seen_private.insert(*id)));
             });
+            local.extend(
+                rel.moved_processing_targets()
+                    .filter(|id| seen_local.insert(*id)),
+            );
             let mut targets = vec![(owner, local)];
             if let Some(phy) = phy {
                 targets.push((phy, private));

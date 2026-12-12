@@ -28,6 +28,42 @@ pub struct MovedMemory {
     pub destination_revision: u64,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveWork {
+    /// The source import hands its exclusive writer reservation to this move.
+    pub open_import: bool,
+    pub pending: Vec<PendingExtraction>,
+    pub settled: BTreeSet<[u8; 32]>,
+    pub completed_episodes: BTreeSet<[u8; 32]>,
+    pub retentions: Vec<MovedRetention>,
+    /// Opaque source revisions. Foreign excerpts and anchors stay at the source.
+    pub split: Vec<([u8; 32], u64)>,
+    pub reextract: BTreeSet<String>,
+}
+
+impl MoveWork {
+    fn empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovedRetention {
+    pub request: [u8; 32],
+    pub episode: [u8; 32],
+    pub node: String,
+    pub saved: Option<([u8; 16], [u8; 32], u64)>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PendingExtraction {
+    pub checkpoint: Option<[u8; 32]>,
+    pub held: bool,
+    pub episode: [u8; 32],
+    pub retention: Option<([u8; 32], String, Option<[u8; 16]>)>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Transfer {
@@ -39,6 +75,8 @@ pub struct Transfer {
     pub receipt: ImportReceipt,
     pub digest: [u8; 32],
     pub memories: Vec<MovedMemory>,
+    #[serde(default, skip_serializing_if = "MoveWork::empty")]
+    pub work: MoveWork,
     pub fragments: Vec<([u8; 32], [u8; 32])>,
 }
 
@@ -85,6 +123,9 @@ impl Transfer {
             ))
             .map_err(|_| invalid())?,
         );
+        if !self.work.empty() {
+            digest.update(serde_json::to_vec(&self.work).map_err(|_| invalid())?);
+        }
         Ok(digest.finalize().into())
     }
     pub fn seal(&mut self, digest: [u8; 32]) -> Result<(), ArchiveError> {
@@ -97,6 +138,17 @@ impl Transfer {
     }
 }
 impl Archive {
+    pub fn live_episode_due(&self, id: crate::EpisodeId) -> bool {
+        self.episode(id).is_some_and(|episode| {
+            episode.origin == crate::EpisodeOrigin::Live
+                && !self.episode_source_removed(id)
+                && !self.last_move(&episode.conversation_id).is_some_and(|m| {
+                    m.phase == MovePhase::Activate
+                        && m.transfer.work.completed_episodes.contains(&id.0)
+                })
+        })
+    }
+
     pub fn moves(&self) -> &[MovePublication] {
         &self.moves
     }
@@ -143,6 +195,9 @@ impl Archive {
             .filter(|m| m.version <= cut)
             .find_map(|m| {
                 let outgoing = m.phase == MovePhase::Depart;
+                if outgoing && m.transfer.work.split.iter().any(|r| r.0 == id) {
+                    return Some(true);
+                }
                 m.transfer
                     .memories
                     .iter()
@@ -261,6 +316,7 @@ impl Archive {
             receipt,
             digest: [0; 32],
             memories: Vec::new(),
+            work: MoveWork::default(),
             fragments: Vec::new(),
         })
     }
@@ -300,6 +356,22 @@ impl Archive {
         {
             return Err(invalid());
         }
+        let mut pending = BTreeSet::new();
+        if !t.work.settled.is_subset(&targets)
+            || t.work
+                .reextract
+                .iter()
+                .any(|node| !t.messages().iter().any(|m| &m.source_id == node))
+            || t.work.pending.iter().any(|e| {
+                !pending.insert(e.episode)
+                    || e.retention.as_ref().is_some_and(|(_, node, phy)| {
+                        phy.is_some() && *phy != t.receipt.copied_source_phy
+                            || !t.messages().iter().any(|m| &m.source_id == node)
+                    })
+            })
+        {
+            return Err(invalid());
+        }
         if phase != MovePhase::Activate && self.move_by_id(&q.id).is_some() {
             return Err(invalid());
         }
@@ -307,6 +379,7 @@ impl Archive {
             let mut planned = self.plan_move(q.clone(), t.histories)?;
             planned.memories = t.memories.clone();
             planned.fragments = t.fragments.clone();
+            planned.work = t.work.clone();
             planned.seal(t.digest)?;
             if planned != *t {
                 return Err(invalid());

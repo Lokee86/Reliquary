@@ -11,6 +11,24 @@ pub struct LiveExtractionOutput<'a> {
 }
 
 impl RelSession {
+    /// Unsettled copied Memories continue through the destination's Entity and Dream stages.
+    pub fn moved_processing_targets(&self) -> impl Iterator<Item = MemoryId> + '_ {
+        self.archive
+            .moves()
+            .iter()
+            .filter(|m| {
+                m.phase == reliquary_archive::MovePhase::Activate
+                    && self.archive.last_move(&m.transfer.request.conversation) == Some(*m)
+            })
+            .flat_map(move |m| {
+                m.transfer.memories.iter().filter_map(move |r| {
+                    let id = MemoryId(r.destination);
+                    (!m.transfer.work.settled.contains(&r.destination)
+                        && self.memory_revision_source_eligible(id, r.destination_revision))
+                    .then_some(id)
+                })
+            })
+    }
     pub fn visit_live_outputs(
         &self,
         destination: Option<[u8; 16]>,
@@ -35,7 +53,7 @@ impl RelSession {
     ) -> Option<LiveExtractionOutput<'_>> {
         let work = self.insomnia.work(id)?;
         if work.state != InsomniaWorkState::Complete
-            || self.archive.episode(EpisodeId(id.0))?.origin != EpisodeOrigin::Live
+            || !self.archive.live_episode_due(EpisodeId(id.0))
         {
             return None;
         }

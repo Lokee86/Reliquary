@@ -125,15 +125,40 @@ impl DreamEvidenceStore {
             .map(|record| record.freshness_effects.clone())
     }
 
+    /// Activation is itself the durable settlement witness. It never replays
+    /// another owner's graph cut, effects or candidate population.
+    pub(crate) fn accept_moved_settlements(
+        &mut self,
+        t: &reliquary_archive::Transfer,
+    ) -> Result<(), String> {
+        if self.owner_uuid != t.request.destination {
+            return Err("foreign Dream move".into());
+        }
+        for row in &t.memories {
+            let id = MemoryId(row.destination);
+            if t.work.settled.contains(&id.0) && !self.settlement_positions.contains_key(&id) {
+                self.settled_sources.push(id);
+                self.settlement_positions
+                    .insert(id, self.settled_sources.len() as u64);
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn first_pass(&self, source: MemoryId) -> Option<(&str, bool)> {
-        let pass = self.begun_sources.get(&source)?;
-        Some((pass, self.initial_settlements.contains_key(pass)))
+        if let Some(pass) = self.begun_sources.get(&source) {
+            return Some((pass, self.settlement_positions.contains_key(&source)));
+        }
+        self.settlement_positions
+            .contains_key(&source)
+            .then_some(("transferred", true))
     }
 
     pub(crate) fn has_other_initial_pass(&self, source: MemoryId, pass: &str) -> bool {
-        self.begun_sources
-            .get(&source)
-            .is_some_and(|known| known != pass)
+        self.settlement_positions.contains_key(&source) && !self.begun_sources.contains_key(&source)
+            || self
+                .begun_sources
+                .get(&source)
+                .is_some_and(|known| known != pass)
     }
     pub(crate) fn admission(&self, pass_id: &str) -> Option<&StoredAdmission> {
         self.admissions.get(pass_id)

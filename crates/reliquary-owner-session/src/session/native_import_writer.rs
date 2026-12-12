@@ -319,12 +319,16 @@ impl RelWriter {
                 "import is sealed by a durable Freshness settlement".into(),
             ));
         }
-        if !self
-            .session
-            .imports
-            .open_epoch()
-            .is_some_and(|start| start.import_id == import_id && start.format_version == 2)
-        {
+        if !self.session.imports.open_epoch().is_some_and(|start| {
+            start.import_id == import_id
+                && start.format_version == 2
+                && !self.session.archive.moves().iter().any(|m| {
+                    m.phase == reliquary_archive::MovePhase::Depart
+                        && m.transfer.work.open_import
+                        && Some(m.transfer.request.head)
+                            == super::decode_import_key(&start.import_key)
+                })
+        }) {
             return Err(OwnerSessionError::Record(
                 "native import mutation is outside its open durable epoch".into(),
             ));
