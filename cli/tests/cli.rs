@@ -100,6 +100,7 @@ fn phy_create_verify_and_history_reopen_without_changing_bytes() {
     assert!(created.status.success(), "{:?}", created.stderr);
     let created: Value = serde_json::from_slice(&created.stdout).unwrap();
     assert_eq!(created["owner"]["kind"], "phylactery");
+    assert_eq!(created["owner"]["format"], "2.1");
     let before = fs::read(path).unwrap();
     let verified = command(&["phy", "verify", path]);
     assert!(verified.status.success(), "{:?}", verified.stderr);
@@ -221,7 +222,7 @@ fn create_info_verify_are_json_and_wrong_kind_fails() {
     let created = command(&["rel", "create", path]);
     assert!(created.status.success());
     let value: Value = serde_json::from_slice(&created.stdout).unwrap();
-    assert_eq!(value["owner"]["format"], "2.1");
+    assert_eq!(value["owner"]["format"], "2.2");
     assert_eq!(value["owner"]["scope"], "unspecified");
     assert_eq!(value["owner"]["owner_id"].as_str().unwrap().len(), 32);
     let before = fs::read(&rel).unwrap();
