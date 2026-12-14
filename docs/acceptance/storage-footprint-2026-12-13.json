@@ -1,0 +1,1030 @@
+{
+  "started_utc": "2026-12-14T03:02:41.727128+00:00",
+  "finished_utc": "2026-12-14T03:04:10.342349+00:00",
+  "versions": {
+    "reliquary": "c6f26205020c839c3e3740231efce67ccba64573",
+    "sqlite": "3.53.1",
+    "python": "3.14.9",
+    "psycopg": "3.3.10",
+    "honcho": "23a54b7255f336d06decb47ab63ab627d53c240e",
+    "hindsight": "46cdfe528a594c9635403a9346e24b2a05d8496a",
+    "vectorlite": "vectorlite extension version 0.2.0, built with SSE",
+    "postgresql": "18.7",
+    "extensions": {
+      "plpgsql": "1.0",
+      "vector": "0.8.7",
+      "btree_gin": "1.3",
+      "pg_trgm": "1.6"
+    }
+  },
+  "fixture": {
+    "files": {
+      "project.prj.rel": {
+        "sha256": "0f9dd01de0aa8416411538b953151590e84d01bcd0dd1004aedfeb405cab1b51",
+        "bytes": 18036258
+      },
+      "user.phy": {
+        "sha256": "4c89004dc4c9125dbad71c36ffb03dfc807e38ce00b74a35c7f929ec139eb721",
+        "bytes": 3700852
+      }
+    },
+    "native_bytes": 21737110,
+    "frame_payload_by_tag": {
+      "RELMFMT1": 16,
+      "RELPVFM1": 24,
+      "RELMVFM1": 24,
+      "RELAVFM1": 12,
+      "RELCPFM1": 24,
+      "RELVGFM1": 12,
+      "RELRELM1": 26,
+      "RELVERS2": 389304,
+      "RELPUB01": 5986841,
+      "RELCPRO1": 49428,
+      "RELPVEC1": 11723456,
+      "RELAVEC1": 32048,
+      "RELVGEN1": 224,
+      "RELINSC8": 669267,
+      "RELMVEC1": 60720,
+      "RELDRM01": 52316,
+      "RELDRP02": 222896,
+      "RELERH01": 481165,
+      "CVDREAM1": 267575,
+      "RELFRP01": 42,
+      "CVDREAM2": 10716,
+      "RELFRS02": 1055515,
+      "RELHFA01": 150948,
+      "RELCPRT1": 40,
+      "RELMBOD1": 90392,
+      "RELMRTE2": 58519
+    },
+    "frames": 54435,
+    "vectors": 2862,
+    "all_vector_bytes": 11722752,
+    "sessions": 75,
+    "messages": 2972,
+    "message_bytes": 2858857,
+    "fragments": 498,
+    "memory_heads": 1236,
+    "memory_revisions": 2428,
+    "archived_heads": 78,
+    "entity_count": 127,
+    "links": 16899,
+    "link_kinds": {
+      "EntityAssociation": 862,
+      "Topical": 11096,
+      "Recurrent": 1790,
+      "Factual": 2560,
+      "PrincipalAssociation": 455,
+      "Causal": 58,
+      "DuplicateOf": 75,
+      "Supersedes": 3
+    },
+    "active_vectors": 1686,
+    "current_vector_bytes": 6905856,
+    "heads_without_vector": 47,
+    "owners": {
+      "rel": {
+        "memories": 725,
+        "mapped_bodies": 725,
+        "profiles": {
+          "2f404c70725ad1162653bf2762c0f5590d0c3f7a1b83c4b9bf87e39091138fa5": 678,
+          "3aad70f4c0083a74be98cc41b51515559c7ed26669597641e562299424ddcd82": 725
+        }
+      },
+      "phy": {
+        "memories": 511,
+        "mapped_bodies": 463,
+        "profiles": {
+          "2dd5377d81497d6685af0cd67b41a4bf1f6351f25cc3450253495a8fa429fb70": 463
+        }
+      }
+    },
+    "archive_profile_history": [
+      "2f404c70725ad1162653bf2762c0f5590d0c3f7a1b83c4b9bf87e39091138fa5",
+      "3aad70f4c0083a74be98cc41b51515559c7ed26669597641e562299424ddcd82"
+    ],
+    "source_sha256": "6511127c5a6dc007e7929816a0422c19009619ca91a11741e0915d6005dea0e2"
+  },
+  "table_counts": {
+    "admissions": 47,
+    "aliases": 30,
+    "archive": 3763,
+    "bodies": 1235,
+    "branches": 75,
+    "candidates": 786,
+    "chronology": 54435,
+    "completion_members": 1236,
+    "completions": 143,
+    "conversation_metadata": 75,
+    "conversations": 75,
+    "dream_actions": 1383,
+    "dream_refs": 1189,
+    "dream_roots": 2198,
+    "dream_starts": 47,
+    "edges": 16969,
+    "effects": 30539,
+    "embeddings": 2862,
+    "entity_versions": 285,
+    "episodes": 143,
+    "evaluated_pairs": 13931,
+    "fragment_turns": 3984,
+    "fragments": 498,
+    "freshness_policy": 1,
+    "generations": 2,
+    "graph_batches": 10468,
+    "matrices": 11,
+    "mentions": 2448,
+    "messages": 2972,
+    "nodes": 1372,
+    "owner_clock": 16946,
+    "owners": 2,
+    "passes": 725,
+    "pending": 116,
+    "probes": 12,
+    "profiles": 3,
+    "provenance": 1016,
+    "record_types": 31,
+    "resolutions": 4146,
+    "revisions": 2428,
+    "routes": 1236,
+    "score_events": 45,
+    "scores": 725,
+    "settlements": 1,
+    "vector_sets": 11
+  },
+  "sqlite": {
+    "bytes": 40987060,
+    "without_hnsw": 28835840,
+    "file_bytes": 28839936,
+    "sidecars": {
+      "ann_33193_fragment": 2113588,
+      "ann_33193_memory": 3077292,
+      "ann_35524_memory": 1964984,
+      "ann_7248_fragment": 2113588,
+      "ann_7248_memory": 2877672
+    },
+    "objects": {
+      "admissions": 4096,
+      "admissions_by_node": 4096,
+      "alias_names": 4096,
+      "aliases": 4096,
+      "archive": 65536,
+      "backrefs": 16384,
+      "bodies": 233472,
+      "body_fts_config": 4096,
+      "body_fts_data": 139264,
+      "body_fts_docsize": 16384,
+      "body_fts_idx": 4096,
+      "body_vectors": 32768,
+      "branch_path": 4096,
+      "branches": 4096,
+      "by_candidate": 12288,
+      "by_parent": 36864,
+      "candidates": 16384,
+      "chronology": 1007616,
+      "clock_time": 344064,
+      "completion_members": 24576,
+      "completion_work": 4096,
+      "completions": 16384,
+      "conversation_metadata": 12288,
+      "conversations": 4096,
+      "dream_actions": 45056,
+      "dream_history": 24576,
+      "dream_membership": 28672,
+      "dream_refs": 20480,
+      "dream_roots": 32768,
+      "dream_source": 12288,
+      "dream_starts": 4096,
+      "edges": 565248,
+      "effects": 475136,
+      "embeddings": 13193216,
+      "entity_global": 12288,
+      "entity_names": 12288,
+      "entity_versions": 69632,
+      "episode_path": 4096,
+      "episodes": 16384,
+      "evaluated_pairs": 208896,
+      "events_by_cut": 790528,
+      "fragment_path": 12288,
+      "fragment_turns": 61440,
+      "fragment_vectors": 20480,
+      "fragments": 28672,
+      "freshness_policy": 4096,
+      "generation_at": 4096,
+      "generations": 4096,
+      "graph_at": 114688,
+      "graph_batches": 118784,
+      "inbound": 434176,
+      "known_pairs": 204800,
+      "matrices": 4096,
+      "memory_at": 36864,
+      "memory_body": 28672,
+      "memory_cut": 28672,
+      "memory_mutations": 290816,
+      "memory_sources": 28672,
+      "memory_time": 69632,
+      "mentions": 86016,
+      "message_digest": 122880,
+      "message_fts_config": 4096,
+      "message_fts_data": 1294336,
+      "message_fts_docsize": 32768,
+      "message_fts_idx": 12288,
+      "messages": 3833856,
+      "nodes": 65536,
+      "outbound": 434176,
+      "owner_clock": 442368,
+      "owners": 4096,
+      "passes": 94208,
+      "pending": 16384,
+      "probes": 61440,
+      "profiles": 4096,
+      "provenance": 28672,
+      "record_types": 4096,
+      "resolution_entity": 57344,
+      "resolutions": 253952,
+      "resolved_at": 110592,
+      "revisions": 561152,
+      "routes": 24576,
+      "score_events": 16384,
+      "score_history": 425984,
+      "score_order": 16384,
+      "score_turn": 12288,
+      "scores": 20480,
+      "settlements": 114688,
+      "source_lookup": 20480,
+      "sqlite_autoindex_aliases_1": 4096,
+      "sqlite_autoindex_archive_1": 45056,
+      "sqlite_autoindex_bodies_1": 57344,
+      "sqlite_autoindex_candidates_1": 16384,
+      "sqlite_autoindex_completion_members_1": 20480,
+      "sqlite_autoindex_conversations_1": 4096,
+      "sqlite_autoindex_dream_roots_1": 36864,
+      "sqlite_autoindex_edges_1": 200704,
+      "sqlite_autoindex_effects_1": 425984,
+      "sqlite_autoindex_embeddings_1": 45056,
+      "sqlite_autoindex_entity_versions_1": 4096,
+      "sqlite_autoindex_episodes_1": 12288,
+      "sqlite_autoindex_fragment_turns_1": 53248,
+      "sqlite_autoindex_fragments_1": 24576,
+      "sqlite_autoindex_matrices_1": 4096,
+      "sqlite_autoindex_mentions_1": 32768,
+      "sqlite_autoindex_messages_1": 73728,
+      "sqlite_autoindex_nodes_1": 61440,
+      "sqlite_autoindex_owner_clock_1": 192512,
+      "sqlite_autoindex_owners_1": 4096,
+      "sqlite_autoindex_passes_1": 90112,
+      "sqlite_autoindex_probes_1": 4096,
+      "sqlite_autoindex_record_types_1": 4096,
+      "sqlite_autoindex_revisions_1": 32768,
+      "sqlite_autoindex_score_events_1": 12288,
+      "sqlite_autoindex_scores_1": 16384,
+      "sqlite_schema": 28672,
+      "turn_ranges": 57344,
+      "turn_timeline": 69632,
+      "vector_sets": 4096
+    },
+    "version": "vectorlite extension version 0.2.0, built with SSE",
+    "sha256": {
+      "owners": "7ab11bbe9066f3d7e7d520ee01a5dd3015926a51f955c7d7fa80c0dd26240126",
+      "record_types": "24c20645ed545b6c557ba54c0d1f75af13887060f7f73743906afcd0dbdff556",
+      "chronology": "f09b9b539384373abbab2c93905cb20eec40a352749a5885d7fa4148b64458ae",
+      "owner_clock": "1363a6094405fcd1a67568c1dce7d2312e7837130e2e3148f2be927f863e5d6f",
+      "conversations": "41ea92c451da003482df42029c0c10a04b8695eb8f934832ffae1f1e4163f4c1",
+      "archive": "55294d73ee785492e5cc7e4118d7edd0445a3dbad6425cb95df0ad0695dd6ed3",
+      "messages": "092fcb557bb83fa735b097442f3fdedd49d1246a44f7be074c92896417fdf2ce",
+      "conversation_metadata": "574df1849efb6d32e1d9abe55c3ccb9488aa6bcc4a9333bbad23a95737324cbf",
+      "branches": "dc3e18da08861cd4d385dc40384ba3c65460fab92f88c2f78ded29adb76c38d2",
+      "episodes": "130ad6b61f7a2a6a2b06e5c2c74ea3afc022392c1b9750df5a9bbf00a7b78d05",
+      "fragments": "48971aedce6d6c54d442743b8c691c51039bf78992e5073b4a76fb3b3387e81a",
+      "fragment_turns": "3f1499b0e8591c41c27ba22d38a69a194aa189c5f1612ca06094b26c4cca510d",
+      "nodes": "0028b859fbd536ae0762e7d5acb443bfd4c5e92b7db6ec0e0085a993522007a7",
+      "bodies": "0f1ca13343ac57f61352d6cbc4f88d8c4c5f56f38f1a70b7b18b49b975b8e05b",
+      "provenance": "bffbb9a482f13a412b223ce3a3fa107a97815aefbde9b00a15a04bc236f5b26f",
+      "revisions": "64034962e8f81e8f6d77c268f6fa7f1d02f12f7c1d9e11ef0ec8c748c914205f",
+      "entity_versions": "424dd8e16e25e12a146fd2fa78d89baf5d465352062174c1f9fdb2de5094ac70",
+      "aliases": "824b6c87f303a1409211938011f6fd5040dac5d3294ccf3c2538a16c840f7522",
+      "graph_batches": "1a1b52b58ae992612e2d8541fbf8233c9993ddf7a79d5ae02f70dc2552292918",
+      "edges": "5abd695d4226859006d8284f7d137a7f667c5747253c720e023ec70201d2e8e1",
+      "routes": "d1893523e4fc49e711bf549bdbb2a2ef46bba0a35baa211b2bea456f956fabae",
+      "mentions": "c0c13d1d73d72f4f8dd1ede542ef6db029d71a84d30eab3bcf62bd475f23e750",
+      "resolutions": "e15b66e34775a413bd12b4a260cefeb8fb7dccd684a66d18243a168db456e334",
+      "pending": "a6624d77fdf862ce4ad95af3a740a731e3e3de81c62fe7c498119b820cf25ddb",
+      "candidates": "d7c2bb7de502e66fdfa8742854cd35163c40be3c3b82efbe662ad74e1a90c06c",
+      "completions": "e2c98c178c3f7e6e23f4363f2e869d1c98a6ec3f2a60da34d5f45e8ee83c1a48",
+      "completion_members": "5260bd7450740b927fc611e235f14b016c9a31e96c925525da024699c3f4314d",
+      "dream_refs": "1d8f4ba71d3557c26eb014e0f5008751b6307176ff61f6bad5a966a88f843d64",
+      "evaluated_pairs": "728cd9219b8e6bce1255ac03b5160bd0c303be8581a7783bcaa18f6b2decb195",
+      "passes": "67736450d16556d6937db8de9358b380bca3f4c04e97fc0c095c7da35beb668d",
+      "dream_starts": "adede25cd2415bffd30b00f3328948ded82c744c7d1b6293c0c2d8194cb886f0",
+      "dream_actions": "62be7a81d01e044601af7d282949290b451dddd37b2578e9301bb79e81e9da9e",
+      "dream_roots": "256b10c0a1f0d5d373ed0f1269b57c151bd065bebfdfa854a654ac5a13826882",
+      "freshness_policy": "03814b638461810a49a419a89fb1110d2f27c99ce03f0859a663104a9aa7fa9a",
+      "admissions": "a8f1b0bc8b5834fe1fab761e2db6fd439514add624a212e198ea742515c2d35a",
+      "score_events": "e658c8f5ca0876e565c5e74294d6d320a9e3360f8cfdf67437a29a3596e2c5a4",
+      "effects": "122c34cc2526b7231bcffe420fdf1e1227346fe6ceed3b0d5a0dd342ee31b5b6",
+      "settlements": "9faac0efd53a75d754875e08cbb392cc66f1798cabade4cc89701b9fd174f947",
+      "scores": "c762ace1c8fae53a1d6af72d206174ee2b488220f343dd8e09a0416b002338bb",
+      "profiles": "6f673adb56e936080d431555562e8fa13e3796ed5d9c5c688d3c5968476da4a4",
+      "probes": "7e622d91de08235fee9cf4d3d5606d73b5fc839873504b8ccb88bcbb5890258c",
+      "matrices": "196fba48b587d0dcbceaedd070d5948aacc3debb6fa50bb05c28fb353cd8fc73",
+      "vector_sets": "960a8de579237391c4bf9d5ae76b15ee40a7d3f0c091851a615f7b49bfc6f328",
+      "generations": "eaa5c86ac0e94ec2f0081b5c3779ed057ad96d9b7054fd59d0422b3e72e83ed1",
+      "embeddings": "954a87efad93d3d207d8d0166fc71ccacd6d70f362d089c9888c83374bc8b0fc"
+    },
+    "rebuilt": {
+      "project.prj.rel": "0f9dd01de0aa8416411538b953151590e84d01bcd0dd1004aedfeb405cab1b51",
+      "user.phy": "4c89004dc4c9125dbad71c36ffb03dfc807e38ce00b74a35c7f929ec139eb721"
+    },
+    "queries": {
+      "history": {
+        "messages": 2972,
+        "clock_cuts": 16946,
+        "history_probes": 24,
+        "rel_revisions": 1452,
+        "phy_revisions": 976,
+        "freshness_records": 725,
+        "source_chains": 2428,
+        "graph_edges": 16899,
+        "current_vectors": 1686,
+        "entity_decisions": 4146,
+        "dream_pairs": 13931,
+        "routed_births": 511,
+        "linked_effects": 30539,
+        "generations": 2,
+        "two_hop_destinations": 270
+      },
+      "lexical": {
+        "queries": 8,
+        "native_fragment_hits": 920,
+        "body_hits": 284,
+        "hybrid_top10_sha256": "7c1840c3dd0ee4828c1d83448288cf3dff6d0fed833d1cce29c28eaa621ecbc0"
+      },
+      "cosine": {
+        "ann_33193_fragment": {
+          "vectors": 498,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "1619c0792f86b7b1cff5e3edd9be36966306c2e9c4a3e471a6488271b50c49e4",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_33193_memory": {
+          "vectors": 725,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "10b971bb4da00d32a2e33dfbccdbdc05e7864e0b3d65f57e31718536f2805825",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_35524_memory": {
+          "vectors": 463,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "469f83a1ca63ef24873353416a772a581888de34498b0aea7d09b966206a4c74",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_7248_fragment": {
+          "vectors": 498,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "f79ccf0ff2c8761434a120bba69b35834f336be2ecb86d4793a2f3769943861f",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_7248_memory": {
+          "vectors": 678,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "83655ee1f2552f841d2245a610220d9aba6ed0da297e2eccfb6e526a6e643dbf",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        }
+      }
+    }
+  },
+  "postgres": {
+    "bytes": 69738496,
+    "without_hnsw": 46252032,
+    "indexes": {
+      "btree": 13082624,
+      "gin": 1802240,
+      "hnsw": 23486464
+    },
+    "tables": {
+      "admissions": {
+        "table_toast": 40960,
+        "indexes": 32768,
+        "rows": 47
+      },
+      "aliases": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 30
+      },
+      "archive": {
+        "table_toast": 204800,
+        "indexes": 212992,
+        "rows": 3763
+      },
+      "bodies": {
+        "table_toast": 311296,
+        "indexes": 442368,
+        "rows": 1235
+      },
+      "branches": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 75
+      },
+      "candidates": {
+        "table_toast": 73728,
+        "indexes": 57344,
+        "rows": 786
+      },
+      "chronology": {
+        "table_toast": 3047424,
+        "indexes": 2965504,
+        "rows": 54435
+      },
+      "completion_members": {
+        "table_toast": 90112,
+        "indexes": 106496,
+        "rows": 1236
+      },
+      "completions": {
+        "table_toast": 57344,
+        "indexes": 32768,
+        "rows": 143
+      },
+      "conversation_metadata": {
+        "table_toast": 49152,
+        "indexes": 16384,
+        "rows": 75
+      },
+      "conversations": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 75
+      },
+      "dream_actions": {
+        "table_toast": 114688,
+        "indexes": 98304,
+        "rows": 1383
+      },
+      "dream_refs": {
+        "table_toast": 90112,
+        "indexes": 49152,
+        "rows": 1189
+      },
+      "dream_roots": {
+        "table_toast": 114688,
+        "indexes": 106496,
+        "rows": 2198
+      },
+      "dream_starts": {
+        "table_toast": 49152,
+        "indexes": 16384,
+        "rows": 47
+      },
+      "edges": {
+        "table_toast": 1114112,
+        "indexes": 1843200,
+        "rows": 16969
+      },
+      "effects": {
+        "table_toast": 1392640,
+        "indexes": 1409024,
+        "rows": 30539
+      },
+      "embeddings": {
+        "table_toast": 16105472,
+        "indexes": 23756800,
+        "rows": 2862
+      },
+      "entity_versions": {
+        "table_toast": 122880,
+        "indexes": 65536,
+        "rows": 285
+      },
+      "episodes": {
+        "table_toast": 57344,
+        "indexes": 49152,
+        "rows": 143
+      },
+      "evaluated_pairs": {
+        "table_toast": 655360,
+        "indexes": 663552,
+        "rows": 13931
+      },
+      "fragment_turns": {
+        "table_toast": 212992,
+        "indexes": 286720,
+        "rows": 3984
+      },
+      "fragments": {
+        "table_toast": 90112,
+        "indexes": 122880,
+        "rows": 498
+      },
+      "freshness_policy": {
+        "table_toast": 40960,
+        "indexes": 16384,
+        "rows": 1
+      },
+      "generations": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 2
+      },
+      "graph_batches": {
+        "table_toast": 417792,
+        "indexes": 491520,
+        "rows": 10468
+      },
+      "matrices": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 11
+      },
+      "mentions": {
+        "table_toast": 212992,
+        "indexes": 98304,
+        "rows": 2448
+      },
+      "messages": {
+        "table_toast": 3162112,
+        "indexes": 2162688,
+        "rows": 2972
+      },
+      "nodes": {
+        "table_toast": 147456,
+        "indexes": 163840,
+        "rows": 1372
+      },
+      "owner_clock": {
+        "table_toast": 950272,
+        "indexes": 1105920,
+        "rows": 16946
+      },
+      "owners": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 2
+      },
+      "passes": {
+        "table_toast": 155648,
+        "indexes": 188416,
+        "rows": 725
+      },
+      "pending": {
+        "table_toast": 57344,
+        "indexes": 16384,
+        "rows": 116
+      },
+      "probes": {
+        "table_toast": 155648,
+        "indexes": 16384,
+        "rows": 12
+      },
+      "profiles": {
+        "table_toast": 49152,
+        "indexes": 16384,
+        "rows": 3
+      },
+      "provenance": {
+        "table_toast": 98304,
+        "indexes": 90112,
+        "rows": 1016
+      },
+      "record_types": {
+        "table_toast": 49152,
+        "indexes": 32768,
+        "rows": 31
+      },
+      "resolutions": {
+        "table_toast": 458752,
+        "indexes": 442368,
+        "rows": 4146
+      },
+      "revisions": {
+        "table_toast": 696320,
+        "indexes": 811008,
+        "rows": 2428
+      },
+      "routes": {
+        "table_toast": 90112,
+        "indexes": 57344,
+        "rows": 1236
+      },
+      "score_events": {
+        "table_toast": 57344,
+        "indexes": 49152,
+        "rows": 45
+      },
+      "scores": {
+        "table_toast": 73728,
+        "indexes": 49152,
+        "rows": 725
+      },
+      "settlements": {
+        "table_toast": 155648,
+        "indexes": 16384,
+        "rows": 1
+      },
+      "vector_sets": {
+        "table_toast": 49152,
+        "indexes": 16384,
+        "rows": 11
+      }
+    },
+    "sha256": {
+      "owners": "7ab11bbe9066f3d7e7d520ee01a5dd3015926a51f955c7d7fa80c0dd26240126",
+      "record_types": "24c20645ed545b6c557ba54c0d1f75af13887060f7f73743906afcd0dbdff556",
+      "chronology": "f09b9b539384373abbab2c93905cb20eec40a352749a5885d7fa4148b64458ae",
+      "owner_clock": "1363a6094405fcd1a67568c1dce7d2312e7837130e2e3148f2be927f863e5d6f",
+      "conversations": "41ea92c451da003482df42029c0c10a04b8695eb8f934832ffae1f1e4163f4c1",
+      "archive": "55294d73ee785492e5cc7e4118d7edd0445a3dbad6425cb95df0ad0695dd6ed3",
+      "messages": "092fcb557bb83fa735b097442f3fdedd49d1246a44f7be074c92896417fdf2ce",
+      "conversation_metadata": "574df1849efb6d32e1d9abe55c3ccb9488aa6bcc4a9333bbad23a95737324cbf",
+      "branches": "dc3e18da08861cd4d385dc40384ba3c65460fab92f88c2f78ded29adb76c38d2",
+      "episodes": "130ad6b61f7a2a6a2b06e5c2c74ea3afc022392c1b9750df5a9bbf00a7b78d05",
+      "fragments": "48971aedce6d6c54d442743b8c691c51039bf78992e5073b4a76fb3b3387e81a",
+      "fragment_turns": "3f1499b0e8591c41c27ba22d38a69a194aa189c5f1612ca06094b26c4cca510d",
+      "nodes": "0028b859fbd536ae0762e7d5acb443bfd4c5e92b7db6ec0e0085a993522007a7",
+      "bodies": "0f1ca13343ac57f61352d6cbc4f88d8c4c5f56f38f1a70b7b18b49b975b8e05b",
+      "provenance": "bffbb9a482f13a412b223ce3a3fa107a97815aefbde9b00a15a04bc236f5b26f",
+      "revisions": "64034962e8f81e8f6d77c268f6fa7f1d02f12f7c1d9e11ef0ec8c748c914205f",
+      "entity_versions": "424dd8e16e25e12a146fd2fa78d89baf5d465352062174c1f9fdb2de5094ac70",
+      "aliases": "824b6c87f303a1409211938011f6fd5040dac5d3294ccf3c2538a16c840f7522",
+      "graph_batches": "1a1b52b58ae992612e2d8541fbf8233c9993ddf7a79d5ae02f70dc2552292918",
+      "edges": "5abd695d4226859006d8284f7d137a7f667c5747253c720e023ec70201d2e8e1",
+      "routes": "d1893523e4fc49e711bf549bdbb2a2ef46bba0a35baa211b2bea456f956fabae",
+      "mentions": "c0c13d1d73d72f4f8dd1ede542ef6db029d71a84d30eab3bcf62bd475f23e750",
+      "resolutions": "e15b66e34775a413bd12b4a260cefeb8fb7dccd684a66d18243a168db456e334",
+      "pending": "a6624d77fdf862ce4ad95af3a740a731e3e3de81c62fe7c498119b820cf25ddb",
+      "candidates": "d7c2bb7de502e66fdfa8742854cd35163c40be3c3b82efbe662ad74e1a90c06c",
+      "completions": "e2c98c178c3f7e6e23f4363f2e869d1c98a6ec3f2a60da34d5f45e8ee83c1a48",
+      "completion_members": "5260bd7450740b927fc611e235f14b016c9a31e96c925525da024699c3f4314d",
+      "dream_refs": "1d8f4ba71d3557c26eb014e0f5008751b6307176ff61f6bad5a966a88f843d64",
+      "evaluated_pairs": "728cd9219b8e6bce1255ac03b5160bd0c303be8581a7783bcaa18f6b2decb195",
+      "passes": "67736450d16556d6937db8de9358b380bca3f4c04e97fc0c095c7da35beb668d",
+      "dream_starts": "adede25cd2415bffd30b00f3328948ded82c744c7d1b6293c0c2d8194cb886f0",
+      "dream_actions": "62be7a81d01e044601af7d282949290b451dddd37b2578e9301bb79e81e9da9e",
+      "dream_roots": "256b10c0a1f0d5d373ed0f1269b57c151bd065bebfdfa854a654ac5a13826882",
+      "freshness_policy": "03814b638461810a49a419a89fb1110d2f27c99ce03f0859a663104a9aa7fa9a",
+      "admissions": "a8f1b0bc8b5834fe1fab761e2db6fd439514add624a212e198ea742515c2d35a",
+      "score_events": "e658c8f5ca0876e565c5e74294d6d320a9e3360f8cfdf67437a29a3596e2c5a4",
+      "effects": "122c34cc2526b7231bcffe420fdf1e1227346fe6ceed3b0d5a0dd342ee31b5b6",
+      "settlements": "9faac0efd53a75d754875e08cbb392cc66f1798cabade4cc89701b9fd174f947",
+      "scores": "c762ace1c8fae53a1d6af72d206174ee2b488220f343dd8e09a0416b002338bb",
+      "profiles": "6f673adb56e936080d431555562e8fa13e3796ed5d9c5c688d3c5968476da4a4",
+      "probes": "7e622d91de08235fee9cf4d3d5606d73b5fc839873504b8ccb88bcbb5890258c",
+      "matrices": "196fba48b587d0dcbceaedd070d5948aacc3debb6fa50bb05c28fb353cd8fc73",
+      "vector_sets": "960a8de579237391c4bf9d5ae76b15ee40a7d3f0c091851a615f7b49bfc6f328",
+      "generations": "eaa5c86ac0e94ec2f0081b5c3779ed057ad96d9b7054fd59d0422b3e72e83ed1",
+      "embeddings": "954a87efad93d3d207d8d0166fc71ccacd6d70f362d089c9888c83374bc8b0fc"
+    },
+    "rebuilt": {
+      "project.prj.rel": "0f9dd01de0aa8416411538b953151590e84d01bcd0dd1004aedfeb405cab1b51",
+      "user.phy": "4c89004dc4c9125dbad71c36ffb03dfc807e38ce00b74a35c7f929ec139eb721"
+    },
+    "queries": {
+      "history": {
+        "messages": 2972,
+        "clock_cuts": 16946,
+        "history_probes": 24,
+        "rel_revisions": 1452,
+        "phy_revisions": 976,
+        "freshness_records": 725,
+        "source_chains": 2428,
+        "graph_edges": 16899,
+        "current_vectors": 1686,
+        "entity_decisions": 4146,
+        "dream_pairs": 13931,
+        "routed_births": 511,
+        "linked_effects": 30539,
+        "generations": 2,
+        "two_hop_destinations": 270
+      },
+      "lexical": {
+        "queries": 8,
+        "native_fragment_hits": 920,
+        "body_hits": 284,
+        "hybrid_top10_sha256": "7c1840c3dd0ee4828c1d83448288cf3dff6d0fed833d1cce29c28eaa621ecbc0"
+      },
+      "cosine": {
+        "ann_33193_fragment": {
+          "vectors": 498,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "1619c0792f86b7b1cff5e3edd9be36966306c2e9c4a3e471a6488271b50c49e4",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_33193_memory": {
+          "vectors": 725,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "10b971bb4da00d32a2e33dfbccdbdc05e7864e0b3d65f57e31718536f2805825",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_35524_memory": {
+          "vectors": 463,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "469f83a1ca63ef24873353416a772a581888de34498b0aea7d09b966206a4c74",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_7248_fragment": {
+          "vectors": 498,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "f79ccf0ff2c8761434a120bba69b35834f336be2ecb86d4793a2f3769943861f",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        },
+        "ann_7248_memory": {
+          "vectors": 678,
+          "top_k": 10,
+          "probes": 5,
+          "exact_oracle": "83655ee1f2552f841d2245a610220d9aba6ed0da297e2eccfb6e526a6e643dbf",
+          "hits": 50,
+          "expected": 50,
+          "recall": 1.0
+        }
+      }
+    },
+    "ann_indexes": {
+      "ann_33193_fragment": 4087808,
+      "ann_33193_memory": 5947392,
+      "ann_35524_memory": 3801088,
+      "ann_7248_fragment": 4087808,
+      "ann_7248_memory": 5562368
+    }
+  },
+  "projections": {
+    "hindsight_384": {
+      "bytes": 15990784,
+      "without_hnsw": 13418496,
+      "indexes": {
+        "btree": 4136960,
+        "gin": 319488,
+        "hnsw": 2572288
+      },
+      "tables": {
+        "banks": {
+          "table_toast": 49152,
+          "indexes": 16384,
+          "rows": 1
+        },
+        "chunks": {
+          "table_toast": 2818048,
+          "indexes": 376832,
+          "rows": 1435
+        },
+        "documents": {
+          "table_toast": 1613824,
+          "indexes": 49152,
+          "rows": 75
+        },
+        "entities": {
+          "table_toast": 57344,
+          "indexes": 114688,
+          "rows": 110
+        },
+        "entity_cooccurrences": {
+          "table_toast": 49152,
+          "indexes": 81920,
+          "rows": 197
+        },
+        "memory_links": {
+          "table_toast": 1376256,
+          "indexes": 2859008,
+          "rows": 15582
+        },
+        "memory_units": {
+          "table_toast": 2883584,
+          "indexes": 3293184,
+          "rows": 1236
+        },
+        "unit_entities": {
+          "table_toast": 114688,
+          "indexes": 237568,
+          "rows": 1317
+        }
+      },
+      "dimensions": 384,
+      "vectors": 1236,
+      "reused_vector_rows": 0,
+      "simulated_vector_rows": 1236
+    },
+    "hindsight_1024": {
+      "bytes": 28270592,
+      "without_hnsw": 18112512,
+      "indexes": {
+        "btree": 4136960,
+        "gin": 311296,
+        "hnsw": 10158080
+      },
+      "tables": {
+        "banks": {
+          "table_toast": 49152,
+          "indexes": 16384,
+          "rows": 1
+        },
+        "chunks": {
+          "table_toast": 2818048,
+          "indexes": 376832,
+          "rows": 1435
+        },
+        "documents": {
+          "table_toast": 1613824,
+          "indexes": 49152,
+          "rows": 75
+        },
+        "entities": {
+          "table_toast": 57344,
+          "indexes": 114688,
+          "rows": 110
+        },
+        "entity_cooccurrences": {
+          "table_toast": 49152,
+          "indexes": 81920,
+          "rows": 197
+        },
+        "memory_links": {
+          "table_toast": 1376256,
+          "indexes": 2859008,
+          "rows": 15582
+        },
+        "memory_units": {
+          "table_toast": 7585792,
+          "indexes": 10870784,
+          "rows": 1236
+        },
+        "unit_entities": {
+          "table_toast": 114688,
+          "indexes": 237568,
+          "rows": 1317
+        }
+      },
+      "dimensions": 1024,
+      "vectors": 1236,
+      "reused_vector_rows": 1189,
+      "simulated_vector_rows": 47
+    },
+    "honcho_1024": {
+      "bytes": 72130560,
+      "without_hnsw": 37650432,
+      "indexes": {
+        "btree": 2301952,
+        "gin": 4620288,
+        "hnsw": 34480128
+      },
+      "tables": {
+        "collections": {
+          "table_toast": 49152,
+          "indexes": 73728,
+          "rows": 1
+        },
+        "conclusion_source_messages": {
+          "table_toast": 163840,
+          "indexes": 221184,
+          "rows": 1236
+        },
+        "documents": {
+          "table_toast": 7340032,
+          "indexes": 10575872,
+          "rows": 1236
+        },
+        "message_embeddings": {
+          "table_toast": 19742720,
+          "indexes": 24641536,
+          "rows": 2972
+        },
+        "messages": {
+          "table_toast": 3219456,
+          "indexes": 5644288,
+          "rows": 2972
+        },
+        "peers": {
+          "table_toast": 49152,
+          "indexes": 57344,
+          "rows": 2
+        },
+        "session_peers": {
+          "table_toast": 57344,
+          "indexes": 65536,
+          "rows": 150
+        },
+        "sessions": {
+          "table_toast": 57344,
+          "indexes": 57344,
+          "rows": 75
+        },
+        "workspaces": {
+          "table_toast": 49152,
+          "indexes": 65536,
+          "rows": 1
+        }
+      },
+      "dimensions": 1024,
+      "vectors": 4208,
+      "reused_vector_rows": 1189,
+      "simulated_vector_rows": 3019
+    },
+    "honcho_1536": {
+      "bytes": 83648512,
+      "without_hnsw": 49168384,
+      "indexes": {
+        "btree": 2301952,
+        "gin": 4620288,
+        "hnsw": 34480128
+      },
+      "tables": {
+        "collections": {
+          "table_toast": 49152,
+          "indexes": 73728,
+          "rows": 1
+        },
+        "conclusion_source_messages": {
+          "table_toast": 163840,
+          "indexes": 221184,
+          "rows": 1236
+        },
+        "documents": {
+          "table_toast": 10739712,
+          "indexes": 10575872,
+          "rows": 1236
+        },
+        "message_embeddings": {
+          "table_toast": 27860992,
+          "indexes": 24641536,
+          "rows": 2972
+        },
+        "messages": {
+          "table_toast": 3219456,
+          "indexes": 5644288,
+          "rows": 2972
+        },
+        "peers": {
+          "table_toast": 49152,
+          "indexes": 57344,
+          "rows": 2
+        },
+        "session_peers": {
+          "table_toast": 57344,
+          "indexes": 65536,
+          "rows": 150
+        },
+        "sessions": {
+          "table_toast": 57344,
+          "indexes": 57344,
+          "rows": 75
+        },
+        "workspaces": {
+          "table_toast": 49152,
+          "indexes": 65536,
+          "rows": 1
+        }
+      },
+      "dimensions": 1536,
+      "vectors": 4208,
+      "reused_vector_rows": 0,
+      "simulated_vector_rows": 4208
+    }
+  },
+  "code_sha256": {
+    "corpus.py": "76bdf78363127b095cdda4ad46714a0e077ee96c93a1db2a3e7de19e78c383bc",
+    "storage.py": "e12f98775255123ab16231c834d71df2e6f479ab6d3a856d01766fbab2279eda",
+    "profiles.py": "291e97e751b6d0fde2b8c1ca592bd6ec6495d23b8455a4b0d0973cbc1708eb0c",
+    "honcho.sql": "7ce9e9705023b87ac1b996aa18fcedd987c23502051ef10c47935b9530ea233e",
+    "hindsight.sql": "07030cf4d6630c7518c825cb0c28052a099672e5bcb62c14178cf721f663a5eb",
+    "pg_local.py": "8319f89137126bea20bee657a77fe7e6689f5297770ac976c159bac3db223d50",
+    "rerun.ps1": "0a3d40f34492852212d16f3a3724df4cec6de6d22de219354594d9feccd7f6e9",
+    "reader/Cargo.lock": "22a379f2809118e5d816e13b7ed5fa2274eea8b86ca6f4db93a078ad48c93541",
+    "reader/Cargo.toml": "4e18ae69c49de73acca48d4cbf62872c61960d1bfcd3e201c4fb9eb82c40c826",
+    "reader/src/main.rs": "c3a454e59799d2f6be8a44a9a13129eace20fd68c0c0a1395c5214db90901e4f",
+    "relational/Cargo.lock": "765c4310114048457519b1eb90134e86528006a62efe6e2400ddd3dba7aa353b",
+    "relational/Cargo.toml": "a786cf008fe45fcf5a1777cb0d3d2229f78f9f5d272b65f92b4768a84b596af9",
+    "relational/src/main.rs": "b7ddc2b927eb483459611fda6dcd88d198ab88f24a37527dc20c8ea01b5be479",
+    "relational/schema.sql": "4b7d25a6597ee8e4ca48efcab53f9df510595d5b6327a2f8df8a35ae1092555c",
+    "relational/model.py": "8668f189a3be46372a2176ab3ce3db74bca1d87e30c3595015bc43ca18bc13fd",
+    "relational/restore.py": "9215d92cdf97ef85de2fb7d53aaddcf211f5c09fd9e3fdeade2654f30b407530",
+    "relational/engines.py": "c1a2fd8d24b02ea38440e00078fa47d675eb7a19e4ccdb9eaefa7fd50cc2841c",
+    "relational/queries.py": "a01be0e98680c75c1afda3dac3dec1669a315088268f0b39581c97e12c993199",
+    "relational/benchmark.py": "74e14ec8cbb25bd3225bb7fa5896cec7a75887bf46d68eb7d819b97666c8e9b9"
+  }
+}

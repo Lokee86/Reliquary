@@ -14,6 +14,8 @@ Each supported REL header stores both the owner ID and a scope value. New RELs u
 
 The eight durable domain owners are `reliquary-archive`, `reliquary-memory-core`, `reliquary-graph`, `reliquary-perception-store`, `reliquary-ego-store`, `reliquary-freshness-store`, `reliquary-insomnia-store`, and `reliquary-vector-store`. Each defines its record model, codec/replay, and local queries. The stores do not share a generic mutable facade.
 
+The [Ellis storage benchmark](../acceptance/storage-footprint-2026-12-13.md) measures a complete REL 2.1 and PHY 2.1 pair. It separates the cost of retaining the same history in SQL from the extra space used by approximate vector indexes. For query latency, see the [Archive search measurements](../acceptance/local-performance-2026-12-02.md#archive-and-ordinary-recall).
+
 ## Responsibilities and state owners
 
 - **Archive** owns accepted conversation turns, episode boundaries, attachment/source references, and echo records. Its stable episode and turn identities ground later processing. Copied Hermes imports write typed, source-keyed Echo before publishing the Archive receipt. Reopening replays accepted Echo sequence keys and an identical retry reuses each accepted event.
