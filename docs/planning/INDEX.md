@@ -51,6 +51,8 @@ The roadmap tracks open work and implementation status. The dated plans preserve
 - [rel-homogeneity-spec-2026-11-18.md](rel-homogeneity-spec-2026-11-18.md) - Scope-free creation, host roles, and legacy file compatibility.
 - [reliquary-governance-spec-2026-12-02.md](reliquary-governance-spec-2026-12-02.md) - Shared role policy, registered PHY access and encrypted RELs.
 - [roadmap.md](roadmap.md) - Roadmap documentation.
+- [runtime-configuration-plan-2026-12-13.md](runtime-configuration-plan-2026-12-13.md) - Delivery order, code owners and acceptance tests for runtime configuration.
+- [runtime-configuration-spec-2026-12-13.md](runtime-configuration-spec-2026-12-13.md) - System modes, worker limits, custom inference contracts, policy changes and recovery.
 - [standalone-onboarding-spec-2026-12-03.md](standalone-onboarding-spec-2026-12-03.md) - Hermes embedding setup, standalone MCP tools and the governance-gated release build.
 - [temporal-search-spec-2026-11-23.md](temporal-search-spec-2026-11-23.md) - Chronos evidence, time windows, and acceptance gates for Memory and Archive search.
 <!-- doc-ledger:files:end -->

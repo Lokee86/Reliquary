@@ -154,6 +154,7 @@ A configured worker can record the missing route or projected provider failure i
 - [CLI reference](reference/cli.md)
 - [Operator workflow](operator-workflow.md)
 - [Switchboard architecture](architecture/switchboard.md)
+- Planned configuration controls and editable inference contracts — [specification](planning/runtime-configuration-spec-2026-12-13.md) · [implementation plan](planning/runtime-configuration-plan-2026-12-13.md)
 - [Configuration restoration evidence](switchboard-configuration-restoration-spec-2026-11-08.md)
 - [OS master-key storage evidence](os-master-key-store-spec-2026-11-08.md)
 
