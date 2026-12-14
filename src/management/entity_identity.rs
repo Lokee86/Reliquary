@@ -23,6 +23,12 @@ impl WorkspaceManagement {
     ) -> Result<IdentityReceipt, ProductError> {
         self.instance.require(OwnerGrant::ManageRel(self.owner))?;
         self.instance.require_rel_read(peer_owner)?;
+        self.instance
+            .gateway
+            .check_management_policy(self.owner, "identity")?;
+        self.instance
+            .gateway
+            .check_management_policy(peer_owner, "identity")?;
         Ok(self.instance.gateway.identity.compare(
             &self.instance.inner,
             self.identity_pair(local, peer_owner, peer),

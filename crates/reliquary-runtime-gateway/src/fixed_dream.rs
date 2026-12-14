@@ -8,8 +8,8 @@ use crate::{
 use reliquary_application::{
     DreamClassifier, DreamOwnerWriter, DreamVerificationPolicy, DreamVerifier, DreamWorkflowError,
     dream_fixed_pool::{
-        FIXED_DREAM_WORKERS, FixedDreamNext, FixedDreamRun, prepare_fixed_dream,
-        publish_fixed_dream, save_fixed_dream, settle_fixed_dream,
+        DreamBindings, FIXED_DREAM_WORKERS, FixedDreamNext, FixedDreamRun,
+        prepare_bound_fixed_dream, publish_fixed_dream, save_fixed_dream, settle_fixed_dream,
     },
     native_import_workflow::NativeImportDreamCandidates,
 };
@@ -124,7 +124,17 @@ impl Instance {
             let step = {
                 let _route = guard()?;
                 self.with_dream_writer(access, |writer| {
-                    prepare_fixed_dream(writer, run, sources, &excluded)
+                    prepare_bound_fixed_dream(
+                        writer,
+                        run,
+                        sources,
+                        &excluded,
+                        DreamBindings {
+                            quotas: Some(endpoint.0.dream_quotas()),
+                            classifier: endpoint.0.contract_digest("dream.classify"),
+                            verifier: endpoint.0.contract_digest("dream.verify"),
+                        },
+                    )
                 })?
             };
             let endpoints = match &step {
@@ -192,7 +202,7 @@ impl Instance {
                     work.evaluate(
                         &classifier,
                         &verifier,
-                        FIXED_DREAM_WORKERS,
+                        endpoint.0.parallelism().unwrap_or(FIXED_DREAM_WORKERS),
                         &stopped,
                         |id, rows| {
                             let _route = guard()?;

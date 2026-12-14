@@ -22,6 +22,14 @@ impl Archive {
         container: &mut Container,
         parents: &[FragmentId],
     ) -> Result<usize, ArchiveError> {
+        self.define_fragment_passages_with_limit(container, parents, PASSAGE_BYTES)
+    }
+    pub fn define_fragment_passages_with_limit(
+        &mut self,
+        container: &mut Container,
+        parents: &[FragmentId],
+        limit: usize,
+    ) -> Result<usize, ArchiveError> {
         self.bind_container(container)?;
         let mut proposed = Vec::new();
         for id in parents.iter().copied().collect::<BTreeSet<_>>() {
@@ -33,7 +41,7 @@ impl Archive {
             {
                 return Err(invalid_passage());
             }
-            for fragment in self.passage_windows(&parent.fragment)? {
+            for fragment in self.passage_windows(&parent.fragment, limit)? {
                 proposed.push(FragmentDefinition {
                     fragment,
                     branch_id: parent.branch_id.clone(),
@@ -54,7 +62,14 @@ impl Archive {
             .filter(|definition| definition.fragment.passage.is_some())
     }
 
-    fn passage_windows(&self, parent: &Fragment) -> Result<Vec<Fragment>, ArchiveError> {
+    pub fn passage_windows(
+        &self,
+        parent: &Fragment,
+        limit: usize,
+    ) -> Result<Vec<Fragment>, ArchiveError> {
+        if !(256..=PASSAGE_BYTES).contains(&limit) {
+            return Err(invalid_passage());
+        }
         let nodes = self.fragment_nodes(parent)?;
         let slices = nodes
             .iter()
@@ -69,7 +84,7 @@ impl Archive {
             .map(|(role, bytes)| role + bytes)
             .sum::<usize>()
             + nodes.len().saturating_sub(1);
-        if source_bytes <= PASSAGE_BYTES {
+        if source_bytes <= limit {
             return Ok(Vec::new());
         }
 
@@ -78,7 +93,7 @@ impl Archive {
         let mut group_bytes = 0;
         for (index, (&node, &(label_bytes, bytes))) in nodes.iter().zip(&slices).enumerate() {
             let turn_bytes = label_bytes + bytes;
-            if group_bytes != 0 && group_bytes + 1 + turn_bytes > PASSAGE_BYTES {
+            if group_bytes != 0 && group_bytes + 1 + turn_bytes > limit {
                 output.push(passage(
                     parent,
                     nodes[group_start],
@@ -88,7 +103,7 @@ impl Archive {
                 ));
                 group_bytes = 0;
             }
-            if turn_bytes <= PASSAGE_BYTES {
+            if turn_bytes <= limit {
                 if group_bytes == 0 {
                     group_start = index;
                 }
@@ -96,7 +111,7 @@ impl Archive {
                 continue;
             }
 
-            let budget = PASSAGE_BYTES
+            let budget = limit
                 .checked_sub(label_bytes)
                 .filter(|&bytes| bytes >= 4)
                 .ok_or(ArchiveError::EvidenceLimitExceeded)?;

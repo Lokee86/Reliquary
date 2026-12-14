@@ -130,6 +130,10 @@ Live and native owner processing retry a failed transient inference request twic
 
 Add owner/domain semantics to Application or the relevant semantic package, not to Gateway. Add external capability behavior behind `TrustedHostAdapter` and make stable idempotency/reconciliation requirements explicit. Keep all mutable store operations in Gateway workers and owner-session; expand public host contracts only when a concrete host integration requires the capability.
 
+## Configured worker admission
+
+[Processing](../../crates/reliquary-runtime-gateway/src/instance_processing.rs) assigns unique leases to concurrent Insomnia claims. [Fixed Dream](../../crates/reliquary-runtime-gateway/src/fixed_dream.rs) passes endpoint quotas and bindings through the observed endpoint. Background loops check owner eligibility before admission. Perception retains the installed route pointer for lifecycle fencing while executing on the owner-specific endpoint. See [execution controls](../configured-runtime.md#execution-controls).
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

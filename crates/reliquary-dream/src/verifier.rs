@@ -17,7 +17,7 @@ impl<E: GeneralEndpoint> DreamVerifier<E> {
     }
 
     pub fn model(&self) -> &str {
-        self.endpoint.model()
+        self.endpoint.operation_model("dream.verify")
     }
 
     pub fn verify_if_required<C: DreamContext>(
@@ -59,7 +59,11 @@ impl<E: GeneralEndpoint> DreamVerifier<E> {
             "dream_pair_verification",
             &dream_verifier_schema(),
         )?;
-        parse_output(self.endpoint.model(), classification, &output)
+        parse_output(
+            self.endpoint.operation_model("dream.verify"),
+            classification,
+            &output,
+        )
     }
 }
 

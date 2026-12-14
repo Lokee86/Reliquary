@@ -152,6 +152,10 @@ The Gateway profile diagnostics tests use a scripted Perception retry, verify ex
 
 Cargo package edges and supported semantic imports can be checked statically. They cannot prove single-writer runtime behavior, fsync/crash semantics on every filesystem, provider quality, complete privacy, or every scheduling interleaving. The focused tests above cover named cases. The focused per-path lock test proves mutual exclusion/release of the locking primitive. It does not prove every end-to-end concurrent credential-write or legacy-migration interleaving; stale-handle/key lifecycle tests cover the named sequential cases. A new lifecycle, recovery, receipt or concurrency promise needs a test and current owner update; absent tests remain an explicit gap rather than an implied proof.
 
+## Runtime configuration contracts
+
+[Dispatch tests](../../src/configured_runtime/dispatch/tests.rs) check deny-by-mode, independent owner settings, shared permits, verifier field mapping, invalid presets, stale writes and header downgrade. [Dream recovery](../../crates/reliquary-application/src/dream_fixed_pool/tests.rs) checks REL and PHY reopen across a verifier change and holds incompatible results. [Archive tests](../../src/retrieval/tests.rs) verify replacement and reopen with smaller UTF-8 passages.
+
 ## Related docs
 
 - [Coverage](documentation-coverage.md)

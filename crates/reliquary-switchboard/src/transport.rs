@@ -470,6 +470,7 @@ pub struct ConfiguredGeneralEndpoint {
     account_id: Option<String>,
     reasoning_effort: Option<&'static str>,
     completion_limited: bool,
+    options: crate::CompletionOptions,
 }
 
 impl ConfiguredGeneralEndpoint {
@@ -524,6 +525,7 @@ impl ConfiguredGeneralEndpoint {
             account_id,
             reasoning_effort,
             completion_limited,
+            options: Default::default(),
         })
     }
 }
@@ -581,6 +583,16 @@ impl ConfiguredGeneralEndpoint {
         if responses_lite {
             body["service_tier"] = json!("priority");
             body["reasoning"]["context"] = json!("all_turns");
+        }
+        if let Some(n) = self.options.max_output_tokens {
+            body[if codex {
+                "max_output_tokens"
+            } else {
+                "max_tokens"
+            }] = json!(n);
+        }
+        if let Some(t) = self.options.temperature {
+            body["temperature"] = json!(t);
         }
         Ok((body, codex))
     }
@@ -652,6 +664,9 @@ impl ConfiguredGeneralEndpoint {
         } else {
             response
         };
+        if let Some(timeout) = self.options.timeout_ms {
+            request = request.timeout(Duration::from_millis(timeout));
+        }
         if responses_lite {
             request = request.header("x-openai-internal-codex-responses-lite", "true");
         }
@@ -686,6 +701,18 @@ impl ConfiguredGeneralEndpoint {
 }
 
 impl GeneralEndpoint for ConfiguredGeneralEndpoint {
+    fn configured(
+        &self,
+        options: crate::CompletionOptions,
+    ) -> Option<std::sync::Arc<dyn GeneralEndpoint>> {
+        if self.provider == ModelProvider::OpenAiCodex && options.temperature.is_some() {
+            return None;
+        }
+        Some(std::sync::Arc::new(Self {
+            options,
+            ..self.clone()
+        }))
+    }
     fn model(&self) -> &str {
         &self.model
     }

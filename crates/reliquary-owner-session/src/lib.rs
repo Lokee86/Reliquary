@@ -80,6 +80,7 @@ pub use session::{
     SemanticGraphSnapshot,
 };
 
+pub use reliquary_archive::ArchiveLayout;
 pub use reliquary_vector_store::VectorGeneration;
 pub use session::EntityMentionCommit;
 pub use session::MemoryAssociationCut;

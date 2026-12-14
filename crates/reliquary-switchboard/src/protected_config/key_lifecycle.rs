@@ -94,6 +94,19 @@ pub(super) fn key_for_write(
     Ok(master_key::store_new(path, &master_key::generate()?)?)
 }
 
+pub(super) fn inspect_credentials(
+    path: &Path,
+    document: &ConfigDocument,
+) -> Result<(MasterKey, CredentialsConfig), ConfiguredRuntimeError> {
+    let key = match master_key::load(path)? {
+        Some(key) => key,
+        None if has_legacy(&legacy_path(path))? => read_legacy(&legacy_path(path))?,
+        None => return Err(MasterKeyError::Missing.into()),
+    };
+    let credentials = decode_credentials(document, &key, None)?;
+    Ok((key, credentials))
+}
+
 pub(super) fn open_credentials(
     path: &Path,
     document: &ConfigDocument,

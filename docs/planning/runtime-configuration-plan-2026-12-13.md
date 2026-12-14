@@ -8,7 +8,7 @@ Deliver configurable processing and inference in reviewable increments. An opera
 
 ## Overview
 
-**Planned work.** Implement the [configuration specification](runtime-configuration-spec-2026-12-13.md) against the baseline at Core `4d443cb5`. The first working demonstration changes a Dream verifier and a worker limit on one REL, leaves another REL unchanged and survives an interrupted run. Use that path to prove the configuration, validation, accounting and recovery design before broad rollout.
+**Implementation in progress.** Implement the [configuration specification](runtime-configuration-spec-2026-12-13.md) against the baseline at Core `4d443cb5`. The first working demonstration changes a Dream verifier and a worker limit on one REL, leaves another REL unchanged and survives an interrupted run. Use that path to prove the configuration, validation, accounting and recovery design before broad rollout.
 
 | Milestone | Work | Exit condition |
 |---|---|---|
@@ -18,6 +18,17 @@ Deliver configurable processing and inference in reviewable increments. An opera
 | Operator rollout | 11 and 12 | Standalone, hosted and governed flows agree. Upgrade, rollback and selective reprocessing pass. |
 
 Keep new controls unavailable until their behavior is enforced. Land each numbered item with tests and documentation. Split the operation families within items 7–10 into separate changes. Use the [maintainer map](../architecture/maintainer-map.md) and existing package boundaries.
+
+## Implementation status
+
+The [configuration reference](../configured-runtime.md#runtime-policies) lists the controls available today. The resolver, local policy history, CLI, endpoint admission, owner overrides, Dream bindings and Archive passage settings form the first working subset. Individual steps below remain open until their full acceptance scenarios pass.
+
+| Steps | Remaining acceptance work |
+| --- | --- |
+| 1–3 | Complete inference-site inventory including indirect tools and probes, complete host capability negotiation and integrate governed revision management. |
+| 4–6 | Persist usage and spend reservations, implement scheduling and retries across processes, fence in-flight work on policy replacement, add single-pair manual execution and selective recheck. |
+| 7–10 | Complete capture and retention controls, authorized Relationship proposals, shared audit fan-out, assistant Identity settings, Freshness, maintenance and context policies. |
+| 11–12 | Finish host and governance parity, migration and protected-profile test matrix, operator diagnostics and release verification. |
 
 ## Baseline and resolver
 

@@ -329,6 +329,12 @@ Direct inspection, Memory and Pin edits, ranked recall, and copied-source operat
 
 Hosted chat uses `GovernedClient::begin_memory_context` and the typed Context operations on a service-issued turn. The service applies the registered PHY, scoped sources, and exact follow-up access. Freshness can be awarded when the trusted host confirms consumption of the exact prepared operation. [Profile governance](architecture/governance.md)
 
+## Runtime policy API
+
+Use [RuntimePolicy](../src/configuration/policy.rs) with `RuntimePolicy::parse`, `catalog`, `effective` and `digest`. `ReliquaryConfig::inspect` reads a profile without migrating credentials. `preview_policy`, `apply_policy`, `policy_at`, `policy_history` and `rollback_policy` cover the revision lifecycle. Apply and rollback save immediately. `InferenceContract::fork` pins the operation base. `preview` and `verifier_preview` accept synthetic replies.
+
+`configured_runtime()` binds the saved policy. Hosted callers can use `ConfiguredRuntime::with_policy` after installing their endpoints, then clone the result across owners. Use `with_host_policy` on an unbound runtime to enforce trusted `HostRestrictions`. Disabled systems and numerical ceilings survive owner overrides and policy replacement. Inspect `effective_policy` on the bound runtime for the resulting values. `inference_status` reports admissions and peak usage for a bound policy. A host can take a `for_manual_run` view for an authorized operation and discard it immediately afterwards. The view retains the original counters. `replace_policy` validates a replacement before invalidating previous dispatchers. Existing calls retain their permits until return and a response crossing the change is rejected. Do not install a manual view as an unattended runtime. See [settings and limitations](configured-runtime.md#execution-controls).
+
 ## Related docs
 
 - [Operator workflow](operator-workflow.md)

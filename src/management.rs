@@ -615,6 +615,9 @@ impl WorkspaceManagement {
     ) -> Result<Relationship, ProductError> {
         self.instance.require(OwnerGrant::ManageRel(self.owner))?;
         self.instance
+            .gateway
+            .check_management_policy(self.owner, "relationships")?;
+        self.instance
             .inner
             .management_create_relationship(self.owner.into(), request)
             .map_err(Into::into)

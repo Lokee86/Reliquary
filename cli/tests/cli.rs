@@ -56,6 +56,85 @@ fn passphrase_command(args: &[&str], input: &[u8]) -> std::process::Output {
 }
 
 #[test]
+fn policy_preview_apply_rollback_and_effective_owner_are_offline() {
+    let dir = Temp::new("policy");
+    let config = dir.path("policy.cfg");
+    let input = dir.path("draft.json");
+    let id = "01010101010101010101010101010101";
+    fs::write(&input,serde_json::to_vec(&serde_json::json!({"format_version":1,"owners":{(id):{"systems":{"dream":{"workers":2}}}}})).unwrap()).unwrap();
+    let run = |args: &[&str]| {
+        let mut argv = vec!["--config", config.to_str().unwrap(), "config"];
+        argv.extend_from_slice(args);
+        let output = command(&argv);
+        assert!(
+            output.status.success(),
+            "{:?} {} {}",
+            args,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let file = input.to_str().unwrap();
+    let report = run(&["preview", "--file", file, "--owner", id]);
+    assert_eq!(report["after"]["systems"]["dream"]["workers"], 2);
+    assert!(!config.exists());
+    let digest = report["digest"].as_str().unwrap();
+    let apply = [
+        "apply",
+        "--file",
+        file,
+        "--digest",
+        digest,
+        "--expected-revision",
+        "0",
+        "--request-id",
+        "test",
+    ];
+    assert_eq!(run(&apply)["revision"], 1);
+    assert_eq!(run(&apply)["revision"], 1);
+    assert_eq!(
+        run(&["show", "--effective"])["systems"]["dream"]["workers"],
+        8
+    );
+    assert_eq!(
+        run(&["explain", "dream", "--owner", id])["settings"]["workers"],
+        2
+    );
+    assert_eq!(run(&["export"])["owners"], serde_json::json!({}));
+    let undo = run(&["diff", "--revision", "0"]);
+    assert_eq!(
+        run(&[
+            "rollback",
+            "--revision",
+            "0",
+            "--digest",
+            undo["digest"].as_str().unwrap(),
+            "--expected-revision",
+            "1",
+            "--request-id",
+            "undo"
+        ])["revision"],
+        2
+    );
+    assert_eq!(run(&["history"])["history"].as_array().unwrap().len(), 2);
+    let fork = run(&[
+        "contract",
+        "fork",
+        "dream.verify",
+        "--id",
+        "links",
+        "--revision",
+        "2",
+    ]);
+    fs::write(&input, serde_json::to_vec(&fork).unwrap()).unwrap();
+    assert_eq!(
+        run(&["contract", "validate", "--file", file])["valid"],
+        true
+    );
+}
+
+#[test]
 fn help_has_explicit_owner_families_and_rejects_legacy_aliases() {
     let help = command(&["--help"]);
     assert!(help.status.success());

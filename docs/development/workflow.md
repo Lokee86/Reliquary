@@ -108,6 +108,10 @@ Historical bodies remain evidence; parent navigation can be repaired. No real pr
 
 If offline Cargo cannot resolve a required dependency, report the exact command and missing package; do not switch to a network build without an approved project workflow. If a focused test fails, preserve its output and repair or revert the responsible change before running broader gates. If a check or source tool is unavailable, record it as a blocker instead of describing the check as passed. Never remove a user corpus or unrelated worktree cache to free space.
 
+## Runtime policy verification
+
+Use the workspace tests for owner overrides, admission limits, Archive publication and Dream recovery. The detached CLI test `policy_preview_apply_rollback_and_effective_owner_are_offline` exercises revisions on a temporary CVCFG. The [external consumer](../../tests/external-consumer/tests/configured_runtime.rs) binds a policy using public types and synthetic endpoints. No online verification is needed for these tests.
+
 ## Related docs
 
 - [First-party licensing and upstream notices](../../README.md#license)

@@ -121,6 +121,13 @@ impl Instance {
         limit: usize,
     ) -> Result<VectorCoverage, ProductError> {
         self.require(OwnerGrant::OperateRel(owner))?;
+        let runtime = runtime.scoped(owner);
+        if !runtime.permits("vectors") {
+            return Err(ProductError::new(
+                ProductErrorKind::Unavailable,
+                "vectors disabled by policy",
+            ));
+        }
         let endpoint = runtime.embedding_endpoint().ok_or_else(|| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
@@ -286,6 +293,13 @@ impl Instance {
         if let Some(phy) = options.destination {
             self.require(OwnerGrant::OperatePhylactery(phy))?;
         }
+        let runtime = runtime.scoped(owner);
+        let allowed = |system| {
+            runtime.permits(system)
+                && options
+                    .destination
+                    .is_none_or(|id| runtime.scoped(id).permits(system))
+        };
         let endpoint = runtime.insomnia_endpoint();
         let route_identity = runtime.processing_route_identity();
         let job = self.gateway.inner.start_processing(
@@ -293,20 +307,28 @@ impl Instance {
             owner.into(),
             endpoint,
             runtime.insomnia_ownership_endpoint(),
-            runtime.dream_endpoint(),
-            runtime.entity_extraction_endpoint(),
-            runtime.entity_endpoint(),
-            runtime.embedding_endpoint(),
+            allowed("dream").then(|| runtime.dream_endpoint()).flatten(),
+            allowed("entity_extraction")
+                .then(|| runtime.entity_extraction_endpoint())
+                .flatten(),
+            allowed("entity_resolution")
+                .then(|| runtime.entity_endpoint())
+                .flatten(),
+            allowed("vectors")
+                .then(|| runtime.embedding_endpoint())
+                .flatten(),
             route_identity,
             retry_episode,
             runtime::InsomniaRunOptions {
                 import_id: options.import_id,
                 destination: options.destination.map(Into::into),
-                max_episodes: options.max_episodes,
+                max_episodes: runtime.batch_limit(options.max_episodes),
                 lease_duration_ns: runtime.worker_lease_duration_ns(),
                 live_selection,
                 import_target,
             },
+            runtime.archive_layout(),
+            runtime.permits("archive"),
         )?;
         Ok(OwnerProcessingJob {
             instance: self.clone(),

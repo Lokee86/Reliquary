@@ -92,6 +92,13 @@ fn root_only_hosted_runtime_uses_public_endpoint_contract_without_cvcfg() {
     .unwrap();
     let runtime = ConfiguredRuntime::hosted(general.clone(), embedding.clone(), identity).unwrap();
 
+    let policy = reliquary_memory::RuntimePolicy::parse(
+        br#"{"format_version":1,"limits":{"max_requests":2},"systems":{"dream":{"workers":2}}}"#,
+    )
+    .unwrap();
+    let limited = runtime.clone().with_policy(policy).unwrap();
+    assert_eq!(limited.inference_status()["usage"]["requests"], 0);
+    assert_eq!(general.calls.load(Ordering::SeqCst), 0);
     let readiness = runtime.readiness();
     assert!(readiness.contains("general=true, decision=true, embedding=true"));
     assert!(readiness.contains("chronos=general"));
@@ -158,6 +165,40 @@ fn root_only_configured_runtime_loads_and_reports_readiness_offline() {
     let runtime = ConfiguredRuntime::from_path(&path).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), config_bytes);
     assert!(!legacy_key.exists());
+    let mut editor = ReliquaryConfig::inspect(&path).unwrap();
+    let draft = reliquary_memory::RuntimePolicy::parse(
+        br#"{"format_version":1,"systems":{"dream":{"workers":2}}}"#,
+    )
+    .unwrap();
+    let preview = editor.preview_policy(&draft, None).unwrap();
+    assert_eq!(preview["after"]["retrieval"]["candidate_limit"], 42);
+    assert_eq!(std::fs::read(&path).unwrap(), config_bytes);
+    editor
+        .apply_policy(
+            draft,
+            0,
+            preview["digest"].as_str().unwrap(),
+            "local-policy",
+        )
+        .unwrap();
+    assert_eq!(
+        ReliquaryConfig::inspect(&path).unwrap().policy_revision(),
+        1
+    );
+    let protected = std::fs::read(&path).unwrap();
+    assert!(!String::from_utf8_lossy(&protected).contains("synthetic-test-key"));
+    let mut tampered = protected.clone();
+    let at = tampered
+        .windows("retrieval.default".len())
+        .position(|s| s == b"retrieval.default")
+        .unwrap();
+    tampered[at + "retrieval.default".len()] = 41;
+    std::fs::write(&path, tampered).unwrap();
+    assert!(matches!(
+        ReliquaryConfig::inspect(&path),
+        Err(ConfiguredRuntimeError::Credential { .. })
+    ));
+    std::fs::write(&path, protected).unwrap();
     let copy = fixture_dir.join("copied.cfg");
     std::fs::copy(&path, &copy).unwrap();
     assert!(matches!(

@@ -159,6 +159,10 @@ reliquary rel verify project-pruned.rel
 
 Expected result is a separate verified file with reported retained history. Existing destinations are never overwritten. If destination collision occurs, choose a new path; do not delete a prior destination automatically. Reconcile accepts two sources and a new destination. Quiesce writable users before maintenance and verify the resulting file after reopening.
 
+## Change processing settings
+
+Back up CVCFG and upgrade its readers before the first policy apply. Follow the [policy command sequence](reference/cli.md#runtime-policy-commands). Preview each affected owner, check the inherited modes, run synthetic tests and apply the reviewed digest. Restart long-lived hosts or rebind their runtime. Reopen with `config show --effective --owner ID` to confirm. If interrupted Dream work reports an incompatible attempt, preview the last compatible revision and roll back before resuming. Rollback preserves the history and previously accepted data.
+
 ## Related docs
 
 - [CLI reference](reference/cli.md)

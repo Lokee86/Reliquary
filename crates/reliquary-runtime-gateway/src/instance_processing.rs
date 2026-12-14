@@ -297,6 +297,8 @@ impl Gateway {
         route_identity: ProcessingRouteIdentity,
         retry_episode: Option<EpisodeId>,
         options: InsomniaRunOptions,
+        archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
+        archive_enabled: bool,
     ) -> Result<ProcessingJob, GatewayError> {
         if !Arc::ptr_eq(&self.owners, &instance.owners) {
             return Err(GatewayError::HostAdapter(
@@ -476,6 +478,8 @@ impl Gateway {
                                         entity,
                                         embedding,
                                         dream_policy: route_identity.live_dream,
+                                        archive_layout,
+                                        archive_enabled,
                                     },
                                     &thread_stop,
                                     &thread_live,
@@ -527,6 +531,8 @@ impl Gateway {
                                         entity,
                                         embedding,
                                         dream_policy: route_identity.live_dream,
+                                        archive_layout,
+                                        archive_enabled,
                                     },
                                     options.live_selection,
                                     options.max_episodes,
@@ -786,8 +792,7 @@ impl Instance {
         let import_id = options.import_id.as_deref();
         let endpoint = SharedEndpoint(endpoint);
         let ownership = ownership.map(SharedEndpoint);
-        let worker = format!("owner-process-{}", uuid::Uuid::new_v4());
-        if let Some(id) = import_id {
+        let due = if let Some(id) = import_id {
             self.check_import_processing_binding(owner, id, endpoint.model(), options.destination)?;
             let (progress, due) = self.with_writable_reliquary(owner, |rel| {
                 inspect_insomnia_work(rel, import_id, now_ns(), options.max_episodes)
@@ -795,20 +800,46 @@ impl Instance {
             if progress.import_complete {
                 return Ok(progress);
             }
-            for episode in due {
-                if stop.load(Ordering::Acquire) {
+            Some((id, due))
+        } else {
+            None
+        };
+        let total = due
+            .as_ref()
+            .map_or(options.max_episodes, |(_, due)| due.len());
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let halt = AtomicBool::new(false);
+        let drain = || -> Result<(), GatewayError> {
+            let worker = format!("owner-process-{}", uuid::Uuid::new_v4());
+            while !stop.load(Ordering::Acquire) && !halt.load(Ordering::Acquire) {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= total {
                     break;
                 }
-                let claim = self.with_rel_writer(owner, |writer| {
-                    writer.claim_native_import_episode(
-                        id,
-                        episode,
+                let claim = if let Some((id, episodes)) = &due {
+                    self.with_rel_writer(owner, |writer| {
+                        writer.claim_native_import_episode(
+                            id,
+                            episodes[index],
+                            &worker,
+                            now_ns(),
+                            options.lease_duration_ns,
+                        )
+                    })??
+                } else {
+                    let Some(claim) = self.claim_next_insomnia_input(
+                        owner,
                         &worker,
                         now_ns(),
                         options.lease_duration_ns,
-                    )
-                })??;
-                if let ClaimOutcome::ProviderPaused(_) | ClaimOutcome::ProviderBlocked =
+                        16,
+                    )?
+                    else {
+                        break;
+                    };
+                    claim
+                };
+                if matches!(
                     process_claim(
                         self,
                         owner,
@@ -816,41 +847,37 @@ impl Instance {
                         options.destination,
                         claim,
                         import_id,
-                        ownership.as_ref(),
-                    )?
-                {
-                    break;
+                        ownership.as_ref()
+                    )?,
+                    ClaimOutcome::ProviderPaused(_) | ClaimOutcome::ProviderBlocked
+                ) {
+                    halt.store(true, Ordering::Release);
                 }
             }
+            Ok(())
+        };
+        let workers = endpoint.parallelism().unwrap_or(1).clamp(1, 8).min(total);
+        if workers <= 1 {
+            drain()?
         } else {
-            for _ in 0..options.max_episodes {
-                if stop.load(Ordering::Acquire) {
-                    break;
+            thread::scope(|scope| {
+                let mut tasks = Vec::new();
+                for _ in 0..workers {
+                    tasks.push(scope.spawn(|| {
+                        let result = drain();
+                        if result.is_err() {
+                            halt.store(true, Ordering::Release);
+                        }
+                        result
+                    }));
                 }
-                let Some(claim) = self.claim_next_insomnia_input(
-                    owner,
-                    &worker,
-                    now_ns(),
-                    options.lease_duration_ns,
-                    16,
-                )?
-                else {
-                    break;
-                };
-                if let ClaimOutcome::ProviderPaused(_) | ClaimOutcome::ProviderBlocked =
-                    process_claim(
-                        self,
-                        owner,
-                        &endpoint,
-                        options.destination,
-                        claim,
-                        None,
-                        ownership.as_ref(),
-                    )?
-                {
-                    break;
+                for task in tasks {
+                    task.join().map_err(|_| {
+                        GatewayError::HostAdapter("Insomnia worker panicked".into())
+                    })??;
                 }
-            }
+                Ok::<_, GatewayError>(())
+            })?
         }
         self.insomnia_progress(owner, import_id)
     }

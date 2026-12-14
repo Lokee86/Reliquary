@@ -500,7 +500,42 @@ pub struct CompletionUsage {
 pub type CompletionUsageObserver<'a> =
     dyn FnMut(CompletionUsage) -> Result<(), GeneralEndpointError> + 'a;
 
+/// Optional transport controls. Hosts opt in explicitly, never silently drop them.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct CompletionOptions {
+    pub max_output_tokens: Option<usize>,
+    pub temperature: Option<f64>,
+    pub timeout_ms: Option<u64>,
+}
 pub trait GeneralEndpoint: Send + Sync {
+    fn configured(
+        &self,
+        _options: CompletionOptions,
+    ) -> Option<std::sync::Arc<dyn GeneralEndpoint>> {
+        None
+    }
+    fn parallelism(&self) -> Option<usize> {
+        None
+    }
+    /// Maximum new sources and nominations per source for a fresh Dream capture.
+    fn dream_quotas(&self) -> (usize, usize) {
+        (128, 12)
+    }
+    fn maintenance_interval_ms(&self) -> Option<u64> {
+        None
+    }
+    fn for_owner(&self, _owner: [u8; 16]) -> Option<std::sync::Arc<dyn GeneralEndpoint>> {
+        None
+    }
+    fn enabled_for(&self, _owner: [u8; 16]) -> bool {
+        true
+    }
+    fn contract_digest(&self, _operation: &str) -> Option<[u8; 32]> {
+        None
+    }
+    fn operation_model(&self, _operation: &str) -> &str {
+        self.model()
+    }
     fn model(&self) -> &str;
 
     fn complete_text(
@@ -619,6 +654,12 @@ impl fmt::Display for DecisionEndpointError {
 impl std::error::Error for DecisionEndpointError {}
 
 pub trait DecisionEndpoint: Send + Sync {
+    fn for_owner(&self, _owner: [u8; 16]) -> Option<std::sync::Arc<dyn DecisionEndpoint>> {
+        None
+    }
+    fn contract_digest(&self) -> Option<[u8; 32]> {
+        None
+    }
     fn model(&self) -> &str;
     fn evaluate(&self, state: &Value, questions: &Value) -> Result<Value, DecisionEndpointError>;
 

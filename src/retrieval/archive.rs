@@ -60,6 +60,11 @@ impl Instance {
     ) -> Result<ArchiveHybridSearch, ProductError> {
         self.require_rel_read(owner)?;
         let text = validate_text(text)?;
+        let scoped = runtime.scoped(owner);
+        let runtime = &scoped;
+        if !runtime.permits("retrieval") {
+            return Err(unavailable("retrieval disabled by policy"));
+        }
         let policy = archive_policy(runtime.retrieval, options.limit)?;
         let endpoint = embedding_endpoint(runtime, options.embedding_route.as_deref())
             .ok_or_else(|| unavailable("requested search embedding route is unavailable"))?;
@@ -84,6 +89,11 @@ impl Instance {
         let text = validate_text(text)?;
         if filter.end_exclusive_ns <= filter.start_ns {
             return Err(ProductError::invalid("invalid temporal filter"));
+        }
+        let scoped = runtime.scoped(owner);
+        let runtime = &scoped;
+        if !runtime.permits("retrieval") {
+            return Err(unavailable("retrieval disabled by policy"));
         }
         let policy = archive_policy(runtime.retrieval, options.limit)?;
         let endpoint = embedding_endpoint(runtime, options.embedding_route.as_deref())

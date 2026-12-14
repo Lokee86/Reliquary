@@ -294,7 +294,11 @@ impl EgoWorker {
 
     fn general_endpoint(&self, owner: OwnerId, stage: LiveStage) -> EgoGeneral<'_> {
         EgoGeneral {
-            endpoint: self.routes.general.as_ref(),
+            endpoint: self
+                .routes
+                .general
+                .for_owner(owner.as_bytes())
+                .unwrap_or_else(|| self.routes.general.clone()),
             status: &self.status[&owner],
             stage,
         }
@@ -469,7 +473,7 @@ impl EgoWorker {
 }
 
 struct EgoGeneral<'a> {
-    endpoint: &'a (dyn GeneralEndpoint + 'static),
+    endpoint: Arc<dyn GeneralEndpoint>,
     status: &'a LiveWork,
     stage: LiveStage,
 }
@@ -484,7 +488,7 @@ impl EgoGeneral<'_> {
             _ => self.stage,
         };
         ObservedEndpoint {
-            endpoint: self.endpoint,
+            endpoint: self.endpoint.as_ref(),
             work: self.status,
             stage,
             route: LiveRoute::General,

@@ -78,6 +78,7 @@ pub struct Gateway {
     pub(crate) perception: Arc<runtime::PerceptionLifecycle>,
     pub(crate) dream_maintenance: Arc<runtime::DreamMaintenanceLifecycle>,
     mounted: Arc<Mutex<BTreeMap<OwnerId, MountedOwnerRecord>>>,
+    management_runtime: Arc<Mutex<Option<crate::ConfiguredRuntime>>>,
 }
 
 impl Default for Gateway {
@@ -97,6 +98,7 @@ impl Gateway {
             perception,
             dream_maintenance,
             mounted: Arc::new(Mutex::new(BTreeMap::new())),
+            management_runtime: Arc::default(),
         }
     }
 
@@ -106,15 +108,44 @@ impl Gateway {
         &self,
         runtime: Option<&crate::ConfiguredRuntime>,
     ) -> Result<(), ProductError> {
+        self.set_management_runtime(runtime);
         self.set_identity_runtime(runtime)?;
         self.set_perception_runtime(runtime)
+    }
+
+    pub(crate) fn set_management_runtime(&self, runtime: Option<&crate::ConfiguredRuntime>) {
+        *self
+            .management_runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = runtime.cloned();
+    }
+
+    pub(crate) fn check_management_policy(
+        &self,
+        owner: OwnerId,
+        system: &str,
+    ) -> Result<(), ProductError> {
+        let runtime = self
+            .management_runtime
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if runtime
+            .as_ref()
+            .is_some_and(|r| !r.scoped(owner).allows_management(system))
+        {
+            return Err(ProductError::new(
+                ProductErrorKind::Unavailable,
+                "publication disabled by owner policy",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn set_identity_runtime(
         &self,
         runtime: Option<&crate::ConfiguredRuntime>,
     ) -> Result<(), ProductError> {
-        let endpoint = runtime.and_then(crate::ConfiguredRuntime::entity_endpoint);
+        let endpoint = runtime.and_then(|r| r.worker_endpoint("identity"));
         let route = runtime
             .map(|runtime| {
                 blake3::Hash::from_bytes(runtime.processing_route_identity().entity_identity)
@@ -132,7 +163,7 @@ impl Gateway {
     ) -> Result<(), ProductError> {
         let dream = runtime.and_then(|runtime| {
             Some(runtime::DreamMaintenanceRoutes {
-                dream: runtime.dream_endpoint()?,
+                dream: runtime.worker_endpoint("dream")?,
                 embedding: runtime.embedding_endpoint()?,
             })
         });
@@ -144,7 +175,7 @@ impl Gateway {
         use reliquary_switchboard::DecisionConsumer;
         let started = std::time::Instant::now();
         let routes = match (
-            runtime.general_endpoint(),
+            runtime.worker_endpoint("perception"),
             runtime.decision_endpoint_for(DecisionConsumer::ObservationContribution),
             runtime.decision_endpoint_for(DecisionConsumer::ObservationVerification),
             runtime.embedding_endpoint(),

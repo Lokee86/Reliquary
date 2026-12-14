@@ -375,6 +375,13 @@ impl MemoryContextTurn {
         }
         self.instance.validate_retrieval(self.chat.session())?;
         self.validate_dependencies()?;
+        let runtime = &self
+            .chat
+            .session()
+            .policy_runtime(runtime, "memory_context")?;
+        for source in self.knowledge.values() {
+            source.session().policy_runtime(runtime, "memory_context")?;
+        }
         let endpoint = Self::investigation_endpoint(runtime)?;
         let mut previous = EarlierContext::default();
         for locator in earlier {

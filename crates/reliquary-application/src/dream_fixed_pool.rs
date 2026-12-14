@@ -204,6 +204,7 @@ fn start_capture(
     run: &FixedDreamRun<'_>,
     ids: &[MemoryId],
     excluded: &BTreeSet<MemoryId>,
+    nominations: usize,
 ) -> Result<(), DreamWorkflowError> {
     let read = read(writer)?;
     let owner = view(writer);
@@ -241,7 +242,7 @@ fn start_capture(
                         _ => true,
                     }
             })?;
-        for other in candidates {
+        for other in candidates.into_iter().take(nominations) {
             let key = (id.min(other), id.max(other));
             if let Some(&index) = seen.get(&key) {
                 pairs[index].reciprocal = true;
@@ -362,11 +363,28 @@ fn endpoints(capture: &FixedDreamCapture) -> Vec<MemoryId> {
     ids.into_iter().collect()
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct DreamBindings {
+    pub classifier: Option<[u8; 32]>,
+    pub verifier: Option<[u8; 32]>,
+    pub quotas: Option<(usize, usize)>,
+}
+
 pub fn prepare_fixed_dream(
     writer: &mut DreamOwnerWriter<'_>,
     run: &FixedDreamRun<'_>,
     sources: &[MemoryId],
     excluded: &BTreeSet<MemoryId>,
+) -> Result<FixedDreamNext, DreamWorkflowError> {
+    prepare_bound_fixed_dream(writer, run, sources, excluded, DreamBindings::default())
+}
+
+pub fn prepare_bound_fixed_dream(
+    writer: &mut DreamOwnerWriter<'_>,
+    run: &FixedDreamRun<'_>,
+    sources: &[MemoryId],
+    excluded: &BTreeSet<MemoryId>,
+    bindings: DreamBindings,
 ) -> Result<FixedDreamNext, DreamWorkflowError> {
     let state = read(writer)?;
     if state.fixed_dream_capture().is_none() {
@@ -375,6 +393,7 @@ pub fn prepare_fixed_dream(
         {
             return Ok(FixedDreamNext::Legacy(source));
         }
+        let (pool, nominations) = bindings.quotas.unwrap_or((FIXED_DREAM_SOURCES, 12));
         let mut ready = BTreeSet::new();
         let mut order = Vec::new();
         for &id in sources {
@@ -385,7 +404,7 @@ pub fn prepare_fixed_dream(
                     None => (),
                 }
             }
-            if ready.len() < FIXED_DREAM_SOURCES && ready.insert(id) {
+            if ready.len() < pool.clamp(1, FIXED_DREAM_SOURCES) && ready.insert(id) {
                 order.push(id);
             }
         }
@@ -393,7 +412,7 @@ pub fn prepare_fixed_dream(
         if order.is_empty() {
             return Ok(FixedDreamNext::Complete);
         }
-        start_capture(writer, run, &order, excluded)?;
+        start_capture(writer, run, &order, excluded, nominations.clamp(1, 12))?;
     }
     let capture = read(writer)?
         .fixed_dream_capture()
@@ -405,8 +424,22 @@ pub fn prepare_fixed_dream(
     {
         return Err(DreamWorkflowError::IncompleteFrontier);
     }
+    // Classified pairs have no verifier binding yet. Once verified, never
+    // publish an answer from another contract under this run's identity.
+    for pair in &capture.pairs {
+        match &pair.result {
+            FixedDreamResult::Classified(bytes) => SavedEvaluation::read(bytes)?.check(bindings)?,
+            FixedDreamResult::Complete { evidence, .. } => {
+                SavedEvaluation::read(evidence)?.check(bindings)?
+            }
+            _ => (),
+        }
+    }
     bind_sources(writer, &capture)?;
-    let (updates, jobs) = unfinished(writer, &capture, excluded)?;
+    let (updates, mut jobs) = unfinished(writer, &capture, excluded)?;
+    for job in &mut jobs {
+        job.bindings = bindings;
+    }
     for page in updates.chunks(FIXED_DREAM_UPDATES) {
         save_fixed_dream(writer, capture.id, page.to_vec())?;
     }
@@ -492,6 +525,7 @@ fn unfinished(
             _ => continue,
         };
         jobs.push(Job {
+            bindings: DreamBindings::default(),
             index,
             input: if same { pair.input } else { current },
             memories: normalized.unwrap_or(memories),

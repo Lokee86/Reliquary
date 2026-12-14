@@ -55,6 +55,8 @@ pub(super) fn validate_options(
             "--apply"
                 | "--dry-run"
                 | "--online"
+                | "--effective"
+                | "--draft"
                 | "--process"
                 | "--stdin"
                 | "--live-status"

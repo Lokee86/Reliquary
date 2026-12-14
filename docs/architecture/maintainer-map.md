@@ -70,6 +70,10 @@ For changes to diagnostic codes or the native sink, start with the [product erro
 
 Root exposes opaque supported contracts. Gateway authorizes and schedules; Application composes named workflows; owner-session alone provides concrete writable owner authority; durable stores and Container own their physical state. A new seam must identify authority, immutable/proposal values, commit owner and failure/retry contract. Test-only dependencies do not authorize production reach-through. Approved DAG changes require the authoritative graph, guard and current system documentation to change deliberately together.
 
+## Runtime configuration
+
+Start at [Root policy](../../src/configuration/policy.rs) for validation, [revisions](../../src/configuration/revisions.rs) for conditional updates, [dispatch](../../src/configured_runtime/dispatch.rs) for owner bindings and [CLI](../../cli/src/config_command/policy.rs) for operator entry points. Follow the [Dream recovery path](application.md#dream-result-compatibility) before changing result identity.
+
 ## Related docs
 
 - [System ownership](system.md)

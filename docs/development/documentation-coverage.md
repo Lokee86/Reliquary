@@ -125,6 +125,10 @@ Unless otherwise stated, crate code roots are `crates/<package>/`. The `quinn-pr
 | REL Observation publication and recovery | [Owner sessions](../architecture/owner-session.md) | [Owner-session tests](../../crates/reliquary-owner-session/src/session/checkpoint/tests_observations.rs) cover lineage and standing, retry, historical proofs, exact and suffix reopen, verified copy, and refusal of unclocked carriers. |
 | Ego pending work, mounted publication and context | [Ego API](../public-product-api.md#ego), [Gateway](../architecture/gateway.md) | [Pending work](../../crates/reliquary-application/src/ego_pending.rs), [PHY preparation](../../crates/reliquary-application/src/ego_phy_tests.rs), [Mounted pair](../../crates/reliquary-runtime-gateway/src/instance_perception/tests/ego_pair.rs), [Controls](../../tests/ego_controls.rs) |
 
+## Runtime policies
+
+The [configuration reference](../configured-runtime.md#runtime-policies) owns preset semantics, authentication and rollout limits. [CLI](../reference/cli.md#runtime-policy-commands) owns operator syntax. [Public API](../public-product-api.md#runtime-policy-api) owns host binding. [Behavioral contracts](behavioral-contracts.md#runtime-configuration-contracts) identify the recovery and isolation tests.
+
 ## Related docs
 
 - [Behavioral contracts](behavioral-contracts.md)

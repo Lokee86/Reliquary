@@ -95,6 +95,10 @@ Put an operation here when it coordinates distinct owners, translates semantic r
 
 A standalone user-origin Memory uses the selected REL or PHY cut and the principal's stable request ID. A replay reuses the timestamp from the accepted revision so the writer can compare the original draft after reopening.
 
+## Dream result compatibility
+
+[Fixed-pool preparation](../../crates/reliquary-application/src/dream_fixed_pool.rs) applies source and nomination limits when creating a capture. Optional digests in [evaluation evidence](../../crates/reliquary-application/src/dream_fixed_pool/evaluation.rs) distinguish changes to classifier and verifier semantics. A pending verifier may change independently. A different classifier or an already attempted incompatible verification returns `IncompleteFrontier`. The existing owner record carries opaque evidence. Default bindings omit the new fields.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

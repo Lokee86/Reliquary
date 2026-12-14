@@ -131,6 +131,33 @@ For a managed Perception session, use `config model set-general-decision --model
 
 Declared options are accepted once unless explicitly repeatable. Missing values, duplicate flags, unknown flags and missing positionals fail before a file is opened or state is mutated. Common messages include `missing required positional argument`, `unexpected CLI argument: FLAG`, `duplicate CLI option: FLAG`, and `missing value for FLAG`. Unsupported command families/operations produce `kind: unsupported`; malformed input produces `kind: invalid_input`. The error kind is the machine-facing discriminator; message text is diagnostic, not a versioned enum contract.
 
+## Runtime policy commands
+
+Use `--config FILE` before `config`. The CLI reads an existing profile or starts with an empty profile for a new path. Save a UTF-8 [preset](../configured-runtime.md#runtime-policies) locally. Commands print JSON.
+
+```text
+reliquary config describe
+reliquary config schema
+reliquary config show --effective [--owner ID]
+reliquary config explain SYSTEM_OR_OPERATION [--owner ID]
+reliquary config preview --file policy.json [--owner ID]
+reliquary config import --draft --file policy.json [--owner ID]
+reliquary config diff --revision 0 [--owner ID]
+reliquary config apply --file policy.json --expected-revision N --digest HASH --request-id ID
+reliquary config history
+reliquary config rollback --revision R --expected-revision N --digest HASH --request-id ID
+reliquary config export
+reliquary config contract list
+reliquary config contract show OPERATION_OR_ID@REVISION
+reliquary config contract fork dream.verify --id checked-links --revision 2
+reliquary config contract validate --file contract.json
+reliquary config contract test --file contract.json [--schema schema.json] [--reply reply.json]
+```
+
+Use `config schema` for a JSON Schema for editors. Preview additionally checks bounds across fields and route capabilities. The draft is the input file. Preview, diff and draft import leave CVCFG unchanged. Use the returned current revision and target digest for apply or rollback. Reusing an ID with changed arguments fails. Export omits owner bindings and credentials. It includes custom contract text, examples, model names and aliases. Review before sharing. Use `contract show dream.verify` to inspect the built-in prompt and schema. Contract test supplies the built-in Dream schemas and enforces the built-in verifier signals. For other operations provide a synthetic schema. Mapping success alone cannot establish evidence validity.
+
+`rel process` accepts `--manual-system` with one of `insomnia`, `dream`, `entity_extraction`, `entity_resolution`, `archive` or `vectors`. This admits a manual stage for the invocation. Keep its prerequisites available. Automatic stages remain eligible.
+
 ## Related docs
 
 - [License for redistributing the CLI](../../README.md#license)

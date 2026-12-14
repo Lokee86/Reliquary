@@ -37,6 +37,8 @@ pub(crate) struct ImportProcessingRoutes {
     pub entity: Option<Arc<dyn GeneralEndpoint>>,
     pub embedding: Option<Arc<dyn EmbeddingEndpoint>>,
     pub dream_policy: [u8; 32],
+    pub archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
+    pub archive_enabled: bool,
 }
 
 pub(crate) fn run_import_stages(
@@ -87,6 +89,9 @@ pub(crate) fn run_import_stages(
         let Some(destination) = routed_phy else {
             return Ok::<_, GatewayError>(0);
         };
+        let endpoint = endpoint
+            .for_owner(destination.as_bytes())
+            .unwrap_or_else(|| endpoint.clone());
         let status = live.owner(false, LiveStage::Dream);
         let endpoint = SharedEndpoint(ProcessingLive::general(
             status,
@@ -293,12 +298,13 @@ pub(crate) fn run_import_stages(
                         )?;
                         live.rel.committed(LiveStage::Vectors, None);
                     }
-                    if publish_archive && !stopped() {
+                    if publish_archive && routes.archive_enabled && !stopped() {
                         instance.publish_archive_vectors_for_scope(
                             owner,
                             Some(import_id),
                             id,
                             &rel_embedding,
+                            routes.archive_layout,
                         )?;
                         live.rel.committed(LiveStage::Vectors, None);
                     }

@@ -55,6 +55,8 @@ The supported runtime reads and writes REL 2.1 and 2.2 and PHY 2.1 files through
 
 Each successful one-shot CLI invocation writes one JSON object to stdout. A failed or incomplete operation exits nonzero and writes a JSON error to stderr. For model-backed commands, configure the required routes and run `reliquary config verify` first. [Operator workflow](docs/operator-workflow.md)
 
+Inspect worker counts, system modes and owner overrides with `reliquary config show --effective`. Preview a JSON preset with `reliquary config preview --file policy.json` before applying it. The first apply upgrades the configuration file to CVCFG 1.1. [Runtime policies and editable inference contracts](docs/configured-runtime.md#runtime-policies)
+
 ## Product surfaces
 
 - Rust library and opaque owner/host API: [Public product API](docs/public-product-api.md)

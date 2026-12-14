@@ -183,6 +183,7 @@ fn verify_coverage(
                     &session.archive_vectors,
                     &session.generations,
                     *id,
+                    None,
                 )
                 .map_err(|_| ProfileRepairError::IncompleteArchiveCoverage(*id))?;
                 if !input.complete_current_generation() {

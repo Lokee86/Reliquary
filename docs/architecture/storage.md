@@ -121,6 +121,10 @@ The physical layer rejects unsupported or mixed headers and identity mismatches 
 - Domain stores: the eight crates listed above; `reliquary-owner-session/src/session.rs` composes them.
 - Add a durable domain concept to its owning store, including replay and malformed-record behavior. Add cross-store coordination at owner-session or Application, according to whether it is a storage invariant or product workflow. Do not put domain encoding in Gateway or add a second source of truth in a convenience cache.
 
+## Configurable Archive passages
+
+[ArchiveLayout](../../crates/reliquary-archive/src/fragment.rs) selects the window and the UTF-8 passage budget. [Passage enumeration](../../crates/reliquary-archive/src/archive/fragment_passages.rs) derives deterministic spans within the existing maximum of 12,000 bytes. The existing parent and byte bounds identify a passage after reopen. Changing a layout leaves the source nodes and historical definitions readable.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

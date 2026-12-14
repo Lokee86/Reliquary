@@ -221,6 +221,12 @@ pub(crate) fn run_live_stages(
                             if memories.is_empty() {
                                 continue;
                             }
+                            if !endpoint.enabled_for(target.as_bytes()) {
+                                continue;
+                            }
+                            let endpoint = endpoint
+                                .for_owner(target.as_bytes())
+                                .unwrap_or_else(|| endpoint.clone());
                             let continuing_maintenance = instance.with_management_read(target, target != owner, |read| {
                                 read.fixed_dream_capture().is_some_and(|capture| {
                                     matches!(capture.scope, reliquary_owner_session::FixedDreamScope::Maintenance { .. })

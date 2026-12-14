@@ -181,7 +181,16 @@ impl Instance {
         profile: CompatibilityProfileId,
         endpoint: &impl EmbeddingEndpoint,
     ) -> Result<Option<reliquary_owner_session::VectorGeneration>, GatewayError> {
-        self.publish_archive_vectors_for_scope(owner, None, profile, endpoint)
+        self.publish_archive_vectors_with_layout(owner, profile, endpoint, None)
+    }
+    pub fn publish_archive_vectors_with_layout(
+        &self,
+        owner: OwnerId,
+        profile: CompatibilityProfileId,
+        endpoint: &impl EmbeddingEndpoint,
+        layout: Option<reliquary_owner_session::ArchiveLayout>,
+    ) -> Result<Option<reliquary_owner_session::VectorGeneration>, GatewayError> {
+        self.publish_archive_vectors_for_scope(owner, None, profile, endpoint, layout)
             .map(|(generation, _)| generation)
     }
 
@@ -193,6 +202,15 @@ impl Instance {
         import_id: &str,
         endpoint: &impl EmbeddingEndpoint,
     ) -> Result<ArchiveVectorPublication, GatewayError> {
+        self.publish_native_import_archive_vectors_with_layout(owner, import_id, endpoint, None)
+    }
+    pub fn publish_native_import_archive_vectors_with_layout(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+        endpoint: &impl EmbeddingEndpoint,
+        layout: Option<reliquary_owner_session::ArchiveLayout>,
+    ) -> Result<ArchiveVectorPublication, GatewayError> {
         self.with_rel_writer(owner, |writer| {
             writer.validate_native_import_archive_publication(import_id)
         })??;
@@ -200,8 +218,13 @@ impl Instance {
         let profile = self.with_rel_writer(owner, |writer| {
             writer.publish_native_import_archive_profile(import_id, profile)
         })??;
-        let (generation, fragment_count) =
-            self.publish_archive_vectors_for_scope(owner, Some(import_id), profile, endpoint)?;
+        let (generation, fragment_count) = self.publish_archive_vectors_for_scope(
+            owner,
+            Some(import_id),
+            profile,
+            endpoint,
+            layout,
+        )?;
         let generation =
             generation.ok_or_else(|| vector_error("Archive vector generation missing"))?;
         Ok(ArchiveVectorPublication {
@@ -218,27 +241,15 @@ impl Instance {
         import_id: Option<&str>,
         profile: CompatibilityProfileId,
         endpoint: &impl EmbeddingEndpoint,
+        layout: Option<reliquary_owner_session::ArchiveLayout>,
     ) -> Result<(Option<reliquary_owner_session::VectorGeneration>, usize), GatewayError> {
-        let input = self.with_rel_writer(owner, |writer| match import_id {
-            Some(import_id) => writer.native_import_archive_vector_input(import_id, profile),
-            None => writer.archive_vector_input(profile),
+        let input = self.with_rel_writer(owner, |writer| {
+            writer.configured_archive_vector_input(import_id, profile, layout)
         })??;
         let rows = reliquary_application::evaluate_archive_vectors(&input, endpoint)
             .map_err(vector_error)?;
-        let generation = self.with_rel_writer(owner, |writer| match import_id {
-            Some(import_id) => writer.publish_native_import_archive_vector_batch(
-                import_id,
-                input.owner_id(),
-                profile,
-                input.source_archive_version(),
-                &rows,
-            ),
-            None => writer.publish_archive_vector_batch(
-                input.owner_id(),
-                profile,
-                input.source_archive_version(),
-                &rows,
-            ),
+        let generation = self.with_rel_writer(owner, |writer| {
+            writer.publish_configured_archive_vector_batch(import_id, layout, &input, &rows)
         })??;
         Ok((generation, input.fragments().len()))
     }

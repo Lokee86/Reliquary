@@ -152,6 +152,10 @@ Storage reclamation preserves the replay-validated historical Freshness snapshot
 
 Both the REL and PHY writers can commit a direct user-origin Memory under the owner writer lease. A PHY write checks user scope and principal-bound provenance, syncs the accepted revision, and refreshes its Dream index. The checked user-origin record is immediately eligible for exact reads and ordinary recall.
 
+## Archive generation policy
+
+[Archive vector preparation and publication](../../crates/reliquary-owner-session/src/session/archive_vector_publication.rs) use the same layout. The configured path enumerates the chosen windows and exact passage IDs, then filters existing rows against that set. The writer repeats preparation and checks source version before accepting work. An old definition can remain readable without becoming a row in the new generation.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

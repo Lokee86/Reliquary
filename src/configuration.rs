@@ -11,6 +11,14 @@ pub use reliquary_switchboard::{
     SecretString,
 };
 
+pub(crate) mod policy;
+mod revisions;
+pub use policy::{
+    ArchiveSettings, HostRestrictions, InferenceContract, InferenceLimits, MAX_PRESET_BYTES,
+    OperationSettings, OwnerPolicy, RetrievalSettings, RuntimePolicy, SystemMode, SystemSettings,
+};
+pub use revisions::PolicyRevision;
+
 const FRAGMENTS: &str = "archive.fragments";
 const RETRIEVAL: &str = "retrieval.default";
 const RUNTIME: &str = "runtime.default";
@@ -35,6 +43,7 @@ impl Default for RuntimeSettings {
 #[derive(Debug)]
 pub struct ReliquaryConfig {
     file: ConfigFile,
+    history: revisions::History,
     fragments: FragmentConfig,
     retrieval: RetrievalConfig,
     runtime: RuntimeSettings,
@@ -57,6 +66,7 @@ impl ReliquaryConfig {
     pub fn new_blank(path: impl Into<PathBuf>) -> Self {
         let mut config = Self {
             file: ConfigFile::new(path),
+            history: revisions::History::default(),
             fragments: FragmentConfig::default(),
             retrieval: RetrievalConfig::default(),
             runtime: RuntimeSettings::default(),
@@ -135,7 +145,14 @@ impl ReliquaryConfig {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, ConfiguredRuntimeError> {
-        let file = ConfigFile::open(path.as_ref())?;
+        Self::from_file(ConfigFile::open(path.as_ref())?)
+    }
+
+    pub fn inspect(path: impl AsRef<Path>) -> Result<Self, ConfiguredRuntimeError> {
+        Self::from_file(ConfigFile::inspect(path.as_ref())?)
+    }
+
+    fn from_file(file: ConfigFile) -> Result<Self, ConfiguredRuntimeError> {
         let fragments = fields(&file, FRAGMENTS)?
             .map(|[turns, overlap]| fragments(turns, overlap))
             .transpose()?
@@ -150,8 +167,10 @@ impl ReliquaryConfig {
             .map(|[concurrency]| runtime(concurrency))
             .transpose()?
             .unwrap_or_default();
+        let history = revisions::History::read(&file, retrieval)?;
         Ok(Self {
             file,
+            history,
             fragments,
             retrieval,
             runtime,
@@ -250,7 +269,7 @@ impl ReliquaryConfig {
     }
 
     pub fn configured_runtime(&self) -> Result<crate::ConfiguredRuntime, ConfiguredRuntimeError> {
-        Ok(crate::ConfiguredRuntime::new(
+        self.bind_policy(crate::ConfiguredRuntime::new(
             self.file.bind()?,
             self.retrieval,
         ))
@@ -260,13 +279,24 @@ impl ReliquaryConfig {
     pub fn configured_runtime_without_completion_limits(
         &self,
     ) -> Result<crate::ConfiguredRuntime, ConfiguredRuntimeError> {
-        Ok(crate::ConfiguredRuntime::new(
+        self.bind_policy(crate::ConfiguredRuntime::new(
             self.file.bind_without_completion_limits()?,
             self.retrieval,
         ))
     }
 
+    fn bind_policy(
+        &self,
+        runtime: crate::ConfiguredRuntime,
+    ) -> Result<crate::ConfiguredRuntime, ConfiguredRuntimeError> {
+        if self.policy_revision() == 0 {
+            return Ok(runtime);
+        }
+        runtime.with_policy(self.policy().clone())
+    }
+
     pub fn save(&mut self) -> Result<(), ConfiguredRuntimeError> {
+        self.validate()?;
         self.file.save()
     }
 }

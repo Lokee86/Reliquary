@@ -4,6 +4,7 @@ use reliquary_switchboard::{
     ConfiguredRoutes, DecisionConsumer, HostedModelRoute, HostedSwitchboardConfig, ModelSlot,
 };
 use reliquary_vectors::SwitchboardEmbeddingEndpoint;
+mod dispatch;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -21,7 +22,9 @@ pub use reliquary_vectors::{
 pub type SwitchboardEmbeddingMode = reliquary_switchboard::EmbeddingMode;
 
 /// Offline-validated provider bundle for Root workflows.
+#[derive(Clone)]
 pub struct ConfiguredRuntime {
+    scope: Option<dispatch::Scope>,
     routes: ConfiguredRoutes,
     pub(crate) retrieval: RetrievalConfig,
 }
@@ -36,7 +39,11 @@ impl fmt::Debug for ConfiguredRuntime {
 
 impl ConfiguredRuntime {
     pub(crate) fn new(routes: ConfiguredRoutes, retrieval: RetrievalConfig) -> Self {
-        Self { routes, retrieval }
+        Self {
+            routes,
+            retrieval,
+            scope: None,
+        }
     }
 
     /// Opens CVCFG and resolves its OS-backed key and route bindings offline.
@@ -125,7 +132,11 @@ impl ConfiguredRuntime {
 
     /// Lease duration for configured worker claims, in nanoseconds.
     pub fn worker_lease_duration_ns(&self) -> i64 {
-        InsomniaWorkerConfig::default().lease_duration_ns
+        self.scope
+            .as_ref()
+            .and_then(|scope| scope.settings().systems.get("insomnia")?.lease_duration_ms)
+            .map(|ms| ms as i64 * 1_000_000)
+            .unwrap_or_else(|| InsomniaWorkerConfig::default().lease_duration_ns)
     }
 
     /// Explicitly computes the configured embedding endpoint's compatibility
@@ -149,45 +160,68 @@ impl ConfiguredRuntime {
             })
     }
 
-    pub(crate) fn general_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes.general_endpoint()
+    pub(crate) fn memory_context_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
+        self.general(self.routes.memory_context_endpoint(), "memory_context")
     }
 
-    pub(crate) fn memory_context_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes.memory_context_endpoint()
+    pub(crate) fn batch_limit(&self, limit: usize) -> usize {
+        if limit > crate::MAX_PROCESS_EPISODES {
+            return limit;
+        }
+        self.scope
+            .as_ref()
+            .and_then(|scope| scope.settings().systems.get("insomnia")?.max_episodes)
+            .unwrap_or(limit)
+            .min(limit)
     }
 
     pub(crate) fn insomnia_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes.insomnia_endpoint()
+        self.general(self.routes.insomnia_endpoint(), "insomnia")
     }
 
     pub(crate) fn insomnia_ownership_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes.insomnia_ownership_endpoint()
+        self.general(self.routes.insomnia_ownership_endpoint(), "insomnia")
     }
 
     pub(crate) fn dream_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes.dream_endpoint()
+        self.general(self.routes.dream_endpoint(), "dream")
     }
 
     pub(crate) fn entity_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes.entity_endpoint()
+        self.general(self.routes.entity_endpoint(), "entity_resolution")
+    }
+
+    pub(crate) fn system_endpoint(&self, system: &'static str) -> Option<Arc<dyn GeneralEndpoint>> {
+        self.general(
+            if system == "identity" {
+                self.routes.entity_endpoint()
+            } else {
+                self.routes.general_endpoint()
+            },
+            system,
+        )
     }
 
     pub(crate) fn entity_extraction_endpoint(&self) -> Option<Arc<dyn GeneralEndpoint>> {
-        self.routes
-            .entity_extraction_endpoint()
-            .or_else(|| self.routes.insomnia_endpoint())
+        self.general(
+            self.routes
+                .entity_extraction_endpoint()
+                .or_else(|| self.routes.insomnia_endpoint()),
+            "entity_extraction",
+        )
     }
 
     pub(crate) fn decision_endpoint_for(
         &self,
         consumer: DecisionConsumer,
     ) -> Option<Arc<dyn DecisionEndpoint>> {
-        self.routes.decision_endpoint(consumer)
+        self.routes
+            .decision_endpoint(consumer)
+            .map(|e| self.decision(e, consumer))
     }
 
     pub(crate) fn embedding_endpoint(&self) -> Option<Arc<dyn EmbeddingEndpoint>> {
-        self.routes.embedding_endpoint()
+        self.routes.embedding_endpoint().map(|e| self.embeddings(e))
     }
 
     pub(crate) fn processing_route_identity(

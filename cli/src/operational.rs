@@ -9,6 +9,7 @@ const PROCESS_OPTIONS: &[(&str, bool)] = &[
     ("--import", false),
     ("--until", false),
     ("--max-episodes", false),
+    ("--manual-system", false),
     ("--phy", false),
     ("--config", false),
 ];
@@ -204,7 +205,21 @@ fn process_from_args(
     if !(1..=reliquary_memory::MAX_PROCESS_EPISODES).contains(&max_episodes) {
         return Err(invalid("--max-episodes is outside the supported bounds"));
     }
-    let configured = runtime(config_path(args))?;
+    let mut configured = runtime(config_path(args))?;
+    if let Some(system) = option(args, "--manual-system") {
+        if !matches!(
+            system,
+            "insomnia"
+                | "dream"
+                | "entity_extraction"
+                | "entity_resolution"
+                | "vectors"
+                | "archive"
+        ) {
+            return Err(invalid("manual system must be a processing stage"));
+        }
+        configured = configured.for_manual_run(system).map_err(config_error)?;
+    }
     let host = LocalHost::open(path, option(args, "--phy"), RelAccess::Operate)?;
     run_selected_processing(
         &host,

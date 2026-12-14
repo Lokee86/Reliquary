@@ -147,7 +147,7 @@ impl PhyWork<'_> {
         let fence = Fence {
             admission: self.admission.clone(),
             control: Arc::downgrade(self.control),
-            routes: Arc::downgrade(self.routes),
+            routes: Arc::downgrade(self.bound),
         };
         PerceptionRoutes {
             general: Arc::new(Endpoint {

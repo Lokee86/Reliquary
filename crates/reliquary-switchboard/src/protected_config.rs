@@ -112,6 +112,7 @@ pub enum CredentialKind {
 pub struct ConfigFile {
     path: PathBuf,
     resolved_path: Option<PathBuf>,
+    original: Option<[u8; 32]>,
     document: ConfigDocument,
     credentials: CredentialsConfig,
     master_key: Option<MasterKey>,
@@ -160,6 +161,7 @@ impl ConfigFile {
         Self {
             path: path.into(),
             resolved_path: None,
+            original: None,
             document: ConfigDocument::default(),
             credentials: CredentialsConfig::default(),
             master_key: None,
@@ -168,6 +170,15 @@ impl ConfigFile {
     }
 
     pub fn open(path: &Path) -> Result<Self, ConfiguredRuntimeError> {
+        Self::open_inner(path, true)
+    }
+
+    /// Inspect a draft against the saved config without importing a legacy key.
+    pub fn inspect(path: &Path) -> Result<Self, ConfiguredRuntimeError> {
+        Self::open_inner(path, false)
+    }
+
+    fn open_inner(path: &Path, migrate: bool) -> Result<Self, ConfiguredRuntimeError> {
         let mut config = Self::new(path);
         let resolved = path
             .canonicalize()
@@ -179,11 +190,15 @@ impl ConfigFile {
             .keys()
             .any(|name| name.starts_with(PREFIX))
         {
-            let (key, credentials) =
-                key_lifecycle::open_credentials(&resolved, &config.document, None)?;
+            let (key, credentials) = if migrate {
+                key_lifecycle::open_credentials(&resolved, &config.document, None)?
+            } else {
+                key_lifecycle::inspect_credentials(&resolved, &config.document)?
+            };
             config.master_key = Some(key);
             config.credentials = credentials;
         }
+        config.original = Some(config.document.digest()?);
         config.resolved_path = Some(resolved);
         Ok(config)
     }
@@ -211,6 +226,21 @@ impl ConfigFile {
             return Err(invalid("configuration", "reserved Switchboard object key"));
         }
         self.document.0.insert(name.to_owned(), object);
+        Ok(())
+    }
+
+    /// Keep an unsuccessful conditional update out of subsequent edits.
+    pub fn save_product_object(
+        &mut self,
+        name: &str,
+        object: ConfigObject,
+    ) -> Result<(), ConfiguredRuntimeError> {
+        let before = self.document.clone();
+        self.set_product_object(name, object)?;
+        if let Err(error) = self.save() {
+            self.document = before;
+            return Err(error);
+        }
         Ok(())
     }
 
@@ -371,11 +401,24 @@ impl ConfigFile {
                 std::io::ErrorKind::AlreadyExists,
             ));
         }
+        if let Some(expected) = self.original {
+            let current = ConfigDocument::read(&path)?;
+            if current.digest()? != expected {
+                // Preserve key and authentication errors without creating a
+                // replacement key or migrating a stale writer's credentials.
+                if current.0.keys().any(|name| name.starts_with(PREFIX)) {
+                    key_lifecycle::inspect_credentials(&path, &current)?;
+                }
+                return Err(invalid("configuration", "configuration changed since open"));
+            }
+        }
         let mut document = self.document.clone();
         let has_credentials = !self.credentials.entries.is_empty();
         if !has_credentials {
             document.0.remove(credentials::ROUTE_AUTH_OBJECT);
+            let digest = document.digest()?;
             document.save(&path, replace)?;
+            self.original = Some(digest);
             self.document = document;
             self.resolved_path = Some(path);
             self.dirty_credentials.clear();
@@ -392,7 +435,9 @@ impl ConfigFile {
         document
             .0
             .insert(credentials::ROUTE_AUTH_OBJECT.to_owned(), auth);
+        let digest = document.digest()?;
         document.save(&path, replace)?;
+        self.original = Some(digest);
         self.document = document;
         self.resolved_path = Some(path);
         self.master_key = Some(key);

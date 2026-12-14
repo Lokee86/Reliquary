@@ -381,13 +381,29 @@ impl Instance {
         import_id: &str,
         runtime: &ConfiguredRuntime,
     ) -> Result<NativeImportArchiveVectorPublication, ProductError> {
+        self.require(OwnerGrant::OperateRel(owner))?;
+        validate_import_id(import_id)?;
+        let runtime = runtime.scoped(owner);
+        if !runtime.permits("archive") || !runtime.permits("vectors") {
+            return Err(ProductError::new(
+                ProductErrorKind::Unavailable,
+                "Archive vectors disabled by policy",
+            ));
+        }
         let endpoint = runtime.embedding_endpoint().ok_or_else(|| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
                 "requested Archive embedding route is unavailable",
             )
         })?;
-        self.publish_native_import_archive_vectors(owner, import_id, endpoint)
+        Ok(self
+            .inner
+            .publish_native_import_archive_vectors_with_layout(
+                owner.into(),
+                import_id,
+                &SwitchboardEmbeddingEndpoint::new(endpoint),
+                runtime.archive_layout(),
+            )?)
     }
 
     /// Read durable staging state through the currently mounted REL projection.

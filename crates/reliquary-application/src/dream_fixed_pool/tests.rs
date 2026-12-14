@@ -267,12 +267,64 @@ fn live_rel_and_phy_resume_the_verification_and_graph_receipts() {
         assert_eq!(script.calls(), [1, 0]);
         drop(owner);
         let mut owner = open();
-        evaluate_step(&mut owner.writer(), &run, &[source], &script);
+        let changed_classifier = DreamBindings {
+            quotas: None,
+            classifier: Some([1; 32]),
+            verifier: None,
+        };
+        assert!(matches!(
+            prepare_bound_fixed_dream(
+                &mut owner.writer(),
+                &run,
+                &[source],
+                &BTreeSet::new(),
+                changed_classifier
+            ),
+            Err(DreamWorkflowError::IncompleteFrontier)
+        ));
+        let revised = DreamBindings {
+            quotas: None,
+            classifier: None,
+            verifier: Some([2; 32]),
+        };
+        let FixedDreamNext::Evaluate(work) = prepare_bound_fixed_dream(
+            &mut owner.writer(),
+            &run,
+            &[source],
+            &BTreeSet::new(),
+            revised,
+        )
+        .unwrap() else {
+            panic!("pending verification")
+        };
+        work.evaluate(
+            &DreamClassifier::new(script.clone()),
+            &DreamVerifier::new(script.clone()),
+            2,
+            || false,
+            |id, rows| save_fixed_dream(&mut owner.writer(), id, rows),
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(script.calls(), [1, 1]);
-        let capture = publish_step(&mut owner.writer(), &run, &[source]);
+        assert!(matches!(
+            prepare_fixed_dream(&mut owner.writer(), &run, &[source], &BTreeSet::new()),
+            Err(DreamWorkflowError::IncompleteFrontier)
+        ));
+        let publish = |writer: &mut DreamOwnerWriter<'_>| {
+            let FixedDreamNext::Publish { capture, .. } =
+                prepare_bound_fixed_dream(writer, &run, &[source], &BTreeSet::new(), revised)
+                    .unwrap()
+            else {
+                panic!("expected compatible results")
+            };
+            assert!(publish_fixed_dream(writer, capture, &BTreeSet::new(), 100).unwrap());
+            capture
+        };
+        let capture = publish(&mut owner.writer());
         drop(owner);
         let mut owner = open();
-        assert_eq!(publish_step(&mut owner.writer(), &run, &[source]), capture);
+        assert_eq!(publish(&mut owner.writer()), capture);
         settle_fixed_dream(&mut owner.writer(), capture, 40).unwrap();
         drop(owner);
         let mut owner = open();

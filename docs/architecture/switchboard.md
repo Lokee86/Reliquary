@@ -54,6 +54,10 @@ Switchboard projects completion, decision and embedding errors into `RuntimeEndp
 
 Introduce a new credential kind or route slot in Switchboard, with typed validation and lifecycle tests. Keep semantic intent and fallback policy for a product operation with its Application/semantic owner; keep durable product data in owner stores; keep host credentials and host lifecycle outside this crate.
 
+## Versioned policy binding
+
+[ConfigDocument](../../crates/reliquary-switchboard/src/config_document.rs) requires a matching 1.1 header and policy object. [Protected configuration](../../crates/reliquary-switchboard/src/protected_config.rs) compares the original document digest under the writer lock before replacement. When protected credentials exist the route authenticator also covers policy history and legacy settings. Root owns [policy resolution](../../src/configuration/policy.rs). Switchboard exposes optional endpoint configuration and owner selection hooks with legacy defaults.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

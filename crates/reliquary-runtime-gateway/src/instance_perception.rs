@@ -268,7 +268,7 @@ fn run(control: &Arc<Control>) {
                 let Ok(mount @ RelMount::Write(_)) = RelMount::capture(&instance, id) else {
                     continue;
                 };
-                if !control.allows_owner(id) {
+                if !control.allows_owner(id) || !routes.general.enabled_for(id.as_bytes()) {
                     states.remove(&id);
                     continue;
                 }
@@ -319,7 +319,8 @@ fn run(control: &Arc<Control>) {
                     control,
                     id,
                     mount,
-                    routes: &routes,
+                    bound: &routes,
+                    routes: &scoped_routes(&routes, id),
                     status: &status,
                     audit: &audit,
                     audit_active: std::cell::Cell::new(false),
@@ -520,7 +521,57 @@ impl Drop for WorkLease<'_> {
     }
 }
 
+fn scoped_routes(routes: &Arc<PerceptionRoutes>, owner: OwnerId) -> Arc<PerceptionRoutes> {
+    let Some(general) = routes.general.for_owner(owner.as_bytes()) else {
+        return routes.clone();
+    };
+    let mut identity = routes.identity;
+    for op in [
+        "audit.discover",
+        "perception.synthesize",
+        "perception.receptors",
+    ] {
+        if let Some(hash) = general.contract_digest(op) {
+            identity = *blake3::Hasher::new()
+                .update(&identity)
+                .update(&hash)
+                .finalize()
+                .as_bytes();
+        }
+    }
+    let contribution = routes
+        .contribution
+        .for_owner(owner.as_bytes())
+        .unwrap_or_else(|| routes.contribution.clone());
+    let verification = routes
+        .verification
+        .for_owner(owner.as_bytes())
+        .unwrap_or_else(|| routes.verification.clone());
+    for hash in [
+        contribution.contract_digest(),
+        verification.contract_digest(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        identity = *blake3::Hasher::new()
+            .update(&identity)
+            .update(&hash)
+            .finalize()
+            .as_bytes();
+    }
+    Arc::new(PerceptionRoutes {
+        general,
+        identity,
+        contribution,
+        verification,
+        embedding: routes.embedding.clone(),
+        embedding_identity: routes.embedding_identity,
+    })
+}
+
 struct OwnerWork<'a> {
+    bound: &'a Arc<PerceptionRoutes>,
     instance: &'a Instance,
     control: &'a Arc<Control>,
     id: OwnerId,
@@ -564,7 +615,7 @@ impl OwnerWork<'_> {
                 || !self.control.allows_owner(self.id)
                 || live
                     .as_ref()
-                    .is_none_or(|current| !Arc::ptr_eq(current, self.routes))
+                    .is_none_or(|current| !Arc::ptr_eq(current, self.bound))
             {
                 return Err(OwnerSessionError::ManagementStale.into());
             }

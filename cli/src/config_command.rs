@@ -1,4 +1,5 @@
 use super::*;
+mod policy;
 use crate::operational::{config_error, config_path};
 use reliquary_memory::{
     ConfiguredRuntimeError, CredentialId, DecisionModelEndpoint, EmbeddingModelEndpoint,
@@ -10,6 +11,11 @@ use zeroize::Zeroizing;
 
 pub(crate) fn run(args: &[String], input: impl Read) -> Result<Value, ProductError> {
     match args.first().map(String::as_str) {
+        Some(
+            "schema" | "describe" | "preview" | "diff" | "import" | "apply" | "rollback"
+            | "history" | "explain" | "export" | "contract",
+        ) => policy::run(args),
+        Some("show") if args.iter().any(|s| s == "--effective") => policy::run(args),
         Some("show") => {
             validate_options(args, 1, &[("--config", false)])?;
             let config = open_or_default(args)?;

@@ -607,6 +607,7 @@ impl GovernedService {
 
     /// Connect the service's own configured retrieval runtime.
     pub fn with_runtime(mut self, runtime: ConfiguredRuntime) -> Self {
+        self.gateway.set_management_runtime(Some(&runtime));
         self.runtime = Some(runtime);
         self
     }

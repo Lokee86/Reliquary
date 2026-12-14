@@ -46,6 +46,21 @@ pub struct FragmentConfig {
     pub overlap: usize,
 }
 
+/// Explicit input policy for a new generation. The durable proof is the resulting
+/// set of fragment definitions and immutable parent and passage byte bounds.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ArchiveLayout {
+    pub window: FragmentConfig,
+    pub passage_bytes: usize,
+}
+impl Default for ArchiveLayout {
+    fn default() -> Self {
+        Self {
+            window: FragmentConfig::default(),
+            passage_bytes: 12_000,
+        }
+    }
+}
 impl Default for FragmentConfig {
     fn default() -> Self {
         Self {

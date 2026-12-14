@@ -59,6 +59,15 @@ impl InsomniaWorkerConfig {
 #[derive(Clone)]
 pub(crate) struct SharedEndpoint(pub(crate) Arc<dyn GeneralEndpoint>);
 impl GeneralEndpoint for SharedEndpoint {
+    fn operation_model(&self, op: &str) -> &str {
+        self.0.operation_model(op)
+    }
+    fn parallelism(&self) -> Option<usize> {
+        self.0.parallelism()
+    }
+    fn contract_digest(&self, op: &str) -> Option<[u8; 32]> {
+        self.0.contract_digest(op)
+    }
     fn model(&self) -> &str {
         self.0.model()
     }

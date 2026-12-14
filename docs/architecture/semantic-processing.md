@@ -97,6 +97,10 @@ PHY synthesis takes the prior verified paragraphs, changes and authorized passag
 
 Add pure or bounded interpretation to the semantic owner for that domain. Add persistent facts to the matching store and expose them through owner-session. Add cross-domain policy and publication to Application. Add provider-selection changes to Switchboard without introducing store access or durable product policy into semantic crates.
 
+## Runtime contract overrides
+
+[Contract binding](../../src/configuration/policy/contracts.rs) changes instructions and provider field names. Semantic packages keep their typed parsers, evidence checks and verdict derivation. Dream classifier and verifier record the actual selected operation model. [Dispatch](../../src/configured_runtime/dispatch.rs) shares capacity across scoped runtime views and passes canonical fields to domain validators.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

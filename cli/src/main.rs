@@ -23,7 +23,13 @@ USAGE:
     reliquary rel <COMMAND> [OPTIONS]
     reliquary phy <COMMAND> [OPTIONS]
     reliquary governance <CONFIG> <COMMAND> [OPTIONS]
-    reliquary [--config <FILE>] config show
+    reliquary [--config <FILE>] config show [--effective [--owner ID]]
+    reliquary [--config <FILE>] config describe|schema|history|export
+    reliquary [--config <FILE>] config explain <SYSTEM|OPERATION> [--owner ID]
+    reliquary [--config <FILE>] config preview|diff --file PRESET [--owner ID]
+    reliquary [--config <FILE>] config apply --file PRESET --expected-revision N --digest HASH --request-id ID
+    reliquary [--config <FILE>] config rollback --revision N --expected-revision N --digest HASH --request-id ID
+    reliquary [--config <FILE>] config contract <list|show|fork|validate|test> [OPTIONS]
     reliquary [--config <FILE>] config verify [--online [--route <ROUTE>]]
     reliquary [--config <FILE>] config credential <list|add-api-key|login-codex|refresh-codex|remove>
     reliquary [--config <FILE>] config model <set-ROUTE|clear-ROUTE> [OPTIONS]
@@ -40,7 +46,7 @@ REL COMMANDS:
     verify <PATH> [--stdin]
     repair-tail <PATH> [--stdin]
     import <PATH> --source <FILE> --format <chatgpt|normalized> [--start <TIME> --end <TIME>]
-    process <PATH> --config <FILE> --until <idle|ready|entity-resolution> [--import <ID>] [--phy <PHY>] [--live-status]
+    process <PATH> --config <FILE> --until <idle|ready|entity-resolution> [--import <ID>] [--phy <PHY>] [--manual-system NAME] [--live-status]
     work <status|stop> <PATH> [--import <ID>]
     work resume <PATH> [--import <ID>] [--live-status] ...
     vectors <status|build> <PATH> ...

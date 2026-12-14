@@ -49,7 +49,11 @@ impl Instance {
         embedding_route: Option<&str>,
     ) -> Result<Option<ArchiveVectorPublication>, ProductError> {
         self.require(OwnerGrant::OperateRel(owner))?;
-        let endpoint = embedding_endpoint(runtime, embedding_route)
+        let runtime = runtime.scoped(owner);
+        if !runtime.permits("archive") || !runtime.permits("vectors") {
+            return Err(unavailable("Archive vectors disabled by policy"));
+        }
+        let endpoint = embedding_endpoint(&runtime, embedding_route)
             .ok_or_else(|| unavailable("requested Archive embedding route is unavailable"))?;
         let endpoint = SwitchboardEmbeddingEndpoint::new(endpoint);
         let profile = self
@@ -58,7 +62,12 @@ impl Instance {
             .map_err(retrieval_error)?;
         let generation = self
             .inner
-            .publish_archive_vectors(owner.into(), profile, &endpoint)
+            .publish_archive_vectors_with_layout(
+                owner.into(),
+                profile,
+                &endpoint,
+                runtime.archive_layout(),
+            )
             .map_err(retrieval_error)?;
         Ok(generation.map(ArchiveVectorPublication::from_generation))
     }

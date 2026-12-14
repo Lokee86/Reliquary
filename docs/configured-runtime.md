@@ -92,9 +92,75 @@ The standard profile does not create credentials for those IDs. Switchboard sele
 
 Entity Extraction uses its configured general route to extract exact mention spans from accepted Memory bodies. When the route is absent, the processor uses the configured Insomnia or general endpoint with the same extraction prompt. Entity Resolution uses its own route after Dream. A selected route's provider failure is reported directly.
 
+## Runtime policies
+
+Start with `reliquary config describe`. For an existing profile, run `reliquary --config FILE config show --effective`. Add `--owner ID` for a specific REL or PHY. The report separates the stored fragment and Dream values from the settings in use. Existing profiles keep their previous execution defaults, including eight fixed Dream workers even when the stored concurrency is 12. Stored `archive.fragments` alone never changes a published search generation.
+
+A preset is a complete replacement for the previous policy. Omitted fields inherit from the profile or product defaults. Set `format_version` to 1. Use lowercase 32-digit hexadecimal owner IDs from the admitted files. A path or display name cannot identify an owner. This example lowers the Dream limit on one owner, keeps other owners at four workers and customizes only that owner's verifier.
+
+```json
+{
+  "format_version": 1,
+  "limits": {"inference_in_flight": 6, "background_in_flight": 4, "models": {"example-model": 3}},
+  "systems": {"dream": {"workers": 4}, "insomnia": {"workers": 2}, "ego": {"mode": "off"}},
+  "routes": {"verifier": "general"},
+  "contracts": [{
+    "operation": "dream.verify",
+    "id": "checked-links",
+    "revision": 2,
+    "extends": "builtin/dream.verify@v1",
+    "instructions_append": "Use uncertain when the excerpts do not resolve a question.",
+    "response_fields": {
+      "relation_supported": "relation_supported",
+      "direction_supported": "direction_supported",
+      "evidence_supported": "quotes_support_proposal"
+    }
+  }],
+  "owners": {
+    "01010101010101010101010101010101": {
+      "systems": {"dream": {"workers": 2}},
+      "operations": {"dream.verify": {"route": "verifier", "contract": "checked-links@2"}}
+    }
+  }
+}
+```
+
+Save as `policy.json`, replace the example ID and model, and configure the General route first. A preview resolves routes locally and reports the digest to use for apply. [Command examples](reference/cli.md#runtime-policy-commands) cover conditional updates, rollback and synthetic contract checks.
+
+### Execution controls
+
+| Setting | Effect |
+| --- | --- |
+| `systems.<name>.mode` | `automatic` admits configured work. `manual` requires a manual runtime view. `off` blocks that system even in a manual view. Owner overrides apply after profile settings. Existing grants, pause, route and source requirements still apply. |
+| `systems.dream` | `workers` 1–8, `pool_size` 1–128, `candidates_per_source` 1–12 and `maintenance_interval_ms` 250–86400000. Quotas affect new captures. Existing captures keep their ordered work. |
+| `systems.insomnia` | `workers` 1–8, `max_episodes` 1–1024 per drain and `lease_duration_ms` 1000–86400000. The caller can request fewer Episodes. Concurrent claims use separate worker IDs. |
+| `limits` | Share `inference_in_flight`, `background_in_flight`, per-model `models`, `wait_timeout_ms` and `max_requests` across one bound runtime and its clones. Default wait is 60 seconds. The request budget counts admitted endpoint calls, including failures. |
+| `archive` | `turns` 1–1024, `overlap` 0 to turns minus one, `passage_bytes` 256–12000. Defaults are 8, 2 and 12000. Run Archive publication after editing. Source turns remain intact. |
+| `retrieval` | Override `candidate_limit`, `result_limit`, `lexical_weight` and `semantic_weight`. Inherit unspecified fields from existing retrieval settings. Existing request validation and caller result caps remain in force. |
+
+Configured processing gates Insomnia, Dream, entity extraction and resolution, vector building and Archive publication. Identity controls cross-REL entity comparison. Perception and Ego control their workers. Retrieval and Memory Context gate configured reads and investigation. Disabled stages can leave imports pending. A required stage with no usable endpoint can return unavailable. A processing invocation can admit its other automatic stages too. Relationships has no automatic proposer. With a runtime installed on the Gateway or governing service, `relationships.off` blocks new management-created Relationships. Existing grants still apply. Retirement and historical inspection stay available. Policy does not withdraw source access, disable maintenance needed for consistency or erase existing results.
+
+### Operation contracts
+
+`config contract list` lists operation IDs and their bindings. Use `config contract fork` to pin a built-in revision. Customize `instructions`, `instructions_append`, `examples` and an optional complete one-to-one `response_fields` mapping from canonical to provider names. Core maps replies back before domain validation. The verifier still requires independent relation, direction and evidence checks. Choose a new ID or increment the revision when editing an activated contract. A schema-dependent mapping is checked against the actual request before dispatch. Use a synthetic test first.
+
+Completion operations support `route`, `contract`, `max_input_bytes`, `max_output_bytes`, `max_output_tokens`, `temperature` and `timeout_ms`. An alias resolves once to `general`, `dream`, `insomnia`, `insomnia-metadata`, `entity-extraction`, `entity-resolution` or `memory-context`. Unsupported transport controls fail binding. Decision operations accept instruction edits and byte limits while preserving the consumer's question IDs, choices and answer schema. Query and document embedding operations accept input byte limits. Changing embedding semantics requires a compatible profile. Operation overrides require a usable underlying route.
+
+### Activation and recovery
+
+`config apply` saves a new immutable revision. Rebind the runtime or restart the host to activate it. The first write of `runtime.policy` changes the CVCFG header to 1.1. Older readers reject the file. Back up the original profile and check every reader before upgrading. Revision zero is the original empty policy. Rollback appends a revision and keeps the 1.1 header and history. A policy-bearing file with protected credentials authenticates the policy and the three settings objects alongside the model routes. Credential-free presets have no signature. Treat preset files and contract instructions as trusted local configuration. Keep secrets and private examples out of them.
+
+Preview, effective inspection and synthetic tests do not contact providers or migrate key material. Apply requires a matching revision, policy digest and request ID. Retry the same request unchanged after a lost response. A conflicting file edit requires reopening and previewing again. Existing object and file size limits apply to the full history.
+
+Fixed Dream stores separate classifier and verifier bindings. An unfinished verification can use a revised verifier against a matching saved classification. Incompatible completed attempts remain held. Restore the matching settings before resuming those attempts. Changing worker counts alone preserves reuse.
+
+### Scope of this release
+
+Quotas are per bound runtime. An independent binding starts new counters. Hosts can call `replace_policy` on a policy-bound runtime to invalidate queued work and reject answers still in flight while retaining usage across clones. Install the returned runtime for subsequent work. A file edit alone cannot interrupt a running host. A tool conversation or provider-internal batch can make multiple transport requests per admission. Explicit online probes use their own route checks. There is no durable cost ledger, cross-process scheduler, automatic hot reload or selective history reprocessing command. See [remaining work](planning/runtime-configuration-plan-2026-12-13.md#implementation-status).
+
 ## Product settings and CVCFG contract
 
-Root stores its product settings as three opaque product objects in the Switchboard CVCFG file. These are binary records, not editable text settings. Use `ReliquaryConfig` setters and `save()` to update them; do not hand-edit or construct encrypted config files.
+Root retains three binary settings objects. Update those through `ReliquaryConfig` setters and `save()`. New [runtime policies](#runtime-policies) use a separate revisioned object in the same CVCFG file.
 
 | Product object | Fields in payload order | Default | Validation |
 | --- | --- | --- | --- |

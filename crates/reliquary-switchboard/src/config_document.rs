@@ -6,6 +6,9 @@ use std::path::Path;
 use zeroize::Zeroizing;
 
 const HEADER: &[u8; 12] = b"CVCFG\0\r\n\x01\x00\x00\x00";
+// Required policy version. Readers that only understand 1.0 must fail closed.
+const POLICY_HEADER: &[u8; 12] = b"CVCFG\0\r\n\x01\x00\x01\x00";
+pub(crate) const POLICY: &str = "runtime.policy";
 const MAX_CONFIG_BYTES: usize = 32 * 1024 * 1024;
 const MAX_OBJECTS: usize = 4096;
 const MAX_PAYLOAD_BYTES: usize = 16 * 1024 * 1024;
@@ -24,12 +27,12 @@ impl ConfigDocument {
     pub fn read(path: &Path) -> Result<Self, ConfiguredRuntimeError> {
         let bytes = read_bounded(path, MAX_CONFIG_BYTES)
             .map_err(|error| ConfiguredRuntimeError::Io(error.kind()))?;
-        Self::decode(&bytes)
-            .ok_or_else(|| invalid("configuration", "invalid CVCFG 1.0 object table"))
+        Self::decode(&bytes).ok_or_else(|| invalid("configuration", "invalid CVCFG object table"))
     }
 
     pub(super) fn decode(mut bytes: &[u8]) -> Option<Self> {
-        if take(&mut bytes, HEADER.len())? != HEADER {
+        let header = take(&mut bytes, HEADER.len())?;
+        if header != HEADER && header != POLICY_HEADER {
             return None;
         }
         let count = u32::from_le_bytes(*take_array(&mut bytes)?) as usize;
@@ -61,14 +64,20 @@ impl ConfigDocument {
                 return None;
             }
         }
-        bytes.is_empty().then_some(Self(objects))
+        (bytes.is_empty() && (header == POLICY_HEADER) == objects.contains_key(POLICY))
+            .then_some(Self(objects))
     }
 
     fn encode(&self) -> Option<Vec<u8>> {
         if self.0.len() > MAX_OBJECTS {
             return None;
         }
-        let mut bytes = HEADER.to_vec();
+        let mut bytes = if self.0.contains_key(POLICY) {
+            POLICY_HEADER
+        } else {
+            HEADER
+        }
+        .to_vec();
         bytes.extend_from_slice(&(self.0.len() as u32).to_le_bytes());
         for (name, object) in &self.0 {
             if object.payload.len() > MAX_PAYLOAD_BYTES
@@ -85,6 +94,16 @@ impl ConfigDocument {
             bytes.extend_from_slice(&object.payload);
         }
         Some(bytes)
+    }
+
+    pub(super) fn digest(&self) -> Result<[u8; 32], ConfiguredRuntimeError> {
+        let bytes = self
+            .encode()
+            .ok_or_else(|| invalid("configuration", "object limits exceeded"))?;
+        Ok(ring::digest::digest(&ring::digest::SHA256, &bytes)
+            .as_ref()
+            .try_into()
+            .unwrap())
     }
 
     pub fn save(&self, path: &Path, replace: bool) -> Result<(), ConfiguredRuntimeError> {

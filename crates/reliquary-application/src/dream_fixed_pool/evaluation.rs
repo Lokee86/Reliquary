@@ -22,11 +22,23 @@ pub const FIXED_DREAM_WORKERS: usize = 8;
 pub(super) struct SavedEvaluation {
     pub classification: Option<DreamPairClassification>,
     pub verification: Option<DreamPairVerification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    classifier_digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verifier_digest: Option<[u8; 32]>,
     classification_attempts: u8,
     verification_attempts: u8,
 }
 
 impl SavedEvaluation {
+    pub fn check(&self, bindings: DreamBindings) -> Result<(), DreamWorkflowError> {
+        if self.classifier_digest != bindings.classifier
+            || (self.verification_attempts > 0 && self.verifier_digest != bindings.verifier)
+        {
+            return Err(DreamWorkflowError::IncompleteFrontier);
+        }
+        Ok(())
+    }
     pub fn read(bytes: &[u8]) -> Result<Self, DreamWorkflowError> {
         serde_json::from_slice(bytes).map_err(|_| DreamWorkflowError::StaleSnapshot)
     }
@@ -57,6 +69,7 @@ impl SavedEvaluation {
 }
 
 pub(super) struct Job {
+    pub bindings: DreamBindings,
     pub index: usize,
     pub input: FixedDreamInput,
     pub memories: [Arc<DreamMemory>; 2],
@@ -99,6 +112,8 @@ impl Job {
                 verification,
                 classification_attempts: prior.classification_attempts,
                 verification_attempts: attempts,
+                classifier_digest: self.bindings.classifier,
+                verifier_digest: self.bindings.verifier,
             };
             FixedDreamResult::Complete {
                 kind: saved.accepted_kind(),
@@ -124,6 +139,7 @@ impl Job {
             let saved = SavedEvaluation {
                 classification,
                 classification_attempts: attempts,
+                classifier_digest: self.bindings.classifier,
                 ..Default::default()
             };
             if saved.classification.as_ref().is_some_and(|result| {

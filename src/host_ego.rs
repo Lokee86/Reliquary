@@ -110,7 +110,17 @@ impl Instance {
         for &owner in source_rels {
             self.require_rel_read(owner)?;
         }
-        let general = runtime.general_endpoint().ok_or_else(|| {
+        let runtime = runtime.scoped(phy);
+        if source_rels
+            .iter()
+            .any(|owner| !runtime.scoped(*owner).permits("ego"))
+        {
+            return Err(ProductError::new(
+                ProductErrorKind::Unavailable,
+                "Ego disabled for a source REL",
+            ));
+        }
+        let general = runtime.system_endpoint("ego").ok_or_else(|| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
                 "Ego General route is unavailable",

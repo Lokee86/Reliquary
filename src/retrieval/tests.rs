@@ -468,7 +468,10 @@ fn configured_archive_publication_activates_searchable_generation() {
                         role: "user".into(),
                         principal_id: None,
                         timestamp_ns: 1,
-                        content: format!("Configured Archive publication for {name}"),
+                        content: format!(
+                            "Configured Archive publication for {name} {}",
+                            "é".repeat(310)
+                        ),
                         attachments: vec![],
                         project_attachments: vec![],
                     },
@@ -593,6 +596,33 @@ fn configured_archive_publication_activates_searchable_generation() {
             .hits
             .len(),
         1
+    );
+    let layout = crate::RuntimePolicy::parse(
+        br#"{"format_version":1,"archive":{"turns":3,"overlap":1,"passage_bytes":256}}"#,
+    )
+    .unwrap();
+    let adjusted = runtime.clone().with_policy(layout).unwrap();
+    let split = operator
+        .publish_archive_vectors(owner, &adjusted, None)
+        .unwrap()
+        .unwrap();
+    assert_ne!(split.generation_id, refreshed.generation_id);
+    drop((operator, reader, rel));
+    let rel = Rel::open(&path).unwrap();
+    let (owner, operator, reader) = mount(&rel);
+    assert_eq!(
+        operator
+            .publish_archive_vectors(owner, &adjusted, None)
+            .unwrap(),
+        Some(split)
+    );
+    assert!(
+        reader
+            .search_archive_vectors(owner, split.compatibility_profile_id, &[1.0, 0.0], 10)
+            .unwrap()
+            .hits
+            .len()
+            > 1
     );
     drop((operator, reader, rel));
     std::fs::remove_file(path).unwrap();

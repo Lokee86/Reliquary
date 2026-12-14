@@ -28,7 +28,7 @@ impl<E: GeneralEndpoint> DreamClassifier<E> {
     }
 
     pub fn model(&self) -> &str {
-        self.endpoint.model()
+        self.endpoint.operation_model("dream.classify")
     }
 
     pub fn classify_candidates(
@@ -59,7 +59,12 @@ impl<E: GeneralEndpoint> DreamClassifier<E> {
             "dream_pair_classification",
             &dream_classifier_schema(),
         )?;
-        parse_output(self.endpoint.model(), a, b, &output)
+        parse_output(
+            self.endpoint.operation_model("dream.classify"),
+            a,
+            b,
+            &output,
+        )
     }
 }
 

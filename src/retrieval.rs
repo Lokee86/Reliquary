@@ -124,6 +124,23 @@ impl RetrievalSession {
         self.mode
     }
 
+    fn policy_runtime(
+        &self,
+        runtime: &ConfiguredRuntime,
+        system: &str,
+    ) -> Result<ConfiguredRuntime, ProductError> {
+        if self
+            .rel
+            .into_iter()
+            .chain(self.phy)
+            .chain(self.dependency_owners())
+            .any(|id| !runtime.scoped(id).permits(system))
+        {
+            return Err(unavailable("requested operation disabled by owner policy"));
+        }
+        Ok(runtime.scoped(self.owner))
+    }
+
     pub fn rel_owner(&self) -> Option<OwnerId> {
         self.rel
     }
@@ -208,6 +225,11 @@ impl Instance {
         filter: Option<crate::TemporalFilter>,
     ) -> Result<(SearchResult, Vec<MemoryTemporalMatch>), ProductError> {
         self.require_rel_read(owner)?;
+        let scoped = runtime.map(|r| r.scoped(owner));
+        let runtime = scoped.as_ref();
+        if runtime.is_some_and(|r| !r.permits("retrieval")) {
+            return Err(unavailable("retrieval disabled by policy"));
+        }
         let query = validate_text(query)?;
         if options
             .limit
@@ -383,6 +405,7 @@ impl Instance {
                 "retrieval limit must be between 1 and 128",
             ));
         }
+        let runtime = &session.policy_runtime(runtime, "retrieval")?;
         let mut policy = runtime.retrieval;
         policy.result_limit = policy.result_limit.min(limit);
         self.memory_action_with_policy(
@@ -543,6 +566,7 @@ impl Instance {
         runtime: &ConfiguredRuntime,
         filter: Option<TemporalFilter>,
     ) -> Result<RetrievalOutcome, ProductError> {
+        let runtime = &session.policy_runtime(runtime, "retrieval")?;
         self.memory_action_with_policy(session, action, runtime, filter, runtime.retrieval)
     }
 

@@ -186,7 +186,9 @@ impl OwnerWorkerDriver for Driver {
             .state
             .lock()
             .map_err(|_| "Perception work is unavailable")?;
-        if !control.allows_owner(self.admission.owner) {
+        if !control.allows_owner(self.admission.owner)
+            || !routes.general.enabled_for(self.admission.owner.as_bytes())
+        {
             *state = DriverState::default();
             return Ok(OwnerWorkerPoll::Idle);
         }
@@ -217,7 +219,8 @@ impl OwnerWorkerDriver for Driver {
         let scope = PhyWork {
             admission: &self.admission,
             control: &control,
-            routes: &routes,
+            bound: &routes,
+            routes: &super::scoped_routes(&routes, self.admission.owner),
             status: &status,
             audit: None,
         };
@@ -255,6 +258,7 @@ impl OwnerWorkerDriver for Driver {
 }
 
 pub(super) struct PhyWork<'a> {
+    bound: &'a Arc<PerceptionRoutes>,
     admission: &'a Arc<Admission>,
     control: &'a Arc<Control>,
     routes: &'a Arc<PerceptionRoutes>,
@@ -312,7 +316,7 @@ impl PhyWork<'_> {
         Arc::new(watch_phy(
             self.admission,
             self.control,
-            self.routes,
+            self.bound,
             workflow,
         ))
     }
@@ -351,7 +355,7 @@ impl PhyWork<'_> {
             || !self.control.allows_owner(self.admission.owner)
             || routes
                 .as_ref()
-                .is_none_or(|live| !Arc::ptr_eq(live, self.routes))
+                .is_none_or(|live| !Arc::ptr_eq(live, self.bound))
         {
             return Err(OwnerSessionError::ManagementStale.into());
         }

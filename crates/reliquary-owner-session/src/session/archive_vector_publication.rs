@@ -1,7 +1,7 @@
 //! Bounded source reads and owner-authorized Archive-vector publication.
 
 use super::*;
-use reliquary_archive::{FragmentConfig, FragmentDefinition, FragmentId};
+use reliquary_archive::{ArchiveLayout, FragmentDefinition};
 use reliquary_vector_store::{
     AcceptedArchiveMapping, ArchiveFragmentId, CompatibilityProfileId, VectorGeneration,
     VectorNormalization,
@@ -80,7 +80,7 @@ impl RelWriter {
         profile_id: CompatibilityProfileId,
     ) -> Result<ArchiveVectorInput, OwnerSessionError> {
         self.ensure_write_ready()?;
-        self.archive_vector_input_after_fence(profile_id)
+        self.archive_vector_input_after_fence(profile_id, None)
     }
 
     pub fn native_import_archive_vector_input(
@@ -89,12 +89,25 @@ impl RelWriter {
         profile_id: CompatibilityProfileId,
     ) -> Result<ArchiveVectorInput, OwnerSessionError> {
         self.validate_native_import_archive_publication(import_id)?;
-        self.archive_vector_input_after_fence(profile_id)
+        self.archive_vector_input_after_fence(profile_id, None)
     }
 
+    pub fn configured_archive_vector_input(
+        &mut self,
+        import: Option<&str>,
+        profile: CompatibilityProfileId,
+        layout: Option<ArchiveLayout>,
+    ) -> Result<ArchiveVectorInput, OwnerSessionError> {
+        match import {
+            Some(id) => self.validate_native_import_archive_publication(id)?,
+            None => self.ensure_write_ready()?,
+        }
+        self.archive_vector_input_after_fence(profile, layout)
+    }
     fn archive_vector_input_after_fence(
         &mut self,
         profile_id: CompatibilityProfileId,
+        layout: Option<ArchiveLayout>,
     ) -> Result<ArchiveVectorInput, OwnerSessionError> {
         check_archive_vector_lease(self)?;
         if self
@@ -109,7 +122,11 @@ impl RelWriter {
             ));
         }
         let result = (|| {
-            ensure_fragment_definitions(&mut self.session.archive, &mut self.container)?;
+            ensure_fragment_definitions(
+                &mut self.session.archive,
+                &mut self.container,
+                layout.unwrap_or_default(),
+            )?;
             archive_vector_input(
                 self.session.owner_id,
                 &self.session.archive,
@@ -118,6 +135,7 @@ impl RelWriter {
                 &self.session.archive_vectors,
                 &self.session.generations,
                 profile_id,
+                layout,
             )
         })();
         finish_archive_vector_write(self, result)
@@ -138,6 +156,7 @@ impl RelWriter {
             profile_id,
             source_archive_version,
             rows,
+            None,
         )
     }
 
@@ -155,15 +174,36 @@ impl RelWriter {
             profile_id,
             source_archive_version,
             rows,
+            None,
         )
     }
 
+    pub fn publish_configured_archive_vector_batch(
+        &mut self,
+        import: Option<&str>,
+        layout: Option<ArchiveLayout>,
+        input: &ArchiveVectorInput,
+        rows: &[ArchiveVectorRow],
+    ) -> Result<Option<VectorGeneration>, OwnerSessionError> {
+        match import {
+            Some(id) => self.validate_native_import_archive_publication(id)?,
+            None => self.ensure_write_ready()?,
+        }
+        self.publish_archive_vector_batch_after_fence(
+            input.owner_id(),
+            input.profile.id,
+            input.source_archive_version(),
+            rows,
+            layout,
+        )
+    }
     fn publish_archive_vector_batch_after_fence(
         &mut self,
         owner_id: [u8; 16],
         profile_id: CompatibilityProfileId,
         source_archive_version: u64,
         rows: &[ArchiveVectorRow],
+        layout: Option<ArchiveLayout>,
     ) -> Result<Option<VectorGeneration>, OwnerSessionError> {
         check_archive_vector_lease(self)?;
         let result = publish_archive_vector_batch(
@@ -173,6 +213,7 @@ impl RelWriter {
             profile_id,
             source_archive_version,
             rows,
+            layout,
         );
         finish_archive_vector_write(self, result)
     }
@@ -186,13 +227,14 @@ pub(super) fn archive_vector_input(
     archives: &ArchiveVectorStore,
     generations: &VectorGenerationStore,
     profile_id: CompatibilityProfileId,
+    layout: Option<ArchiveLayout>,
 ) -> Result<ArchiveVectorInput, OwnerSessionError> {
     let profile = profiles
         .get_active(profile_id)
         .ok_or_else(|| vector_invalid("Archive vector profile is missing or retired"))?
         .clone();
     let source_archive_version = archive.archive_version();
-    let fragments = archive_fragment_versions(archive)?;
+    let fragments = archive_fragment_versions(archive, layout.unwrap_or_default())?;
     if fragments.is_empty() {
         return Err(vector_invalid("Archive contains no source fragments"));
     }
@@ -281,6 +323,26 @@ pub(super) fn archive_vector_input(
         .iter()
         .map(|(fragment, _)| fragment.id)
         .collect::<BTreeSet<_>>();
+    let previous_count = existing_rows.len();
+    // Keep historical branch witnesses under legacy settings. A previous
+    // custom passage or window must not survive a return to the defaults.
+    existing_rows.retain(|id, _| {
+        current_ids.contains(id)
+            || (layout.is_none()
+                && archive
+                    .fragment_definition(reliquary_archive::FragmentId(id.0))
+                    .is_some_and(|d| {
+                        d.config == Default::default() && d.fragment.passage.is_none()
+                    }))
+    });
+    let replaced = existing_rows.len() != previous_count;
+    if replaced {
+        existing_max_fragment_archive_version = existing_rows
+            .values()
+            .map(|r| r.max_archive_version)
+            .max()
+            .unwrap_or_default();
+    }
     let missing = fragments
         .iter()
         .filter(|(fragment, _)| !existing_rows.contains_key(&fragment.id))
@@ -299,7 +361,8 @@ pub(super) fn archive_vector_input(
         })
         .collect::<Result<Vec<_>, OwnerSessionError>>()?;
     let complete_current_generation = current_generation.is_some_and(|generation| {
-        generation.source_archive_version == source_archive_version
+        !replaced
+            && generation.source_archive_version == source_archive_version
             && current_ids.iter().all(|id| existing_rows.contains_key(id))
     });
 
@@ -319,6 +382,7 @@ pub(super) fn archive_vector_input(
 fn ensure_fragment_definitions(
     archive: &mut Archive,
     container: &mut Container,
+    layout: ArchiveLayout,
 ) -> Result<(), OwnerSessionError> {
     let mut parents = BTreeSet::new();
     for branch in searchable_archive_branches(archive) {
@@ -326,7 +390,7 @@ fn ensure_fragment_definitions(
             container,
             &branch.conversation_id,
             &branch.id,
-            FragmentConfig::default(),
+            layout.window,
             true,
         )?;
         parents.extend(
@@ -337,7 +401,7 @@ fn ensure_fragment_definitions(
     }
     let parents = parents.into_iter().collect::<Vec<_>>();
     for batch in parents.chunks(64) {
-        archive.define_fragment_passages(container, batch)?;
+        archive.define_fragment_passages_with_limit(container, batch, layout.passage_bytes)?;
     }
     Ok(())
 }
@@ -359,22 +423,13 @@ fn searchable_archive_branches(archive: &Archive) -> Vec<reliquary_archive::Bran
 
 fn archive_fragment_versions(
     archive: &Archive,
+    layout: ArchiveLayout,
 ) -> Result<Vec<(ArchiveFragmentVersion, FragmentDefinition)>, OwnerSessionError> {
-    let mut passages = BTreeMap::<FragmentId, Vec<&FragmentDefinition>>::new();
-    for definition in archive.fragment_passage_definitions() {
-        let span = definition.fragment.passage.expect("passage definition");
-        passages.entry(span.parent_id).or_default().push(definition);
-    }
     let mut definitions =
         BTreeMap::<ArchiveFragmentId, (ArchiveFragmentVersion, FragmentDefinition)>::new();
     for branch in searchable_archive_branches(archive) {
         let fragments = archive
-            .branch_fragment_windows(
-                &branch.conversation_id,
-                &branch.id,
-                FragmentConfig::default(),
-                true,
-            )
+            .branch_fragment_windows(&branch.conversation_id, &branch.id, layout.window, true)
             .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
         for fragment in fragments {
             let definition = archive
@@ -385,11 +440,21 @@ fn archive_fragment_versions(
                     "Archive fragment definition conflicts with branch",
                 ));
             }
-            let selected = passages
-                .get(&fragment.id)
-                .map(Vec::as_slice)
-                .unwrap_or(std::slice::from_ref(&definition));
-            for &source in selected {
+            let windows = archive.passage_windows(&fragment, layout.passage_bytes)?;
+            let selected = if windows.is_empty() {
+                vec![definition]
+            } else {
+                windows
+                    .into_iter()
+                    .map(|p| {
+                        archive
+                            .fragment_definition(p.id)
+                            .filter(|d| d.fragment == p)
+                            .ok_or_else(|| vector_invalid("missing configured passage"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for source in selected {
                 let fragment = &source.fragment;
                 // The end node fixes the accepted source version for this passage.
                 let max_archive_version = archive
@@ -421,6 +486,7 @@ fn publish_archive_vector_batch(
     profile_id: CompatibilityProfileId,
     source_archive_version: u64,
     rows: &[ArchiveVectorRow],
+    layout: Option<ArchiveLayout>,
 ) -> Result<Option<VectorGeneration>, OwnerSessionError> {
     if owner_id != container.owner_id() || owner_id != session.owner_id {
         return Err(vector_invalid("Archive vector owner mismatch"));
@@ -434,6 +500,7 @@ fn publish_archive_vector_batch(
         &session.archive_vectors,
         &session.generations,
         profile_id,
+        layout,
     )?;
     if source_archive_version != input.source_archive_version {
         return Err(vector_invalid("Archive vector source cut changed"));

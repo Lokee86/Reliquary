@@ -37,7 +37,16 @@ fn route_auth_key(key: &MasterKey) -> hmac::Key {
 fn route_auth_message(document: &ConfigDocument) -> Vec<u8> {
     let mut message = b"CVCFG-ROUTES-AUTH-V1\0".to_vec();
     for (name, object) in &document.0 {
-        if !name.starts_with("models.") || name == ROUTE_AUTH_OBJECT {
+        let covered = name.starts_with("models.")
+            || (document.0.contains_key(crate::config_document::POLICY)
+                && matches!(
+                    name.as_str(),
+                    crate::config_document::POLICY
+                        | "archive.fragments"
+                        | "retrieval.default"
+                        | "runtime.default"
+                ));
+        if !covered || name == ROUTE_AUTH_OBJECT {
             continue;
         }
         message.extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -65,7 +74,7 @@ pub(crate) fn verify_routes(
     required: bool,
 ) -> Result<(), &'static str> {
     let Some(object) = document.0.get(ROUTE_AUTH_OBJECT) else {
-        return if required {
+        return if required || document.0.contains_key(crate::config_document::POLICY) {
             Err("missing protected route authentication")
         } else {
             Ok(())

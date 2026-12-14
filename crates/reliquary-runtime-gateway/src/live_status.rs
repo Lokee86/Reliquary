@@ -682,6 +682,18 @@ where
     fn model(&self) -> &str {
         self.endpoint.borrow().model()
     }
+    fn operation_model(&self, op: &str) -> &str {
+        self.endpoint.borrow().operation_model(op)
+    }
+    fn parallelism(&self) -> Option<usize> {
+        self.endpoint.borrow().parallelism()
+    }
+    fn dream_quotas(&self) -> (usize, usize) {
+        self.endpoint.borrow().dream_quotas()
+    }
+    fn contract_digest(&self, op: &str) -> Option<[u8; 32]> {
+        self.endpoint.borrow().contract_digest(op)
+    }
 
     fn complete_json(
         &self,

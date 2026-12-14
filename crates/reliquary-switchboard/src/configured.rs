@@ -120,6 +120,7 @@ impl From<DeviceAuthError> for ConfiguredRuntimeError {
 }
 
 /// The selected Switchboard transports for an offline-validated runtime.
+#[derive(Clone)]
 pub struct ConfiguredRoutes {
     general: Option<Arc<dyn GeneralEndpoint>>,
     memory_context: Option<Arc<dyn GeneralEndpoint>>,
@@ -990,6 +991,7 @@ impl Probe<'_> {
     }
 }
 
+#[derive(Clone)]
 struct SelectedDecision {
     source: Option<&'static str>,
     endpoint: Option<Arc<dyn DecisionEndpoint>>,

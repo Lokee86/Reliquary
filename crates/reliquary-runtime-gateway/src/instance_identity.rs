@@ -243,6 +243,18 @@ impl Instance {
         before_evaluation: impl FnOnce([u8; 32]) -> Result<(), GatewayError>,
     ) -> Result<IdentityReceipt, GatewayError> {
         let admitted = || admission.as_ref().map(BackgroundAdmission::pin).transpose();
+        if route
+            .endpoint
+            .as_ref()
+            .is_some_and(|e| !e.enabled_for(pair.local_owner) || !e.enabled_for(pair.peer_owner))
+        {
+            return Err(GatewayError::WriterUnavailable);
+        }
+        let scoped = route
+            .endpoint
+            .as_ref()
+            .and_then(|e| e.for_owner(pair.local_owner));
+        let endpoint = scoped.as_deref().or(route.endpoint.as_deref());
         let discovery = admission.as_ref().and_then(|admission| admission.discovery);
         let _ = admitted()?;
         let (mut prepared_on, current, (basis, mut proof)) =
@@ -261,7 +273,10 @@ impl Instance {
                 ))
             })?;
         let fingerprint = basis.fingerprint();
-        let proposal = IdentityComparison::prepare(basis, &route.id);
+        let identity = endpoint
+            .and_then(|e| e.contract_digest("identity.compare"))
+            .map(|digest| blake3::Hash::from_bytes(digest).to_hex().to_string());
+        let proposal = IdentityComparison::prepare(basis, identity.as_deref().unwrap_or(&route.id));
         self.ensure_credential_active()?;
         let _ = admitted()?;
         let route_guard = binding.fence(route)?;
@@ -271,7 +286,7 @@ impl Instance {
         drop(route_guard);
         before_evaluation(fingerprint)?;
         let receipt = proposal
-            .evaluate(pair, current.map(|r| r.revision), route.endpoint.as_deref())
+            .evaluate(pair, current.map(|r| r.revision), endpoint)
             .map_err(GatewayError::Management)?;
         // One cut-only race can reuse the judgment after recapturing its exact inputs.
         // A changed mount or a genuinely changed input must return to preparation.

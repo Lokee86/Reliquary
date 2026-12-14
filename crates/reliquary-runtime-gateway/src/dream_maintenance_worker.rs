@@ -196,7 +196,9 @@ fn run(control: Arc<Control>) {
                 let Ok(owner_guard) = control.guard.read().map(|guard| guard.clone()) else {
                     break;
                 };
-                if owner_guard.as_ref().is_some_and(|guard| !guard(owner)) {
+                if !routes.dream.enabled_for(owner.as_bytes())
+                    || owner_guard.as_ref().is_some_and(|guard| !guard(owner))
+                {
                     continue;
                 }
                 let Ok(Some(_lease)) = ProcessingLease::try_acquire(
@@ -208,11 +210,18 @@ fn run(control: Arc<Control>) {
                 let started = Instant::now();
                 let work =
                     Arc::new(instance.watch_work(owner, !phy, LiveWorkflow::Processing, || true));
+                let scoped = DreamMaintenanceRoutes {
+                    dream: routes
+                        .dream
+                        .for_owner(owner.as_bytes())
+                        .unwrap_or_else(|| routes.dream.clone()),
+                    embedding: routes.embedding.clone(),
+                };
                 let result = instance.dream_maintenance_step(
                     owner,
                     phy,
                     cursors.entry((owner, phy)).or_default(),
-                    routes,
+                    &scoped,
                     &work,
                     now_ns,
                     || control.stopped.load(Ordering::Acquire),
@@ -236,6 +245,14 @@ fn run(control: Arc<Control>) {
                         Ok(guard)
                     },
                 );
+                if result.is_ok()
+                    && let Some(ms) = scoped.dream.maintenance_interval_ms()
+                {
+                    retry_at.insert(
+                        (owner, phy),
+                        Instant::now() + Duration::from_millis(ms.clamp(250, 86_400_000)),
+                    );
+                }
                 match result {
                     Ok(MaintenanceStep::Completed) => work.committed(LiveStage::Dream, None),
                     Ok(_) => (),
