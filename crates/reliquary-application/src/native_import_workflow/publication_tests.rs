@@ -493,3 +493,169 @@ fn moving_during_fixed_dream_retires_only_the_departed_pool() {
     fs::remove_file(path).unwrap();
     fs::remove_file(target).unwrap();
 }
+
+#[test]
+fn large_single_turn_import_publishes_using_admitted_episode_not_supplemental_limit() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join(format!(
+        "large-publication-{}-{}.rel",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let owner = [0x6b; 16];
+    let rollout = "The release uses a staged rollout.";
+    let rollback = "A rollback can be triggered from the dashboard.";
+    let text = format!("{rollout} {rollback} {}", "x".repeat(190 * 1024));
+    let mut writer = RelWriter::create_current_path(&path, owner).unwrap();
+    let turns = [
+        ("n", None, text),
+        ("later", Some("n"), "A second turn.".into()),
+    ];
+    let source = ImportReceipt {
+        copied_source_phy: None,
+        schema_version: 1,
+        owner_uuid: owner,
+        import_key: [0x7b; 32],
+        source_namespace: "test/large-evidence".into(),
+        source_format: "normalized-v1".into(),
+        source_digest: [0x7b; 32],
+        receipt_digest: [0; 32],
+        conversations: vec![ImportedConversation {
+            source_id: "c".into(),
+            conversation_id: "c".into(),
+            title: None,
+            messages: turns
+                .iter()
+                .enumerate()
+                .map(|(index, (node, parent, _))| ImportedMessage {
+                    source_author: None,
+                    source_id: (*node).into(),
+                    revision: "1".into(),
+                    source_parent_id: parent.map(str::to_owned),
+                    replaces: None,
+                    deleted: false,
+                    node_id: Some((*node).into()),
+                    fingerprint: [index as u8 + 1; 32],
+                    artifacts: vec![],
+                })
+                .collect(),
+            branches: vec![ImportedBranch {
+                source_id: "main".into(),
+                branch_id: "main".into(),
+                leaf_node_id: Some("later".into()),
+                canonical: true,
+            }],
+        }],
+    };
+    let batch = NativeImportBatch {
+        source,
+        started_at_ns: 10,
+        episodes: turns
+            .iter()
+            .map(|(node, _, _)| NativeImportEpisode {
+                conversation_id: "c".into(),
+                start_node_id: (*node).into(),
+                end_node_id: (*node).into(),
+                finalized_at_ns: 11,
+            })
+            .collect(),
+        turns: turns
+            .into_iter()
+            .enumerate()
+            .map(|(index, (node, parent, content))| {
+                (
+                    TurnInput {
+                        id: node.into(),
+                        conversation_id: "c".into(),
+                        parent_id: parent.map(str::to_owned),
+                        role: "user".into(),
+                        principal_id: Some("alice".into()),
+                        timestamp_ns: index as i64 + 1,
+                        content,
+                        attachments: vec![],
+                        project_attachments: vec![],
+                    },
+                    Branch {
+                        id: "main".into(),
+                        conversation_id: "c".into(),
+                        leaf_node_id: node.into(),
+                        canonical: true,
+                    },
+                )
+            })
+            .collect(),
+    };
+    let staged = stage_native_import(&mut writer, batch).unwrap();
+    let claim = writer
+        .claim_native_import_episode(&staged.import_id, staged.episodes[0], "worker", 30, 1000)
+        .unwrap();
+    assert!(claim.turns[0].content.len() > reliquary_archive::MAX_EVIDENCE_RESULT_BYTES);
+    let prepared = two_memories(&claim, rollout, rollback);
+    let later = writer
+        .claim_native_import_episode(&staged.import_id, staged.episodes[1], "worker", 30, 1000)
+        .unwrap();
+    let supplemental = crate::resolve_import_insomnia_evidence(
+        writer.read_session(),
+        &staged.import_id,
+        &later,
+        &[reliquary_insomnia::EvidenceRequest {
+            kind: "turn".into(),
+            conversation_id: "c".into(),
+            node_id: "n".into(),
+            start_node_id: String::new(),
+            end_node_id: String::new(),
+            query: String::new(),
+            limit: 1,
+        }],
+    )
+    .unwrap();
+    assert!(supplemental.turns.is_empty());
+    assert!(supplemental.results[0].error.is_some());
+
+    assert_eq!(
+        commit_prepared_native_import_with_routed_receipts(
+            &mut writer,
+            &staged.import_id,
+            &prepared,
+            &claim.work,
+            "test",
+            "v1",
+            31,
+            &[],
+        )
+        .unwrap(),
+        CompletionCheck::Apply
+    );
+    drop(writer);
+    let accepted = fs::read(&path).unwrap();
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    let ids = writer.native_import_memory_ids(&staged.import_id).unwrap();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    let receipt = writer
+        .read_session()
+        .insomnia_receipt(
+            InsomniaEpisodeId(claim.episode.id.0),
+            claim.work.attempt_count,
+        )
+        .unwrap();
+    assert_eq!(receipt.memory_ids.len(), 2);
+    assert_eq!(
+        commit_prepared_native_import_with_routed_receipts(
+            &mut writer,
+            &staged.import_id,
+            &prepared,
+            &claim.work,
+            "test",
+            "v1",
+            31,
+            &[],
+        )
+        .unwrap(),
+        CompletionCheck::AlreadyAccepted
+    );
+    drop(writer);
+    assert_eq!(fs::read(&path).unwrap(), accepted);
+    fs::remove_file(path).unwrap();
+}
