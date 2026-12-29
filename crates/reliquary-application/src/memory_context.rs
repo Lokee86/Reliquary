@@ -337,17 +337,7 @@ pub fn investigate_memory_context(
                 history.push(json!({"status": "archive_search_required", "instruction":
                     "Search Archive for a later first-hand report or correction about the requested fact. Report any remaining uncertainty as a gap."}));
             } else if step.lookups.is_empty()
-                && step.evidence.iter().all(|reference| {
-                    matches!(
-                        evidence.get(reference),
-                        Some(
-                            ContextEvidenceKind::Memory
-                                | ContextEvidenceKind::Archive
-                                | ContextEvidenceKind::Observation
-                        )
-                    )
-                })
-                && step.evidence.iter().collect::<BTreeSet<_>>().len() == step.evidence.len()
+                && valid_declared_evidence(&step.evidence, &evidence)
                 && step.gaps.iter().all(|gap| !gap.trim().is_empty())
             {
                 declared = Some(ContextDeclaration {
@@ -449,6 +439,22 @@ fn remember(
     } else {
         history.push(json!({"status": "no_new_evidence"}));
     }
+}
+
+fn valid_declared_evidence(
+    declared: &[String],
+    evidence: &BTreeMap<String, ContextEvidenceKind>,
+) -> bool {
+    declared.iter().all(|reference| {
+        matches!(
+            evidence.get(reference),
+            Some(
+                ContextEvidenceKind::Memory
+                    | ContextEvidenceKind::Archive
+                    | ContextEvidenceKind::Observation
+            )
+        )
+    }) && declared.iter().collect::<BTreeSet<_>>().len() == declared.len()
 }
 
 fn valid_answer(
@@ -776,6 +782,30 @@ mod tests {
             assert_eq!(answer.claims[0].references, references);
             assert_eq!(answer.gaps, ["The approval date is unknown."]);
         }
+    }
+
+    #[test]
+    fn declaration_rejects_unknown_duplicate_and_uninspected_references() {
+        let evidence = BTreeMap::from([
+            ("read-source".into(), ContextEvidenceKind::Archive),
+            ("read-observation".into(), ContextEvidenceKind::Observation),
+            (
+                "unopened-lead".into(),
+                ContextEvidenceKind::ArchiveReference,
+            ),
+        ]);
+        for invalid in [
+            vec!["read-source", "missing"],
+            vec!["read-source", "read-source"],
+            vec!["unopened-lead"],
+        ] {
+            let invalid: Vec<String> = invalid.into_iter().map(String::from).collect();
+            assert!(!valid_declared_evidence(&invalid, &evidence));
+        }
+        assert!(valid_declared_evidence(
+            &["read-source".into(), "read-observation".into()],
+            &evidence,
+        ));
     }
 
     #[test]
