@@ -213,6 +213,12 @@ Credential values are encrypted in the config and redacted from readiness/invent
 - Invalid route or product object: correct it using `config model` or a known-good config backup; keep the original before edits.
 - Provider unavailable: distinguish offline readiness from an online probe failure; inspect the reported route category and retry only after correcting its configured endpoint or credential.
 
+### Insomnia wording repair
+
+When a parsed wording reply is malformed, disagrees with the retained ledger, or has no candidates that pass source-grounding validation, Insomnia makes at most one wording-only repair call. It preserves the accepted ledger and ownership, uses the same route and response contract, and does not send the rejected reply back. The repair must pass the same local validation. Transport failures do not trigger a wording repair; normal retry policy still applies. A reply with all candidates rejected is not treated as successful empty extraction. Intentionally omitted ledger entries still produce no memory.
+
+Validation diagnostics distinguish an extraction error from a completed extraction with all candidates rejected. Diagnostic reasons are allowlisted and never contain raw model replies, quoted archive text, or episode identifiers.
+
 A configured worker can record the missing route or projected provider failure in its native profile log. The route binding remains governed by configured selection and owner admission. [Runtime diagnostics](operator-workflow.md#read-runtime-diagnostics)
 
 ## Related docs

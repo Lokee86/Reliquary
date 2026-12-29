@@ -184,7 +184,7 @@ pub(crate) fn process_claim(
     };
     let extraction = match extraction {
         Ok(value) => value,
-        Err(_) if claim.work.held_payload.is_none() => {
+        Err(error) if claim.work.held_payload.is_none() => {
             let detail = failure
                 .lock()
                 .ok()
@@ -193,6 +193,15 @@ pub(crate) fn process_claim(
                     || DiagnosticDetail::new(DiagnosticCode::InferenceInvalidResponse),
                     DiagnosticDetail::inference,
                 );
+            if detail.code() == DiagnosticCode::InferenceInvalidResponse {
+                diagnostics::report_insomnia_validation(
+                    operation,
+                    "extraction",
+                    validation_reason(&error),
+                    1,
+                );
+            }
+
             if detail.is_processing_retry() {
                 return defer(&claim, detail, None);
             }
@@ -222,6 +231,21 @@ pub(crate) fn process_claim(
             Err(error) => return Err(error),
         };
     if !prepared.rejected().is_empty() && prepared.candidates().is_empty() {
+        let mut counts = std::collections::BTreeMap::new();
+        for rejection in prepared.rejected() {
+            *counts
+                .entry(validation_reason(&rejection.reason))
+                .or_insert(0) += 1;
+        }
+        for (reason, count) in counts {
+            diagnostics::report_insomnia_validation(
+                operation,
+                "all_candidates_rejected",
+                reason,
+                count,
+            );
+        }
+
         return defer(
             &claim,
             DiagnosticDetail::new(DiagnosticCode::InferenceInvalidResponse),
@@ -347,4 +371,45 @@ fn publish(
         )?;
     }
     Ok(())
+}
+
+fn validation_reason(error: &str) -> &'static str {
+    match error {
+        "wording response does not match candidate schema" => "wording_schema",
+        "wording response differs from retained ledger clauses" => "wording_ledger_mismatch",
+        "ledger attribution is outside the user turn's eligible evidence" => "ledger_attribution",
+        "model input exceeds bounded JSON limit" | "ownership input exceeds bounded JSON limit" => {
+            "model_input_bound"
+        }
+        "model response exceeds bounded JSON limit" => "model_output_bound",
+        "ownership group count mismatch" | "ownership response omits group" => {
+            "ownership_membership"
+        }
+        "source quote is not verbatim from authority turn"
+        | "attribution quote is not in supplied authoritative evidence" => "source_quote",
+        "routing mention span is out of bounds"
+        | "routing mention is not bound to exact candidate text" => "routing_span",
+        _ => "unclassified",
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn validation_details_only_emit_allowlisted_codes() {
+        assert_eq!(
+            validation_reason("wording response differs from retained ledger clauses"),
+            "wording_ledger_mismatch"
+        );
+        assert_eq!(
+            validation_reason("source quote is not verbatim from authority turn"),
+            "source_quote"
+        );
+        assert_eq!(
+            validation_reason("private or dynamically constructed error text"),
+            "unclassified"
+        );
+    }
 }
