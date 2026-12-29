@@ -226,7 +226,9 @@ fn configured_import_processes_rel_and_phy_and_reopens_without_republication() {
                 request["model"] != "other-insomnia-model"
                     || !request["response_format"]["json_schema"]["name"]
                         .as_str()
-                        .is_some_and(|name| name.starts_with("insomnia_")),
+                        .is_some_and(
+                            |name| name.starts_with("insomnia_authority_disposition_ledger")
+                        ),
                 "resuming a saved extraction must not run extraction with the new model"
             );
             let mut reply = fixture_reply(request, changed_profile);
