@@ -630,9 +630,7 @@ fn large_single_turn_import_publishes_using_admitted_episode_not_supplemental_li
     drop(writer);
     let accepted = fs::read(&path).unwrap();
     let mut writer = RelWriter::open_path_current(&path).unwrap();
-    let ids = writer.native_import_memory_ids(&staged.import_id).unwrap();
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
+
     let receipt = writer
         .read_session()
         .insomnia_receipt(
@@ -641,6 +639,7 @@ fn large_single_turn_import_publishes_using_admitted_episode_not_supplemental_li
         )
         .unwrap();
     assert_eq!(receipt.memory_ids.len(), 2);
+    assert_ne!(receipt.memory_ids[0], receipt.memory_ids[1]);
     assert_eq!(
         commit_prepared_native_import_with_routed_receipts(
             &mut writer,
