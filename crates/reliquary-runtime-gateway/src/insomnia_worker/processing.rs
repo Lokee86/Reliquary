@@ -385,10 +385,30 @@ fn validation_reason(error: &str) -> &'static str {
         "ownership group count mismatch" | "ownership response omits group" => {
             "ownership_membership"
         }
-        "source quote is not verbatim from authority turn"
-        | "attribution quote is not in supplied authoritative evidence" => "source_quote",
-        "routing mention span is out of bounds"
-        | "routing mention is not bound to exact candidate text" => "routing_span",
+        "source quote is not verbatim from authority turn" => "source_quote",
+        "attribution quote is not in supplied authoritative evidence" => "attribution_quote",
+        "source attribution must be complete" => "attribution_incomplete",
+        "attribution must not postdate the user authority turn" => "attribution_temporal",
+        "authority attribution must identify an assistant turn" => "attribution_role",
+        "only adoption or retention may use assistant authority provenance"
+        | "direct/correction authority must not use assistant authority provenance" => {
+            "authority_unexpected_provenance"
+        }
+        "adoption authority requires assistant authority provenance"
+        | "retention callback requires assistant authority provenance" => {
+            "authority_missing_provenance"
+        }
+        "vague authority turn cannot support detailed memory without authority or grounding provenance" => {
+            "vague_authority"
+        }
+        "interrogative authority does not assert the extracted proposition" => {
+            "interrogative_authority"
+        }
+        "candidate contains execution receipt/progress framing" => "execution_receipt_framing",
+        "too many routing mentions" => "routing_mention_limit",
+        "routing mention span is out of bounds" => "routing_span_bounds",
+        "routing mention splits UTF-8" => "routing_span_utf8",
+        "routing mention is not bound to exact candidate text" => "routing_span_text",
         _ => "unclassified",
     }
 }
@@ -407,6 +427,36 @@ mod validation_tests {
             validation_reason("source quote is not verbatim from authority turn"),
             "source_quote"
         );
+        for (reason, expected) in [
+            ("routing mention splits UTF-8", "routing_span_utf8"),
+            (
+                "attribution quote is not in supplied authoritative evidence",
+                "attribution_quote",
+            ),
+            (
+                "vague authority turn cannot support detailed memory without authority or grounding provenance",
+                "vague_authority",
+            ),
+            (
+                "interrogative authority does not assert the extracted proposition",
+                "interrogative_authority",
+            ),
+            (
+                "candidate contains execution receipt/progress framing",
+                "execution_receipt_framing",
+            ),
+            (
+                "retention callback requires assistant authority provenance",
+                "authority_missing_provenance",
+            ),
+            (
+                "routing mention splits UTF-8: private suffix",
+                "unclassified",
+            ),
+        ] {
+            assert_eq!(validation_reason(reason), expected);
+        }
+
         assert_eq!(
             validation_reason("private or dynamically constructed error text"),
             "unclassified"
