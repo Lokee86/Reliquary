@@ -264,26 +264,28 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         let input = serde_json::to_string(&json!({"authoritative_episode":payload,"synthesis_groups":retained,"supporting_evidence":evidence.iter().map(evidence_turn_json).collect::<Vec<_>>()})).map_err(|e| e.to_string())?;
         let schema = candidate_schema(&retained);
         let response = self.complete(WORDING_PROMPT, &input, "insomnia_memory_wording", &schema)?;
-        let array = response
-            .get("candidates")
-            .and_then(Value::as_array)
-            .ok_or("wording response requires candidates array")?;
-        if array.len() > MAX_INSOMNIA_CANDIDATES {
-            return Err("candidate count exceeds maximum".into());
-        }
-        let raw = array
-            .iter()
-            .map(parse_candidate)
-            .collect::<Result<Vec<_>, _>>()?;
-        if raw.len() != retained.len()
-            || raw
-                .iter()
-                .zip(&retained)
-                .any(|(candidate, group)| !matches_retained_clause(candidate, group))
-        {
-            return Err("wording response differs from retained ledger clauses".into());
-        }
-        validate_candidates(episode, turns, evidence, raw)
+        let first = validate_wording(episode, turns, evidence, &retained, &response);
+        let feedback = match &first {
+            Ok(extraction)
+                if extraction.candidates.is_empty() && !extraction.rejected.is_empty() =>
+            {
+                "No candidate passed source grounding. Copy exact contiguous quotes from the referenced source turns and bind any routing spans to exact UTF-8 bytes."
+            }
+            Ok(_) => return first.map_err(WordingError::message),
+            Err(WordingError::Shape) => {
+                "The response did not have the required candidate fields. Use exactly the requested response schema."
+            }
+            Err(WordingError::LedgerMismatch) => {
+                "The candidate count, order, or fixed ledger fields differed. Copy the fixed fields exactly from each synthesis group, in order."
+            }
+            Err(WordingError::InvalidEvidence(_)) => return first.map_err(WordingError::message),
+        };
+        // One repair only. Reuse the accepted ledger and ownership, and never send
+        // the rejected response back or relax grounding to make a retry pass.
+        let prompt = format!("{WORDING_PROMPT}\n\nREPAIR MODE: {feedback}");
+        let repaired = self.complete(&prompt, &input, "insomnia_memory_wording", &schema)?;
+        validate_wording(episode, turns, evidence, &retained, &repaired)
+            .map_err(WordingError::message)
     }
 
     fn complete(
@@ -306,6 +308,52 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         }
         Ok(value)
     }
+}
+
+enum WordingError {
+    Shape,
+    LedgerMismatch,
+    InvalidEvidence(String),
+}
+
+impl WordingError {
+    fn message(self) -> String {
+        match self {
+            Self::Shape => "wording response does not match candidate schema".into(),
+            Self::LedgerMismatch => "wording response differs from retained ledger clauses".into(),
+            Self::InvalidEvidence(reason) => reason,
+        }
+    }
+}
+
+fn validate_wording(
+    episode: &Episode,
+    turns: &[ResolvedTurn],
+    evidence: &[EvidenceTurn],
+    retained: &[Value],
+    response: &Value,
+) -> Result<InsomniaExtraction, WordingError> {
+    let array = response
+        .get("candidates")
+        .and_then(Value::as_array)
+        .ok_or(WordingError::Shape)?;
+    if array.len() > MAX_INSOMNIA_CANDIDATES {
+        return Err(WordingError::Shape);
+    }
+    let raw = array
+        .iter()
+        .map(parse_candidate)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| WordingError::Shape)?;
+    if raw.len() != retained.len()
+        || raw
+            .iter()
+            .zip(retained)
+            .any(|(candidate, group)| !matches_retained_clause(candidate, group))
+    {
+        return Err(WordingError::LedgerMismatch);
+    }
+    validate_candidates(episode, turns, evidence, raw).map_err(WordingError::InvalidEvidence)
 }
 
 fn validate_episode_turns(episode: &Episode, turns: &[ResolvedTurn]) -> Result<(), String> {
@@ -959,7 +1007,11 @@ mod tests {
         let mut changed = wording();
         changed["candidates"][0]["temporal_status"] = json!("future");
         for response in [json!({"candidates": []}), added, changed] {
-            let endpoint = FakeEndpoint(Mutex::new(vec![response, ledger(json!([]))]));
+            let endpoint = FakeEndpoint(Mutex::new(vec![
+                response.clone(),
+                response,
+                ledger(json!([])),
+            ]));
             let extractor = InsomniaModelExtractor::new(endpoint);
             let stage = extractor.start(&episode, &turns).unwrap();
             assert_eq!(
@@ -967,6 +1019,42 @@ mod tests {
                 Err("wording response differs from retained ledger clauses".into())
             );
         }
+    }
+
+    #[test]
+    fn wording_repair_reuses_the_ledger_and_keeps_exact_quote_validation() {
+        let (episode, turns) = source();
+        let mut invalid_quote = wording();
+        invalid_quote["candidates"][0]["source_quote"] = json!("Invented words.");
+        for original in [invalid_quote.clone(), json!({"candidates":[]}), json!({})] {
+            let endpoint = FakeEndpoint(Mutex::new(vec![wording(), original, ledger(json!([]))]));
+            let extractor = InsomniaModelExtractor::new(endpoint);
+            let stage = extractor.start(&episode, &turns).unwrap();
+            let repaired = extractor
+                .finish_without_evidence(&episode, &turns, stage)
+                .unwrap();
+            assert_eq!(
+                repaired.candidates[0].source_quote,
+                "I prefer concise answers."
+            );
+            assert!(repaired.rejected.is_empty());
+            assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+        }
+
+        let endpoint = FakeEndpoint(Mutex::new(vec![
+            wording(), // Must not be consumed: there is at most one repair.
+            invalid_quote.clone(),
+            invalid_quote,
+            ledger(json!([])),
+        ]));
+        let extractor = InsomniaModelExtractor::new(endpoint);
+        let stage = extractor.start(&episode, &turns).unwrap();
+        let rejected = extractor
+            .finish_without_evidence(&episode, &turns, stage)
+            .unwrap();
+        assert!(rejected.candidates.is_empty());
+        assert_eq!(rejected.rejected.len(), 1);
+        assert_eq!(extractor.endpoint.0.lock().unwrap().len(), 1);
     }
 
     #[test]
