@@ -590,7 +590,7 @@ fn large_single_turn_import_publishes_using_admitted_episode_not_supplemental_li
     let claim = writer
         .claim_native_import_episode(&staged.import_id, staged.episodes[0], "worker", 30, 1000)
         .unwrap();
-    assert!(claim.turns[0].content.len() > reliquary_archive::MAX_EVIDENCE_RESULT_BYTES);
+    assert!(claim.turns[0].content.len() > crate::MAX_INGEST_EVIDENCE_BYTES);
     let prepared = two_memories(&claim, rollout, rollback);
     let later = writer
         .claim_native_import_episode(&staged.import_id, staged.episodes[1], "worker", 30, 1000)
