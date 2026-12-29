@@ -1,7 +1,7 @@
 //! Derived component membership for active undirected duplicate links.
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DuplicateMembership {
     roots: BTreeMap<Id, Id>,
     groups: BTreeMap<Id, BTreeSet<Id>>,
