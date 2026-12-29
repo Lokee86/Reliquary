@@ -890,3 +890,178 @@ fn insomnia_workers_acquire_owner_lease_and_block_quiescence_until_stopped() {
     drop(gateway);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn processing_retains_provider_stop_after_parallel_success() {
+    use crate::{InsomniaRunOptions, ProcessingState};
+    use reliquary_application::live_processing::LiveProcessingSelection;
+    use reliquary_switchboard::ProcessingRouteIdentity;
+
+    struct ParallelEndpoint {
+        actor: Arc<Instance>,
+        owner: OwnerId,
+        first: std::sync::Mutex<Option<std::thread::ThreadId>>,
+        block: bool,
+    }
+
+    impl GeneralEndpoint for ParallelEndpoint {
+        fn model(&self) -> &str {
+            "parallel-provider-fixture"
+        }
+
+        fn parallelism(&self) -> Option<usize> {
+            Some(2)
+        }
+
+        fn complete_json(
+            &self,
+            _: &str,
+            _: &str,
+            schema_name: &str,
+            _: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            assert_eq!(schema_name, "insomnia_authority_disposition_ledger");
+            let me = std::thread::current().id();
+            let first = *self.first.lock().unwrap().get_or_insert(me);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            loop {
+                let progress = self.actor.insomnia_progress(self.owner, None).unwrap();
+                if me == first {
+                    if progress.processing == 2 {
+                        return Err(if self.block {
+                            GeneralEndpointError::HttpStatus(403)
+                        } else {
+                            GeneralEndpointError::Failure("synthetic transport failure".into())
+                        });
+                    }
+                } else if progress.retrying > 0 || progress.held > 0 {
+                    // Return success only after the other claim recorded the pause/block.
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "claims did not overlap"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(
+                json!({"turns":{"accepted":[{"disposition":"omit","authority_kind":"none",
+                "category":"none","type":"none","lifecycle":"none","proposition":"",
+                "authority_source_node_id":"","grounding_source_node_id":"",
+                "reason":"No durable statement"}]}, "evidence_requests":[]}),
+            )
+        }
+    }
+
+    for block in [false, true] {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(".test-tmp")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("parallel.rel");
+        let rel_id = [52; 16];
+        drop(RelWriter::create_current_path(&path, rel_id).unwrap());
+        let gateway = Gateway::new();
+        let owner = gateway
+            .mount_writable_reliquary(
+                &path,
+                &GraphAdmission::for_replay(rel_id, [], [], [], [], []),
+                [],
+                [],
+            )
+            .unwrap();
+        let actor = Arc::new(gateway.instance("fixture", [owner], []).unwrap());
+        let mut queue = actor
+            .open_conversation_queue(&root.join("queue"), owner)
+            .unwrap();
+        for (index, conversation) in ["one", "two", "three"].iter().enumerate() {
+            let submission = SubmissionId::new("accepted").unwrap();
+            let id =
+                crate::ConversationSubmissionId::new(*conversation, submission.clone()).unwrap();
+            let revision = queue.conversation_revision(conversation);
+            actor
+                .submit_conversation(&mut queue, *conversation, submission, "Hello.", revision)
+                .unwrap();
+            let revision = queue.conversation_revision(conversation);
+            let timestamp = 10 + i64::try_from(index).unwrap() * 10;
+            actor
+                .finalize_conversation_submission(
+                    &mut queue,
+                    &id,
+                    revision,
+                    FinalizeCapture {
+                        branch_id: "main".into(),
+                        parent_node_id: None,
+                        committed_timestamp_ns: timestamp,
+                        verified_principal_id: "fixture".into(),
+                    },
+                )
+                .unwrap();
+            actor
+                .finalize_conversation_episode(
+                    owner,
+                    conversation,
+                    "accepted",
+                    "accepted",
+                    EpisodeBoundary::Explicit,
+                    timestamp + 1,
+                )
+                .unwrap();
+        }
+        drop(queue);
+
+        let report = gateway
+            .start_processing(
+                Arc::clone(&actor),
+                owner,
+                Some(Arc::new(ParallelEndpoint {
+                    actor: Arc::clone(&actor),
+                    owner,
+                    first: std::sync::Mutex::new(None),
+                    block,
+                })),
+                None,
+                None,
+                None,
+                None,
+                None,
+                ProcessingRouteIdentity {
+                    entity_identity: [0; 32],
+                    import: [0; 32],
+                    live_dream: [0; 32],
+                    perception: [0; 32],
+                    perception_embedding: [0; 32],
+                },
+                None,
+                InsomniaRunOptions {
+                    import_id: None,
+                    destination: None,
+                    max_episodes: 2,
+                    lease_duration_ns: 120_000_000_000,
+                    live_selection: LiveProcessingSelection::Insomnia,
+                    import_target:
+                        reliquary_application::processing_plan::ImportProcessingTarget::Ready,
+                },
+                None,
+                false,
+            )
+            .unwrap()
+            .join()
+            .unwrap();
+
+        assert_eq!((report.insomnia.complete, report.insomnia.pending), (1, 1));
+        if block {
+            assert_eq!(report.state, ProcessingState::Held);
+            assert_eq!(report.insomnia.held, 1);
+        } else {
+            assert_eq!(report.state, ProcessingState::Deferred);
+            assert_eq!(report.insomnia.retrying, 1);
+            let diagnostic = serde_json::to_value(report.retry.unwrap()).unwrap();
+            assert_eq!(diagnostic["code"], "inference_transport");
+            assert!(diagnostic["retry_after_ms"].as_u64().unwrap() >= 1000);
+        }
+        drop(actor);
+        drop(gateway);
+        std::fs::remove_file(path).unwrap();
+    }
+}

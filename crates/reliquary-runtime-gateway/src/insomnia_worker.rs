@@ -265,9 +265,9 @@ fn worker_loop(
                 None,
                 None,
             );
-            if let Ok(processing::ClaimOutcome::ProviderPaused(delay)) = result {
+            if let Ok(processing::ClaimOutcome::ProviderPaused(delay, _)) = result {
                 wait(&control, delay);
-            } else if let Ok(processing::ClaimOutcome::ProviderBlocked) = result {
+            } else if let Ok(processing::ClaimOutcome::ProviderBlocked(_)) = result {
                 control.signal_stop();
             } else if result.is_err() {
                 diagnostics::report_failure(
