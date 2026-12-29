@@ -220,21 +220,27 @@ impl RelWriter {
             return Err(OwnerSessionError::StaleDreamCut);
         }
         if !self.dream_batch_published(publication) {
-            let seeds: Vec<_> = std::iter::once(frontier.source.id.0)
-                .chain(frontier.candidates.iter().map(|c| c.id.0))
-                .collect();
-            let (allowed, _) =
-                self.session
-                    .common
-                    .graph
-                    .duplicate_context_where(&seeds, 128, |edge| {
-                        self.session.relation_source_eligible(edge)
-                    })?;
-            if cut
-                .observed
-                .iter()
-                .any(|observation| !allowed.contains(&observation.id.0))
+            let mut additional: std::collections::BTreeSet<_> =
+                cut.observed.iter().map(|o| o.id.0).collect();
+            additional.remove(&frontier.source.id.0);
+            for candidate in &frontier.candidates {
+                additional.remove(&candidate.id.0);
+            }
+            let graph = &self.session.common.graph;
+            for root in std::iter::once(frontier.source.id)
+                .chain(frontier.candidates.iter().map(|candidate| candidate.id))
             {
+                if additional.is_empty() {
+                    break;
+                }
+                let members = graph.eligible_duplicate_members(root.0, |id| {
+                    !self
+                        .session
+                        .memory_source_removed(reliquary_memory_core::MemoryId(id))
+                });
+                additional.retain(|id| !members.contains(id));
+            }
+            if !additional.is_empty() {
                 return Err(OwnerSessionError::StaleDreamCut);
             }
         }

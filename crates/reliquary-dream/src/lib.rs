@@ -228,19 +228,21 @@ fn is_dream_managed_kind(kind: RelationKind) -> bool {
 
 /// Stable representative preference used when the complete duplicate component is supplied.
 pub fn duplicate_representative(memories: &[MemoryFact]) -> Option<MemoryId> {
-    memories
-        .iter()
-        .filter(|m| !m.archived)
-        .min_by_key(|m| {
-            let state_rank = match m.lifecycle_state.as_str() {
-                "canonical" => 0,
-                "knowledge" => 1,
-                "extracted" => 2,
-                _ => 3,
-            };
-            (state_rank, m.source_time_ns.unwrap_or(i64::MAX), m.id)
-        })
-        .map(|m| m.id)
+    preferred_duplicate(memories.iter().filter(|m| !m.archived)).map(|m| m.id)
+}
+
+fn preferred_duplicate<'a>(
+    memories: impl Iterator<Item = &'a MemoryFact>,
+) -> Option<&'a MemoryFact> {
+    memories.min_by_key(|m| {
+        let state_rank = match m.lifecycle_state.as_str() {
+            "canonical" => 0,
+            "knowledge" => 1,
+            "extracted" => 2,
+            _ => 3,
+        };
+        (state_rank, m.source_time_ns.unwrap_or(i64::MAX), m.id)
+    })
 }
 
 /// Walks only caller-supplied active duplicate relations and returns sorted IDs.

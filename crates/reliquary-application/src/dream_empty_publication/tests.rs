@@ -163,7 +163,8 @@ fn initial_dream_caps_freshness_recipients_in_credit_order() {
     let snapshot = InitialDreamSnapshot {
         roots: [root.id].into(),
         preexisting: [root.id].into(),
-        duplicate_facts: vec![root],
+        duplicate_groups: vec![vec![root]],
+        source_has_duplicate: false,
         duplicate_origin: false,
         source,
         relations,

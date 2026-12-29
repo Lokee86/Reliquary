@@ -12,6 +12,15 @@ impl DuplicateMembership {
         self.roots.get(&id).copied().unwrap_or(id)
     }
 
+    pub(super) fn members(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
+        let group = self.groups.get(&self.root(id));
+        group
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(group.is_none().then_some(id))
+    }
+
     pub(super) fn link(&mut self, source: Id, target: Id) {
         let mut larger = self.root(source);
         let mut smaller = self.root(target);

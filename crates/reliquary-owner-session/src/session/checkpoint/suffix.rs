@@ -255,7 +255,9 @@ fn replay_typed_suffix(
                 capture.has_publication(MemoryId(batch.observed[0].id), batch.publication_id)
             }) {
                 let request = batch.request().map_err(OwnerSessionError::Record)?;
-                super::super::fixed_dream::validate_publication(common, capture.id, &request)?;
+                super::super::fixed_dream::validate_publication(
+                    common, capture.id, &request, None,
+                )?;
             } else if !common
                 .dream_pairs
                 .pending_maintenance()

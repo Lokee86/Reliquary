@@ -13,6 +13,7 @@ impl GraphStore {
         result.outgoing.clear();
         result.incoming.clear();
         result.duplicate_incident.clear();
+        result.duplicate_membership = Default::default();
         for relation in self.history.iter().filter(|r| r.graph_version <= version) {
             result.apply_relation(*relation)?;
         }

@@ -97,20 +97,13 @@ impl EntityOwnerSession<'_> {
         }
     }
 
-    pub(crate) fn dream_duplicate_context(
+    pub(crate) fn management_read(
         &self,
-        seeds: &[MemoryId],
-    ) -> Result<
-        (
-            Vec<reliquary_owner_session::model::MemoryRecord>,
-            Vec<Relation>,
-        ),
-        OwnerSessionError,
-    > {
+    ) -> Result<reliquary_owner_session::ManagementRead<'_>, OwnerSessionError> {
         match self {
-            Self::Rel(s) => s.dream_duplicate_context(seeds),
-            Self::Phy(s) => s.dream_duplicate_context(seeds),
-            Self::MountedPhy(s) => s.dream_duplicate_context(seeds),
+            Self::Rel(s) => Ok(s.management_read()),
+            Self::Phy(s) => Ok(s.management_read()),
+            Self::MountedPhy(s) => s.management_read(),
         }
     }
     pub(crate) fn memory_vector_row(

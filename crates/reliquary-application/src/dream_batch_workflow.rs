@@ -33,8 +33,9 @@ pub fn draft_dream_batch_organization<C: GeneralEndpoint, V: GeneralEndpoint>(
 pub(crate) struct PreparedDreamBatch {
     base: PreparedDreamOrganization,
     source: MemoryId,
-    records: Vec<reliquary_owner_session::model::MemoryRecord>,
-    duplicate_relations: Vec<reliquary_owner_session::model::Relation>,
+    members: BTreeMap<MemoryId, Vec<reliquary_owner_session::model::MemoryRecord>>,
+    groups: BTreeMap<MemoryId, MemoryId>,
+    memory_version: u64,
 }
 
 pub(crate) fn prepare_dream_batch(
@@ -44,18 +45,43 @@ pub(crate) fn prepare_dream_batch(
     candidates: &[MemoryId],
 ) -> Result<PreparedDreamBatch, DreamWorkflowError> {
     let base = prepare_dream_organization(owner, authorized, source, candidates)?;
-    let seeds: Vec<_> = std::iter::once(source)
-        .chain(candidates.iter().copied())
-        .collect();
-    let (records, duplicate_relations) = owner
-        .dream_duplicate_context(&seeds)
-        .map_err(|e| DreamWorkflowError::OwnerRead(e.to_string()))?;
+    let (members, groups) = duplicate_snapshot(owner, source, candidates.iter().copied())?;
     Ok(PreparedDreamBatch {
         base,
         source,
-        records,
-        duplicate_relations,
+        members,
+        groups,
+        memory_version: owner.memory_version(),
     })
+}
+
+type MemberRecords = BTreeMap<MemoryId, Vec<reliquary_owner_session::model::MemoryRecord>>;
+type MemberGroups = BTreeMap<MemoryId, MemoryId>;
+
+fn duplicate_snapshot(
+    owner: &EntityOwnerSession<'_>,
+    source: MemoryId,
+    candidates: impl Iterator<Item = MemoryId>,
+) -> Result<(MemberRecords, MemberGroups), DreamWorkflowError> {
+    let read_error = |e: reliquary_owner_session::OwnerSessionError| {
+        DreamWorkflowError::OwnerRead(e.to_string())
+    };
+    let read = owner.management_read().map_err(read_error)?;
+    let mut members: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    let mut groups = BTreeMap::new();
+    for seed in std::iter::once(source).chain(candidates) {
+        if groups.contains_key(&seed) {
+            continue;
+        }
+        let records = read
+            .dream_duplicate_members(seed)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(read_error)?;
+        let group = records.first().ok_or(DreamWorkflowError::StaleSnapshot)?.id;
+        groups.extend(records.iter().map(|record| (record.id, group)));
+        members.insert(group, records.into_iter().cloned().collect());
+    }
+    Ok((members, groups))
 }
 
 impl PreparedDreamBatch {
@@ -72,8 +98,9 @@ impl PreparedDreamBatch {
         complete_proposal(
             draft,
             self.source,
-            self.records,
-            self.duplicate_relations,
+            self.members,
+            self.groups,
+            self.memory_version,
             true,
         )
     }
@@ -122,15 +149,17 @@ impl PreparedDreamBatch {
         let Self {
             base,
             source,
-            records,
-            duplicate_relations,
+            members,
+            groups,
+            memory_version,
         } = self;
         let draft = base.evaluate_with_recovery(classifier, verifier, policy, recover)?;
         complete_proposal(
             draft,
             source,
-            records,
-            duplicate_relations,
+            members,
+            groups,
+            memory_version,
             reject_conflicting_pairs,
         )
     }
@@ -139,44 +168,11 @@ impl PreparedDreamBatch {
 fn complete_proposal(
     mut draft: DreamOrganizationDraft,
     source: MemoryId,
-    records: Vec<reliquary_owner_session::model::MemoryRecord>,
-    duplicate_relations: Vec<reliquary_owner_session::model::Relation>,
+    members: BTreeMap<MemoryId, Vec<reliquary_owner_session::model::MemoryRecord>>,
+    groups: BTreeMap<MemoryId, MemoryId>,
+    memory_version: u64,
     reject_conflicting_pairs: bool,
 ) -> Result<DreamOrganizationDraft, DreamWorkflowError> {
-    let mut relations: BTreeMap<_, _> = draft
-        .relations
-        .iter()
-        .copied()
-        .map(|r| ((r.source, r.target, r.kind), r))
-        .collect();
-    for r in duplicate_relations {
-        relations.insert((r.source, r.target, r.kind), r);
-    }
-    let mut facts = BTreeMap::new();
-    for r in records {
-        if !draft.observed_memories.iter().any(|o| o.memory_id == r.id) {
-            draft.observed_memories.push(DreamMemoryObservation {
-                memory_id: r.id,
-                revision: r.revision,
-                body_id: r.body_id,
-            });
-        }
-        facts.insert(
-            r.id,
-            MemoryFact {
-                id: r.id,
-                lifecycle_state: r.lifecycle_state,
-                archived: r.archived,
-                superseded_by: r.superseded_by,
-                source_time_ns: r.source_time_ns,
-                authority_kind: r.authority_kind,
-                category: r.category,
-                memory_type: r.memory_type,
-            },
-        );
-    }
-    draft.facts = facts.into_values().collect();
-    draft.relations = relations.into_values().collect();
     let mut blocked = Vec::new();
     draft.accepted_decisions.retain(|d| {
         let kind = match d.relation {
@@ -203,18 +199,76 @@ fn complete_proposal(
         !denied
     });
     draft.skipped.extend(blocked);
-    draft.plan = plan_batch(source, &mut draft, reject_conflicting_pairs)?;
-    draft.batch_ready = true;
+    draft.plan = plan_batch(
+        source,
+        &mut draft,
+        &members,
+        &groups,
+        reject_conflicting_pairs,
+    )?;
+    for intent in &draft.plan.lifecycle_intents {
+        if draft
+            .observed_memories
+            .iter()
+            .any(|o| o.memory_id == intent.memory_id)
+        {
+            continue;
+        }
+        let group = groups
+            .get(&intent.memory_id)
+            .ok_or(DreamWorkflowError::StaleSnapshot)?;
+        let record = members[group]
+            .iter()
+            .find(|r| r.id == intent.memory_id)
+            .ok_or(DreamWorkflowError::StaleSnapshot)?;
+        draft.observed_memories.push(DreamMemoryObservation {
+            memory_id: record.id,
+            revision: record.revision,
+            body_id: record.body_id,
+        });
+    }
+    draft.organization_memory_version = Some(memory_version);
     Ok(draft)
 }
 
 fn plan_batch(
     source: MemoryId,
     draft: &mut DreamOrganizationDraft,
+    members: &BTreeMap<MemoryId, Vec<reliquary_owner_session::model::MemoryRecord>>,
+    groups: &BTreeMap<MemoryId, MemoryId>,
     reject_conflicting_pairs: bool,
 ) -> Result<EvaluationPlan, DreamWorkflowError> {
     let plan = |decisions: &[reliquary_dream::PairDecision]| {
-        plan_organization(source, decisions, &draft.facts, &draft.relations)
+        let merged: std::collections::BTreeSet<_> = std::iter::once(groups[&source])
+            .chain(
+                decisions
+                    .iter()
+                    .filter(|d| d.relation == reliquary_dream::PairRelation::DuplicateOf)
+                    .map(|d| groups[&if d.a == source { d.b } else { d.a }]),
+            )
+            .collect();
+        let facts: Vec<_> = merged
+            .into_iter()
+            .flat_map(|group| &members[&group])
+            .map(|r| MemoryFact {
+                id: r.id,
+                lifecycle_state: r.lifecycle_state.clone(),
+                archived: r.archived,
+                superseded_by: r.superseded_by,
+                source_time_ns: r.source_time_ns,
+                authority_kind: r.authority_kind.clone(),
+                category: r.category.clone(),
+                memory_type: r.memory_type.clone(),
+            })
+            .collect();
+        plan_organization(
+            source,
+            decisions,
+            &draft.facts,
+            &draft.relations,
+            groups,
+            &facts,
+        )
     };
     match plan(&draft.accepted_decisions) {
         Err(DreamOrganizationError::ConflictingLifecycle) if reject_conflicting_pairs => (),
@@ -260,6 +314,47 @@ pub fn commit_dream_batch(
     if writer.owner_id() != authorized {
         return Err(DreamWorkflowError::OwnerMismatch);
     }
+    let published = match &*writer {
+        DreamOwnerWriter::Rel(w) => w.dream_batch_published(publication),
+        DreamOwnerWriter::Phy(w) => w.dream_batch_published(publication),
+    };
+    let view = match &*writer {
+        DreamOwnerWriter::Rel(w) => EntityOwnerSession::Rel(w.read_session()),
+        DreamOwnerWriter::Phy(w) => EntityOwnerSession::MountedPhy(w),
+    };
+    if !published
+        && draft
+            .organization_memory_version
+            .is_some_and(|version| version != view.memory_version())
+    {
+        let mut current = draft.clone();
+        current.observed_memories.truncate(current.facts.len());
+        let source = current
+            .observed_memories
+            .first()
+            .ok_or(DreamWorkflowError::StaleSnapshot)?
+            .memory_id;
+        let (members, groups) = duplicate_snapshot(
+            &view,
+            source,
+            current
+                .facts
+                .iter()
+                .map(|r| r.id)
+                .filter(|id| *id != source),
+        )?;
+        let current = complete_proposal(
+            current,
+            source,
+            members,
+            groups,
+            view.memory_version(),
+            false,
+        )?;
+        if current.plan != draft.plan || current.observed_memories != draft.observed_memories {
+            return Err(DreamWorkflowError::StaleSnapshot);
+        }
+    }
     let cut = prepare_dream_batch_cut(authorized, publication, draft, updated_at_ns)?;
     let result = match writer {
         DreamOwnerWriter::Rel(w) => w.commit_dream_batch(cut),
@@ -280,7 +375,7 @@ pub(crate) fn prepare_dream_batch_cut(
     if !draft.pending.is_empty() {
         return Err(DreamWorkflowError::IncompleteFrontier);
     }
-    if !draft.batch_ready
+    if draft.organization_memory_version.is_none()
         || draft.classifications.len() > 16
         || (draft.classifications.is_empty()
             && draft.skipped.is_empty()

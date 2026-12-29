@@ -96,7 +96,11 @@ pub(super) fn validate_publication(
     common: &CommonState,
     id: [u8; 32],
     cut: &DreamBatchCut,
+    rel: Option<&RelSession>,
 ) -> Result<(), OwnerSessionError> {
+    if cut.observed.len() > 128 || cut.pairs.len() > 16 {
+        return Err(OwnerSessionError::StaleDreamCut);
+    }
     let capture = common
         .dream_pairs
         .fixed
@@ -146,29 +150,41 @@ pub(super) fn validate_publication(
     {
         return Err(OwnerSessionError::StaleDreamCut);
     }
-    let seeds: Vec<_> = cut
+    // Permit older captures that observed the entire component of any
+    // completed pin; new publications observe only changed lifecycle targets.
+    let roots: BTreeSet<_> = std::iter::once(source.0)
+        .chain(capture.pairs.iter().filter_map(|job| {
+            let [a, b] = job.input.ends;
+            (a.id == source
+                && cut.observed.iter().any(|row| row.id == b.id)
+                && matches!(job.result, FixedDreamResult::Complete { .. }))
+            .then_some(b.id.0)
+        }))
+        .collect();
+    let mut additional: BTreeSet<_> = cut
         .observed
         .iter()
-        .filter(|row| {
-            row.id == source
-                || capture.pairs.iter().any(|job| {
-                    let [a, b] = job.input.ends;
-                    a.id == source
-                        && b.id == row.id
-                        && matches!(job.result, FixedDreamResult::Complete { .. })
-                })
-        })
         .map(|row| row.id.0)
+        .filter(|id| !roots.contains(id))
         .collect();
-    if seeds.len() < cut.observed.len() {
-        let (component, _) = common.graph.duplicate_context(&seeds, 128)?;
-        if cut
-            .observed
-            .iter()
-            .any(|row| !component.contains(&row.id.0))
-        {
-            return Err(OwnerSessionError::StaleDreamCut);
+    if rel.is_some_and(|rel| cut.observed.iter().any(|o| rel.memory_source_removed(o.id))) {
+        return Err(OwnerSessionError::StaleDreamCut);
+    }
+    for root in roots {
+        if additional.is_empty() {
+            break;
         }
+        if let Some(rel) = rel {
+            let eligible = common
+                .graph
+                .eligible_duplicate_members(root, |id| !rel.memory_source_removed(MemoryId(id)));
+            additional.retain(|id| !eligible.contains(id));
+        } else {
+            additional.retain(|id| !common.graph.duplicates_connected(root, *id));
+        }
+    }
+    if !additional.is_empty() {
+        return Err(OwnerSessionError::StaleDreamCut);
     }
     Ok(())
 }
@@ -215,7 +231,7 @@ impl RelWriter {
             .as_ref()
             .ok_or(OwnerSessionError::StaleDreamCut)?;
         self.check_fixed_scope(&capture.scope)?;
-        validate_publication(&self.session.common, id, &cut)?;
+        validate_publication(&self.session.common, id, &cut, Some(&self.session))?;
         self.commit_dream_batch_after_fence(cut)
     }
 
@@ -304,7 +320,7 @@ impl PhyWriter {
         id: [u8; 32],
         cut: DreamBatchCut,
     ) -> Result<bool, OwnerSessionError> {
-        validate_publication(&self.common, id, &cut)?;
+        validate_publication(&self.common, id, &cut, None)?;
         self.commit_dream_batch(cut)
     }
 

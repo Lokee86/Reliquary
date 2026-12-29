@@ -266,7 +266,12 @@ fn replay_batch(
         .filter(|capture| capture.has_publication(observed.id, record.publication_id))
     {
         let request = record.request().map_err(OwnerSessionError::Record)?;
-        super::super::fixed_dream::validate_publication(&session.common, capture.id, &request)?;
+        super::super::fixed_dream::validate_publication(
+            &session.common,
+            capture.id,
+            &request,
+            Some(session),
+        )?;
         if request
             .observed
             .iter()

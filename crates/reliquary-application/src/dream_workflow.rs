@@ -102,7 +102,7 @@ pub struct DreamOrganizationDraft {
     pub(crate) accepted_decisions: Vec<PairDecision>,
     pub(crate) pending: Vec<(MemoryId, MemoryId)>,
     pub(crate) skipped: Vec<MemoryId>,
-    pub(crate) batch_ready: bool,
+    pub(crate) organization_memory_version: Option<u64>,
     pub(crate) facts: Vec<MemoryFact>,
     pub(crate) relations: Vec<Relation>,
 }
@@ -205,7 +205,7 @@ impl PreparedDreamOrganization {
             accepted_decisions,
             pending: Vec::new(),
             skipped,
-            batch_ready: false,
+            organization_memory_version: None,
             facts: self.facts,
             relations: self.existing_relations.into_values().collect(),
         }
@@ -468,7 +468,7 @@ impl PreparedDreamOrganization {
             accepted_decisions,
             pending,
             skipped,
-            batch_ready: false,
+            organization_memory_version: None,
             facts,
             relations,
         })
