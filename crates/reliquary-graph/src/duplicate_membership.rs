@@ -1,7 +1,7 @@
 //! Derived component membership for active undirected duplicate links.
 use super::*;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DuplicateMembership {
     roots: BTreeMap<Id, Id>,
     groups: BTreeMap<Id, BTreeSet<Id>>,
@@ -10,6 +10,15 @@ pub(super) struct DuplicateMembership {
 impl DuplicateMembership {
     pub(super) fn root(&self, id: Id) -> Id {
         self.roots.get(&id).copied().unwrap_or(id)
+    }
+
+    pub(super) fn members(&self, id: Id) -> impl Iterator<Item = Id> + '_ {
+        let group = self.groups.get(&self.root(id));
+        group
+            .into_iter()
+            .flatten()
+            .copied()
+            .chain(group.is_none().then_some(id))
     }
 
     pub(super) fn link(&mut self, source: Id, target: Id) {

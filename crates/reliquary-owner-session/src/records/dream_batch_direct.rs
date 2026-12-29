@@ -4,10 +4,7 @@ use reliquary_graph::{GraphAdmission, GraphError, GraphStore, NodeRef};
 
 fn pair_exists(graph: &GraphStore, pair: &Pair, kind: RelationKind) -> Result<bool, GraphError> {
     if kind == RelationKind::DuplicateOf {
-        return Ok(graph
-            .duplicate_context(&[pair.source], 128)?
-            .0
-            .contains(&pair.candidate));
+        return Ok(graph.duplicates_connected(pair.source, pair.candidate));
     }
     Ok(
         [(pair.source, pair.candidate), (pair.candidate, pair.source)]

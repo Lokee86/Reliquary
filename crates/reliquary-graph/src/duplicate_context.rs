@@ -4,6 +4,22 @@ use super::*;
 use crate::duplicate_membership::{DuplicateMembership, duplicate_endpoints, duplicate_neighbor};
 
 impl GraphStore {
+    /// Keys are local to this Graph cut. Equality means active connectivity.
+    pub fn duplicate_group(&self, memory: Id) -> Id {
+        self.duplicate_membership.root(memory)
+    }
+
+    /// Includes a singleton seed even when it has no duplicate links.
+    pub fn duplicate_members(&self, memory: Id) -> impl Iterator<Item = Id> + '_ {
+        self.duplicate_membership.members(memory)
+    }
+
+    pub fn duplicates_connected(&self, a: Id, b: Id) -> bool {
+        self.duplicate_group(a) == self.duplicate_group(b)
+    }
+
+    /// Returns the union of the bounded active components touching the seeds.
+    /// Each connected component has its own Memory and edge limits.
     pub fn duplicate_context(
         &self,
         seeds: &[[u8; 32]],
@@ -26,6 +42,37 @@ impl GraphStore {
                 .map(|key| (*key, &self.states[key]))
                 .filter(|(_, relation)| eligible(relation))
         })
+    }
+
+    /// When source removals invalidate indexed edges, walk just the affected
+    /// component; no full graph scan or persisted receipt depends on its size.
+    pub fn eligible_duplicate_members(
+        &self,
+        seed: Id,
+        eligible: impl Fn(Id) -> bool,
+    ) -> BTreeSet<Id> {
+        if !eligible(seed) {
+            return BTreeSet::new();
+        }
+        if self.duplicate_members(seed).all(&eligible) {
+            return self.duplicate_members(seed).collect();
+        }
+        let mut seen = BTreeSet::from([seed]);
+        let mut queue = vec![seed];
+        while let Some(id) = queue.pop() {
+            for key in self
+                .duplicate_incident
+                .get(&NodeRef::Memory(id))
+                .into_iter()
+                .flatten()
+            {
+                let next = duplicate_neighbor(*key, id);
+                if eligible(next) && seen.insert(next) {
+                    queue.push(next);
+                }
+            }
+        }
+        seen
     }
 
     pub fn duplicate_history(&self) -> DuplicateHistory<'_> {

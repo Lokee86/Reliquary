@@ -271,6 +271,7 @@ pub struct GraphStore {
     outgoing: BTreeMap<NodeRef, BTreeSet<Key>>,
     incoming: BTreeMap<NodeRef, BTreeSet<Key>>,
     duplicate_incident: BTreeMap<NodeRef, BTreeSet<Key>>,
+    duplicate_membership: duplicate_membership::DuplicateMembership,
 }
 
 impl GraphStore {
@@ -285,6 +286,7 @@ impl GraphStore {
             outgoing: BTreeMap::new(),
             incoming: BTreeMap::new(),
             duplicate_incident: BTreeMap::new(),
+            duplicate_membership: Default::default(),
         }
     }
 
@@ -634,6 +636,17 @@ impl GraphStore {
         let key = Key::for_relation(&relation);
         if let Some(previous) = self.states.get(&key).copied() {
             self.remove_index(key, previous);
+            if previous.active && !relation.active && relation.kind == RelationKind::DuplicateOf {
+                let (a, b) = duplicate_membership::duplicate_endpoints(key);
+                let incident = &self.duplicate_incident;
+                self.duplicate_membership.unlink(a, b, |member| {
+                    incident
+                        .get(&NodeRef::Memory(member))
+                        .into_iter()
+                        .flatten()
+                        .map(move |key| duplicate_membership::duplicate_neighbor(*key, member))
+                });
+            }
         }
         self.states.insert(key, relation);
         self.index_active_relation(key, &relation);
@@ -644,6 +657,8 @@ impl GraphStore {
     fn index_active_relation(&mut self, key: Key, relation: &Relation) {
         if relation.active {
             if relation.kind == RelationKind::DuplicateOf {
+                let (a, b) = duplicate_membership::duplicate_endpoints(key);
+                self.duplicate_membership.link(a, b);
                 self.duplicate_incident
                     .entry(relation.source)
                     .or_default()
@@ -1270,6 +1285,12 @@ mod tests {
         let mut history = graph.duplicate_history();
         for version in [0, 1, 2, 2, 3, 4, 5, 1, 5] {
             let snapshot = graph.snapshot_at(version).unwrap();
+            for member in [a, b, c, d] {
+                assert_eq!(
+                    snapshot.duplicate_members(member).collect::<BTreeSet<_>>(),
+                    snapshot.duplicate_context(&[member], 4).unwrap().0,
+                );
+            }
             for seeds in [&[a][..], &[c, a], &[]] {
                 let (reachable, edges) = snapshot.duplicate_context(seeds, 4).unwrap();
                 assert_eq!(
@@ -1328,6 +1349,12 @@ mod tests {
             Err(GraphError::InvalidClosure("duplicate component limit"))
         ));
         assert!(history.covers_at(129, [first], [last]).unwrap());
+        assert!(graph.duplicates_connected(first, last));
+        assert!(!graph.duplicates_connected(first, outside));
+        assert_eq!(graph.duplicate_members(first).count(), 130);
+        let eligible = graph.eligible_duplicate_members(first, |id| id != members[64]);
+        assert_eq!(eligible.len(), 64);
+        assert!(!eligible.contains(&last));
         assert!(!history.covers_at(129, [first], [last, outside]).unwrap());
         assert!(!history.covers_at(128, [first], [last]).unwrap());
     }

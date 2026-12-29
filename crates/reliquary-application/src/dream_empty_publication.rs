@@ -84,21 +84,10 @@ pub(crate) fn prepare_initial_dream_settlement(
         category: snapshot.source.category.clone(),
         memory_type: snapshot.source.memory_type.clone(),
     };
-    let current: std::collections::BTreeMap<_, _> = snapshot
-        .relations
-        .iter()
-        .map(|r| ((r.source, r.target, r.kind), *r))
-        .collect();
-    let duplicate = current.values().any(|r| {
-        r.active
-            && r.kind == reliquary_owner_session::model::RelationKind::DuplicateOf
-            && [r.source, r.target]
-                .contains(&reliquary_owner_session::model::NodeRef::Memory(fact.id.0))
-    });
     let lifecycle = if snapshot.settled {
         Vec::new()
     } else {
-        reliquary_dream::plan_lifecycle(&fact, &[], duplicate, &[], false)
+        reliquary_dream::plan_lifecycle(&fact, &[], snapshot.source_has_duplicate, &[], false)
     };
     if lifecycle.iter().any(|intent| {
         intent.memory_id != fact.id
@@ -110,29 +99,21 @@ pub(crate) fn prepare_initial_dream_settlement(
     }
     let promote =
         !lifecycle.is_empty() || (snapshot.settled && fact.lifecycle_state == "extracted");
-    let facts: Vec<_> = snapshot
-        .duplicate_facts
-        .iter()
-        .map(|r| reliquary_dream::MemoryFact {
-            id: r.id,
-            lifecycle_state: r.lifecycle_state.clone(),
-            archived: r.archived,
-            superseded_by: r.superseded_by,
-            source_time_ns: r.source_time_ns,
-            authority_kind: r.authority_kind.clone(),
-            category: r.category.clone(),
-            memory_type: r.memory_type.clone(),
-        })
-        .collect();
-    let graph: Vec<_> = current.values().copied().collect();
     let mut credit_roots = std::collections::BTreeSet::new();
     if !snapshot.source.archived || snapshot.duplicate_origin {
-        for root in &snapshot.roots {
-            let component = reliquary_dream::duplicate_component(*root, &graph);
-            let members: Vec<_> = facts
+        for group in &snapshot.duplicate_groups {
+            let members: Vec<_> = group
                 .iter()
-                .filter(|f| component.contains(&f.id))
-                .cloned()
+                .map(|r| reliquary_dream::MemoryFact {
+                    id: r.id,
+                    lifecycle_state: r.lifecycle_state.clone(),
+                    archived: r.archived,
+                    superseded_by: r.superseded_by,
+                    source_time_ns: r.source_time_ns,
+                    authority_kind: r.authority_kind.clone(),
+                    category: r.category.clone(),
+                    memory_type: r.memory_type.clone(),
+                })
                 .collect();
             if let Some(id) = reliquary_dream::duplicate_representative(&members) {
                 if id != fact.id
@@ -151,7 +132,7 @@ pub(crate) fn prepare_initial_dream_settlement(
         };
         use reliquary_owner_session::model::NodeRef;
         let mut adjacency = MemoryAdjacency::new();
-        for relation in current.values().filter(|r| r.active) {
+        for relation in &snapshot.relations {
             if let (NodeRef::Memory(a), NodeRef::Memory(b)) = (relation.source, relation.target) {
                 adjacency
                     .entry(reliquary_owner_session::MemoryId(a))

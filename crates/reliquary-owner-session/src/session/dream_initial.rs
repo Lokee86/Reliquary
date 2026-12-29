@@ -11,7 +11,8 @@ pub const MAX_INITIAL_DREAM_FRESHNESS_RECIPIENTS: usize = 64;
 pub struct InitialDreamSnapshot {
     pub roots: BTreeSet<MemoryId>,
     pub preexisting: BTreeSet<MemoryId>,
-    pub duplicate_facts: Vec<reliquary_memory_core::MemoryRecord>,
+    pub duplicate_groups: Vec<Vec<reliquary_memory_core::MemoryRecord>>,
+    pub source_has_duplicate: bool,
     pub duplicate_origin: bool,
     pub source: reliquary_memory_core::MemoryRecord,
     pub relations: Vec<Relation>,
@@ -137,29 +138,46 @@ fn snapshot(
         .admission(pass)
         .ok_or(OwnerSessionError::StaleDreamCut)?
         .copy_preexisting_ids();
-    let seeds: Vec<_> = std::iter::once(source_id.0)
-        .chain(roots.iter().map(|id| id.0))
-        .collect();
-    let (ids, _) = common.graph.duplicate_context(&seeds, 128)?;
-    let duplicate_facts = ids
+    let groups: BTreeSet<_> = freshness
         .into_iter()
-        .filter_map(|id| {
+        .flat_map(|_| &roots)
+        .map(|root| common.graph.duplicate_group(root.0))
+        .collect();
+    let duplicate_groups = groups
+        .into_iter()
+        .map(|group| {
             common
-                .memories
-                .record_at_cut(MemoryId(id), common.memories.memory_version())
-                .cloned()
+                .graph
+                .duplicate_members(group)
+                .filter_map(|id| {
+                    common
+                        .memories
+                        .record_at_cut(MemoryId(id), memory_cut)
+                        .cloned()
+                })
+                .collect()
         })
         .collect();
+    let source_has_duplicate = common
+        .graph
+        .duplicate_members(source_id.0)
+        .any(|id| id != source_id.0);
     let duplicate_origin = common
         .dream_pairs
         .duplicate_origin(source_id, begin.graph_version_before);
+    let collect_relations = freshness.is_some() && !roots.is_empty();
     Ok(InitialDreamSnapshot {
         roots,
         preexisting,
-        duplicate_facts,
+        duplicate_groups,
+        source_has_duplicate,
         duplicate_origin,
         source,
-        relations: common.graph.history().copied().collect(),
+        relations: if collect_relations {
+            common.graph.active_relations().copied().collect()
+        } else {
+            Vec::new()
+        },
         community: common
             .communities
             .current()
@@ -206,10 +224,14 @@ fn validate_credit(
     {
         return Err(OwnerSessionError::StaleDreamCut);
     }
-    let (reachable, _) = common
-        .graph
-        .duplicate_context(&roots.iter().map(|id| id.0).collect::<Vec<_>>(), 128)?;
-    if credits.iter().any(|id| !reachable.contains(&id.0)) {
+    let groups: BTreeSet<_> = roots
+        .iter()
+        .map(|id| common.graph.duplicate_group(id.0))
+        .collect();
+    if credits
+        .iter()
+        .any(|id| !groups.contains(&common.graph.duplicate_group(id.0)))
+    {
         return Err(OwnerSessionError::StaleDreamCut);
     }
     if common.memories.current(begin.source_id)?.record.archived

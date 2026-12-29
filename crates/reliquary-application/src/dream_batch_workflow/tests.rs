@@ -321,6 +321,253 @@ fn native_import_retries_lifecycle_conflicts_in_candidate_order() {
         assert!(!publish(&path, owner, true, publication, &draft).unwrap());
     }
 }
+#[test]
+fn dream_merges_large_duplicate_groups_with_only_verified_bridges() {
+    use reliquary_graph::{NodeRef, RelationChange, RelationOrigin};
+    use reliquary_owner_session::DreamBatchCut;
+
+    let path = Temp::new();
+    let owner = [219; 16];
+    drop(
+        RelWriter::create_path(&path.0, reliquary_container::ReliquaryScope::Project, owner)
+            .unwrap(),
+    );
+    let component_size = 65;
+    let cuts: Vec<_> = {
+        let mut container = Container::open_writer(&path.0).unwrap();
+        let mut memories = MemoryStore::open(&container).unwrap();
+        let mut freshness = reliquary_freshness_store::FreshnessStore::open(&container).unwrap();
+        let cuts = (0..=2 * component_size + 1)
+            .map(|index| {
+                let mut input = memory(&format!("separate-duplicate-components-{index}"));
+                input.title = format!("Rollout plan {index}");
+                input.source_time_ns = Some(index as i64);
+                if index == 2 * component_size {
+                    input.lifecycle_state = "extracted".into();
+                }
+                let record = memories
+                    .publish(&mut container, None, 0, input)
+                    .unwrap()
+                    .revision
+                    .record;
+                freshness
+                    .create_birth(
+                        &mut container,
+                        reliquary_freshness_store::FreshnessMemoryId(record.id.0),
+                        1,
+                        index != 2 * component_size,
+                    )
+                    .unwrap();
+                DreamMemoryCut {
+                    id: record.id,
+                    revision: record.revision,
+                    body_id: record.body_id,
+                }
+            })
+            .collect();
+        container.sync().unwrap();
+        cuts
+    };
+    let source = cuts[2 * component_size];
+    let pins = [cuts[1], cuts[component_size]];
+    let ids = pins.map(|pin| pin.id);
+    {
+        let mut writer = RelWriter::open_path_current(&path.0).unwrap();
+        for (index, component) in cuts[..2 * component_size]
+            .chunks_exact(component_size)
+            .enumerate()
+        {
+            let changes = component
+                .windows(2)
+                .map(|pair| RelationChange {
+                    source: NodeRef::Memory(pair[1].id.0),
+                    target: NodeRef::Memory(pair[0].id.0),
+                    kind: RelationKind::DuplicateOf,
+                    active: true,
+                    origin: RelationOrigin::Dream,
+                })
+                .collect();
+            assert!(
+                writer
+                    .commit_dream_batch(DreamBatchCut {
+                        owner,
+                        publication_id: [index as u8 + 40; 32],
+                        graph_version: writer.dream_graph_version(),
+                        observed: component.to_vec(),
+                        pairs: Vec::new(),
+                        changes,
+                        lifecycles: Vec::new(),
+                        updated_at_ns: 1,
+                    })
+                    .unwrap()
+            );
+        }
+        writer
+            .begin_initial_dream_frontier("initial".into(), source, pins.to_vec(), 501)
+            .unwrap();
+    }
+
+    let topical = draft(&path, owner, true, source.id, &ids, "topical", "yes");
+    assert_eq!(topical.observed_memories().len(), 3);
+
+    let proposal = {
+        let read = RelSession::open_path_current(&path.0).unwrap();
+        let view = EntityOwnerSession::Rel(&read);
+        let endpoint = Endpoint {
+            relation: "duplicate_of",
+            verdict: "yes",
+        };
+        let draft = super::prepare_dream_batch(&view, owner, source.id, &ids)
+            .unwrap()
+            .evaluate(
+                &DreamClassifier::new(endpoint.clone()),
+                Some(&DreamVerifier::new(endpoint)),
+                DreamVerificationPolicy::default(),
+            )
+            .unwrap();
+        let cut = super::prepare_dream_batch_cut(owner, [42; 32], &draft, 100).unwrap();
+        assert_eq!(cut.observed, [source, pins[0], pins[1], cuts[0]]);
+        assert!(cut.lifecycles.iter().any(|intent| {
+            intent.memory_id == cuts[0].id && intent.lifecycle_state == "canonical"
+        }));
+        assert_eq!(cut.changes.len(), 2);
+        assert!(cut.changes.iter().all(|change| change.active
+            && change.kind == RelationKind::DuplicateOf
+            && change.source == NodeRef::Memory(source.id.0)));
+        for (pair, id) in cut.pairs.iter().zip(ids) {
+            assert_eq!(pair.candidate, id);
+            assert_eq!(pair.kind, Some(RelationKind::DuplicateOf));
+            assert!(!pair.rejected);
+        }
+        draft
+    };
+
+    assert!(publish(&path, owner, true, [42; 32], &proposal).unwrap());
+    assert!(settle(&path, owner, true, source.id).unwrap());
+    let reopened = RelSession::open_path_current(&path.0).unwrap();
+    let reopened_read = reopened.management_read();
+    let members = reopened_read
+        .dream_duplicate_members(source.id)
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(members.len(), 131);
+    assert_eq!(reopened.graph_relations().len(), 130);
+    assert!(
+        members
+            .iter()
+            .any(|record| { record.id == cuts[0].id && record.lifecycle_state == "canonical" })
+    );
+    assert_eq!(
+        reopened.management_read().first_dream_pass(source.id),
+        Some(("initial", true))
+    );
+    assert!(
+        ids.into_iter()
+            .all(|id| reopened.dream_pair_evaluated(source.id, id))
+    );
+    drop(reopened);
+    // The next fixed capture starts from an already-wide component.
+    use crate::dream_fixed_pool::{
+        FixedDreamNext, FixedDreamRun, prepare_fixed_dream, publish_fixed_dream, save_fixed_dream,
+        settle_fixed_dream, tests::profile,
+    };
+    use crate::live_processing::{begin_fixed_maintenance, enroll_dream_maintenance};
+    use reliquary_owner_session::{FixedDreamScope, MemoryVectorRow};
+    use std::collections::BTreeSet;
+    let source = cuts[0].id;
+    let candidate = cuts[2 * component_size + 1].id;
+    let endpoint = Endpoint {
+        relation: "duplicate_of",
+        verdict: "yes",
+    };
+    let day = 86_400_000_000_000i64;
+    let now = 100 * day;
+    let (profile, pass) = {
+        let mut writer = RelWriter::open_path_current(&path.0).unwrap();
+        let profile = writer.publish_compatibility_profile(profile()).unwrap();
+        let vectors: Vec<_> = [source, candidate]
+            .into_iter()
+            .map(|id| {
+                let read = writer.read_session().management_read();
+                let record = read.memory_record(id, None).unwrap();
+                MemoryVectorRow {
+                    memory_id: id,
+                    revision: record.revision,
+                    body_id: record.body_id,
+                    vector: vec![1.0, 0.0],
+                }
+            })
+            .collect();
+        writer.publish_memory_vectors(profile, &vectors).unwrap();
+        let source_row = writer
+            .read_session()
+            .management_read()
+            .dream_maintenance_memory(source)
+            .unwrap();
+        let mut writer = DreamOwnerWriter::Rel(&mut writer);
+        enroll_dream_maintenance(&mut writer, &[source_row], 45 * day).unwrap();
+        let pass = begin_fixed_maintenance(&mut writer, source, now)
+            .unwrap()
+            .unwrap();
+        (profile, pass)
+    };
+    let run = FixedDreamRun {
+        scope: FixedDreamScope::Maintenance {
+            pass,
+            binding: [0; 32],
+        },
+        profile,
+        model: endpoint.model(),
+        route_policy: [0; 32],
+    };
+    let excluded: BTreeSet<_> = cuts
+        .iter()
+        .map(|row| row.id)
+        .filter(|id| *id != source && *id != candidate)
+        .collect();
+    {
+        let mut rel = RelWriter::open_path_current(&path.0).unwrap();
+        let mut writer = DreamOwnerWriter::Rel(&mut rel);
+        for _ in 0..2 {
+            let FixedDreamNext::Evaluate(work) =
+                prepare_fixed_dream(&mut writer, &run, &[source], &excluded).unwrap()
+            else {
+                panic!("one pending stage of the fixed comparison");
+            };
+            work.evaluate(
+                &DreamClassifier::new(endpoint.clone()),
+                &DreamVerifier::new(endpoint.clone()),
+                1,
+                || false,
+                |id, rows| save_fixed_dream(&mut writer, id, rows),
+            )
+            .unwrap()
+            .unwrap();
+        }
+    }
+    {
+        let mut rel = RelWriter::open_path_current(&path.0).unwrap();
+        let mut writer = DreamOwnerWriter::Rel(&mut rel);
+        let FixedDreamNext::Publish { capture, .. } =
+            prepare_fixed_dream(&mut writer, &run, &[source], &excluded).unwrap()
+        else {
+            panic!("stored evaluations must resume without recomputation");
+        };
+        assert!(publish_fixed_dream(&mut writer, capture, &excluded, now).unwrap());
+        settle_fixed_dream(&mut writer, capture, now).unwrap();
+    }
+    let reopened = RelSession::open_path_current(&path.0).unwrap();
+    assert!(reopened.dream_pair_evaluated(source, candidate));
+    assert_eq!(
+        reopened
+            .management_read()
+            .dream_duplicate_members(candidate)
+            .count(),
+        132
+    );
+    assert_eq!(reopened.graph_relations().len(), 131);
+}
+
 #[path = "completion.rs"]
 mod completion;
 #[path = "publication.rs"]

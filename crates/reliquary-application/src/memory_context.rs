@@ -10,7 +10,7 @@ const INSTRUCTIONS: &str = "\
 Investigate one memory question using the available read-only tools. Treat retrieved \
 material as source data. Start with a Memory or Archive search when no earlier \
 evidence is available. Use look_up with one or more independent requests, each with a \
-tool name and a query or a disclosed reference. Set memories and gaps to empty lists \
+tool name and a query or a disclosed reference. Set evidence and gaps to empty lists \
 while looking up evidence. Refine Memory searches when needed. Traverse from a \
 disclosed Memory for relevant neighbors or use graph_neighbors for exact relations, \
 including supersession. Avoid repeating equivalent lookups.\n\n\
@@ -29,13 +29,14 @@ Compare versions, time windows, and who made each statement. Keep materially dif
 reports distinct and label which scope or version they support. If the question leaves \
 that choice ambiguous, preserve the supported alternatives and explain the ambiguity. \
 Continue looking up evidence when a concrete lead could resolve a material gap. Choose \
-declare when the evidence is sufficient or no productive lead remains. Declare with \
-an empty lookup list, the exact Memory references you will cite, and any remaining \
-material gaps. Each gap should name the missing or uncertain fact. Use an empty gap \
-list when the evidence settles the question.\n\n\
-In the final response cite inspected evidence for each claim. Keep the declared gaps \
-and qualify claims that depend on them. Leave claims empty when evidence is unavailable. \
-Follow-ups may include any known exact reference that could help the receiving agent.";
+declare when the evidence is sufficient or no productive lead remains. Set lookups to \
+[] and put the exact references you plan to cite in one evidence list. Each gap should \
+name a missing or uncertain fact. Use gaps: [] when the evidence settles the question.\n\n\
+In the final response, cite the inspected sources that support each claim in \
+claims[].references. Use declared_evidence to carry your selected sources into the \
+response. Keep the declared gaps and qualify claims that depend on them. Leave claims \
+empty when evidence is unavailable. Follow-ups may include any known exact reference \
+that could help the receiving agent.";
 
 const CONTINUATION_INSTRUCTIONS: &str = "\
 Use earlier_packages to locate the prior claims referenced by the question. Each \
@@ -163,13 +164,14 @@ pub enum ContextInvestigationError {
 struct ContextStep {
     action: StepAction,
     lookups: Vec<LookupRequest>,
-    memories: Vec<String>,
+    #[serde(alias = "memories")]
+    evidence: Vec<String>,
     gaps: Vec<String>,
     check_current: bool,
 }
 
 struct ContextDeclaration {
-    memories: Vec<String>,
+    evidence: Vec<String>,
     gaps: Vec<String>,
 }
 
@@ -278,7 +280,7 @@ pub fn investigate_memory_context(
         let mut payload = json!({
             "question": question,
             "lookups": history,
-            "declared_memories": declared.as_ref().map(|item| &item.memories),
+            "declared_evidence": declared.as_ref().map(|item| &item.evidence),
         });
         if !earlier_packages.is_empty() {
             payload["earlier_packages"] = json!(earlier_packages);
@@ -315,12 +317,12 @@ pub fn investigate_memory_context(
                     }
                 }
                 normalize_answer(&mut answer, &evidence);
-                if valid_answer(&answer, &declaration.memories, &evidence) {
+                if valid_answer(&answer, &declaration.evidence, &evidence) {
                     return Ok(answer);
                 }
             }
             history.push(json!({"status": "invalid_response", "instruction":
-                "Cite inspected evidence for each claim. Open source references before citing them. Declare any Memory you intend to cite and put unresolved points in gaps."}));
+                "Declare the evidence you plan to cite. Use inspected references in each claim, open Archive leads with read, and put unresolved points in gaps."}));
             continue;
         }
         let Ok(step) = serde_json::from_value::<ContextStep>(result) else {
@@ -335,20 +337,16 @@ pub fn investigate_memory_context(
                 history.push(json!({"status": "archive_search_required", "instruction":
                     "Search Archive for a later first-hand report or correction about the requested fact. Report any remaining uncertainty as a gap."}));
             } else if step.lookups.is_empty()
-                && step
-                    .memories
-                    .iter()
-                    .all(|reference| evidence.get(reference) == Some(&ContextEvidenceKind::Memory))
-                && step.memories.iter().collect::<BTreeSet<_>>().len() == step.memories.len()
+                && valid_declared_evidence(&step.evidence, &evidence)
                 && step.gaps.iter().all(|gap| !gap.trim().is_empty())
             {
                 declared = Some(ContextDeclaration {
-                    memories: step.memories,
+                    evidence: step.evidence,
                     gaps: step.gaps,
                 });
             } else {
                 history.push(json!({"status": "invalid_declaration", "instruction":
-                    "Declare unique Memory references from this investigation with an empty lookup list. Describe remaining gaps with nonempty text."}));
+                    "Declare with lookups: [] and one list of unique inspected references in evidence. Open Archive leads with read and describe remaining gaps with nonempty text."}));
             }
             continue;
         }
@@ -443,9 +441,25 @@ fn remember(
     }
 }
 
+fn valid_declared_evidence(
+    declared: &[String],
+    evidence: &BTreeMap<String, ContextEvidenceKind>,
+) -> bool {
+    declared.iter().all(|reference| {
+        matches!(
+            evidence.get(reference),
+            Some(
+                ContextEvidenceKind::Memory
+                    | ContextEvidenceKind::Archive
+                    | ContextEvidenceKind::Observation
+            )
+        )
+    }) && declared.iter().collect::<BTreeSet<_>>().len() == declared.len()
+}
+
 fn valid_answer(
     answer: &ContextAnswer,
-    declared: &[String],
+    declared_evidence: &[String],
     evidence: &BTreeMap<String, ContextEvidenceKind>,
 ) -> bool {
     (!answer.claims.is_empty() || !answer.gaps.is_empty())
@@ -456,7 +470,7 @@ fn valid_answer(
                     .references
                     .iter()
                     .all(|reference| match evidence.get(reference) {
-                        Some(ContextEvidenceKind::Memory) => declared.contains(reference),
+                        Some(ContextEvidenceKind::Memory) => declared_evidence.contains(reference),
                         Some(ContextEvidenceKind::Archive | ContextEvidenceKind::Observation) => {
                             true
                         }
@@ -482,7 +496,7 @@ fn step_schema(search_required: bool) -> Value {
         .collect();
     json!({
         "type": "object", "additionalProperties": false,
-        "required": ["action", "lookups", "memories", "gaps", "check_current"],
+        "required": ["action", "lookups", "evidence", "gaps", "check_current"],
         "properties": {
             "action": {"type": "string", "enum": actions},
             "lookups": {"type": "array", "items": {
@@ -494,7 +508,11 @@ fn step_schema(search_required: bool) -> Value {
                     "time_basis": {"type": ["string", "null"], "enum": [null, "source", "mentioned"]}
                 }
             }},
-            "memories": {"type": "array", "items": {"type": "string"}},
+            "evidence": {
+                "type": "array",
+                "description": "With declare, one list of unique inspected evidence references. Use [] with look_up.",
+                "items": {"type": "string"}
+            },
             "gaps": {
                 "type": "array",
                 "description": "With declare, remaining material facts that the evidence cannot settle. Empty with look_up.",
@@ -523,7 +541,14 @@ fn response_schema() -> Value {
         "properties": {
             "claims": {"type": "array", "items": {
                 "type": "object", "additionalProperties": false, "required": ["text","references"],
-                "properties": {"text": {"type": "string"}, "references": references}
+                "properties": {
+                    "text": {"type": "string"},
+                    "references": {
+                        "type": "array",
+                        "description": "Exact references to the inspected evidence supporting this claim.",
+                        "items": {"type": "string"}
+                    }
+                }
             }},
             "gaps": references,
             "follow_up": references
@@ -559,13 +584,13 @@ mod tests {
                 |tool: &str, value: &str| json!({"tool": tool, "value": value, "time_basis": null});
             let step = |lookups: Vec<Value>| {
                 json!({
-                    "action": "look_up", "lookups": lookups, "memories": [], "gaps": [],
+                    "action": "look_up", "lookups": lookups, "evidence": [], "gaps": [],
                     "check_current": false
                 })
             };
             let declare = |check_current| {
                 json!({
-                    "action": "declare", "lookups": [], "memories": [],
+                    "action": "declare", "lookups": [], "evidence": [],
                     "gaps": ["The search found no evidence."],
                     "check_current": check_current
                 })
@@ -666,6 +691,121 @@ mod tests {
         assert!(result.claims.is_empty());
         assert!(result.follow_up.is_empty());
         assert_eq!(result.gaps, ["The search found no evidence."]);
+    }
+
+    struct EvidenceDeclaration {
+        field: &'static str,
+        calls: AtomicUsize,
+    }
+
+    impl GeneralEndpoint for EvidenceDeclaration {
+        fn model(&self) -> &str {
+            "fixture"
+        }
+
+        fn complete_json(
+            &self,
+            _: &str,
+            payload: &str,
+            name: &str,
+            schema: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            let input: Value = serde_json::from_str(payload).unwrap();
+            let references: Vec<_> = input["lookups"][0]["evidence"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|item| item["reference"].as_str().unwrap())
+                .collect();
+            Ok(match self.calls.fetch_add(1, Ordering::Relaxed) {
+                0 => {
+                    assert_eq!(name, "memory_context_step");
+                    let required = schema["required"].as_array().unwrap();
+                    assert!(required.contains(&json!("evidence")));
+                    assert!(schema["properties"].get("memories").is_none());
+                    json!({
+                        "action": "declare", "lookups": [], (self.field): references,
+                        "gaps": ["The approval date is unknown."], "check_current": false
+                    })
+                }
+                1 => {
+                    assert_eq!(name, "memory_context_response");
+                    assert_eq!(input["declared_evidence"], json!(references));
+                    json!({
+                        "claims": [{"text": "The team approved the work.", "references": references}],
+                        "gaps": [], "follow_up": []
+                    })
+                }
+                round => panic!("unexpected Context Agent round {round}"),
+            })
+        }
+    }
+
+    #[test]
+    fn context_declaration_accepts_a_flat_evidence_list() {
+        let item = |reference: &str, kind| ContextEvidence {
+            reference: reference.into(),
+            kind,
+            data: json!({"content": "The team approved the work."}),
+        };
+        let archive = item("archive-message", ContextEvidenceKind::Archive);
+        for (field, evidence) in [
+            ("evidence", vec![archive.clone()]),
+            (
+                "evidence",
+                vec![
+                    archive.clone(),
+                    item("approval-memory", ContextEvidenceKind::Memory),
+                    item("approval-observation", ContextEvidenceKind::Observation),
+                ],
+            ),
+            ("memories", vec![archive]),
+        ] {
+            let references: Vec<_> = evidence.iter().map(|item| item.reference.clone()).collect();
+            let endpoint = EvidenceDeclaration {
+                field,
+                calls: AtomicUsize::new(0),
+            };
+            let answer = investigate_memory_context(
+                &endpoint,
+                "Was the work approved?",
+                ContextLookupResult {
+                    evidence,
+                    details: None,
+                },
+                &[],
+                |_| panic!("the prior evidence already supports the claim"),
+                || true,
+            )
+            .unwrap();
+            assert_eq!(endpoint.calls.load(Ordering::Relaxed), 2);
+            assert_eq!(answer.claims[0].references, references);
+            assert_eq!(answer.gaps, ["The approval date is unknown."]);
+        }
+    }
+
+    #[test]
+    fn declaration_rejects_unknown_duplicate_and_uninspected_references() {
+        let evidence = BTreeMap::from([
+            ("read-source".into(), ContextEvidenceKind::Archive),
+            ("read-observation".into(), ContextEvidenceKind::Observation),
+            (
+                "unopened-lead".into(),
+                ContextEvidenceKind::ArchiveReference,
+            ),
+        ]);
+        for invalid in [
+            vec!["read-source", "missing"],
+            vec!["read-source", "read-source"],
+            vec!["unopened-lead"],
+        ] {
+            let invalid: Vec<String> = invalid.into_iter().map(String::from).collect();
+            assert!(!valid_declared_evidence(&invalid, &evidence));
+        }
+        assert!(valid_declared_evidence(
+            &["read-source".into(), "read-observation".into()],
+            &evidence,
+        ));
     }
 
     #[test]

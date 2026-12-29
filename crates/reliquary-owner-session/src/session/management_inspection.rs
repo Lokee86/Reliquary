@@ -102,6 +102,29 @@ impl<'a> ManagementRead<'a> {
         self.common.dreams.first_pass(source)
     }
 
+    /// Component facts are derived from the active index, not carried in a
+    /// relation publication. Preserve REL source-removal visibility.
+    pub fn dream_duplicate_members(
+        &self,
+        seed: MemoryId,
+    ) -> impl Iterator<Item = Result<&MemoryRecord, OwnerSessionError>> + '_ {
+        let eligibility = |id| {
+            !self
+                .rel
+                .is_some_and(|rel| rel.memory_source_removed(MemoryId(id)))
+        };
+        self.common
+            .graph
+            .eligible_duplicate_members(seed.0, eligibility)
+            .into_iter()
+            .map(|id| {
+                self.common
+                    .memories
+                    .record_at_cut(MemoryId(id), self.common.memories.memory_version())
+                    .ok_or(OwnerSessionError::StaleDreamCut)
+            })
+    }
+
     pub fn dream_maintenance_memory(&self, id: MemoryId) -> Option<DreamMaintenanceMemory> {
         let record = self.common.memories.revision_record(id, None).ok()?;
         if !active_for_dream(record)
