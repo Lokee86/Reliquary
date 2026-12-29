@@ -471,7 +471,8 @@ fn dream_merges_large_duplicate_groups_with_only_verified_bridges() {
         FixedDreamNext, FixedDreamRun, prepare_fixed_dream, publish_fixed_dream, save_fixed_dream,
         settle_fixed_dream, tests::profile,
     };
-    use reliquary_owner_session::MemoryVectorRow;
+    use crate::live_processing::{begin_fixed_maintenance, enroll_dream_maintenance};
+    use reliquary_owner_session::{FixedDreamScope, MemoryVectorRow};
     use std::collections::BTreeSet;
     let source = cuts[0].id;
     let candidate = cuts[2 * component_size + 1].id;
@@ -479,7 +480,9 @@ fn dream_merges_large_duplicate_groups_with_only_verified_bridges() {
         relation: "duplicate_of",
         verdict: "yes",
     };
-    let profile = {
+    let day = 86_400_000_000_000i64;
+    let now = 100 * day;
+    let (profile, pass) = {
         let mut writer = RelWriter::open_path_current(&path.0).unwrap();
         let profile = writer.publish_compatibility_profile(profile()).unwrap();
         let vectors: Vec<_> = [source, candidate]
@@ -496,10 +499,23 @@ fn dream_merges_large_duplicate_groups_with_only_verified_bridges() {
             })
             .collect();
         writer.publish_memory_vectors(profile, &vectors).unwrap();
-        profile
+        let source_row = writer
+            .read_session()
+            .management_read()
+            .dream_maintenance_memory(source)
+            .unwrap();
+        let mut writer = DreamOwnerWriter::Rel(&mut writer);
+        enroll_dream_maintenance(&mut writer, &[source_row], 45 * day).unwrap();
+        let pass = begin_fixed_maintenance(&mut writer, source, now)
+            .unwrap()
+            .unwrap();
+        (profile, pass)
     };
     let run = FixedDreamRun {
-        scope: FixedDreamRun::live_scope(owner, None, endpoint.model(), [0; 32]),
+        scope: FixedDreamScope::Maintenance {
+            pass,
+            binding: [0; 32],
+        },
         profile,
         model: endpoint.model(),
         route_policy: [0; 32],
@@ -537,8 +553,8 @@ fn dream_merges_large_duplicate_groups_with_only_verified_bridges() {
         else {
             panic!("stored evaluations must resume without recomputation");
         };
-        assert!(publish_fixed_dream(&mut writer, capture, &excluded, 100).unwrap());
-        settle_fixed_dream(&mut writer, capture, 101).unwrap();
+        assert!(publish_fixed_dream(&mut writer, capture, &excluded, now).unwrap());
+        settle_fixed_dream(&mut writer, capture, now).unwrap();
     }
     let reopened = RelSession::open_path_current(&path.0).unwrap();
     assert!(reopened.dream_pair_evaluated(source, candidate));
