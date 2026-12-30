@@ -1,15 +1,16 @@
 //! Shared Entity stages over the accepted Memory outputs of a processing job.
+mod extraction;
 use crate::{
     GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError,
     insomnia_worker::{SharedEndpoint, now_ns},
     instance_processing::ProcessingLive,
 };
 use reliquary_application::{
-    EntityExtractionInput, EntityMemoryMention, EntityOwnerSession, MAX_ENTITY_EXTRACTION_BATCH,
-    TextField, extract_memory_mentions,
+    EntityMemoryMention, EntityOwnerSession,
+    TextField,
     live_processing::LiveStageProgress,
     prepare_memory_mention, prepare_phy_writer_mention,
-    processing_plan::{ImportStage, StageState},
+    processing_plan::ImportStage,
 };
 use reliquary_owner_session::{
     EntityMentionCommit, PhyWriter, RelWriter,
@@ -35,109 +36,6 @@ pub(crate) struct EntityStages<'a> {
 }
 
 impl EntityStages<'_> {
-    pub fn extract(
-        &self,
-        targets: &EntityTargets,
-        endpoint: Option<&Arc<dyn GeneralEndpoint>>,
-        mut limit: usize,
-    ) -> Result<LiveStageProgress, GatewayError> {
-        let mut progress = LiveStageProgress::new(ImportStage::EntityExtraction);
-        let mut needs_retry = false;
-        for (owner, ids) in targets {
-            let pending =
-                self.instance
-                    .with_management_read(*owner, owner != &self.source, |read| {
-                        let mut pending = Vec::new();
-                        for &id in ids {
-                            let record = match read.memory_record(id, None) {
-                                Ok(record) => record,
-                                Err(MemoryError::TerminalTombstone) => continue,
-                                Err(error) => return Err(error.into()),
-                            };
-                            if record.archived || !read.memory_is_readable(id) {
-                                continue;
-                            }
-                            if read.memory_routing_metadata(id).is_some() {
-                                progress.completed += 1;
-                            } else {
-                                progress.pending_work(crate::hex(&id.0));
-                                pending.push(id);
-                            }
-                        }
-                        Ok::<_, OwnerSessionError>(pending)
-                    })??;
-            if pending.is_empty() || limit == 0 || self.stopped() {
-                continue;
-            }
-            let Some(endpoint) = endpoint else {
-                progress.state = StageState::NotConfigured;
-                return Ok(progress);
-            };
-            let status = self
-                .live
-                .owner(*owner == self.source, LiveStage::EntityExtraction);
-            let endpoint =
-                ProcessingLive::general(status, LiveStage::EntityExtraction, endpoint.clone());
-            for batch in pending[..pending.len().min(limit)].chunks(MAX_ENTITY_EXTRACTION_BATCH) {
-                if self.stopped() {
-                    break;
-                }
-                let input = self.instance.with_management_read(
-                    *owner,
-                    owner != &self.source,
-                    |read| {
-                        batch
-                            .iter()
-                            .map(|&memory_id| {
-                                let (record, body) = read.memory_projection(memory_id, None)?;
-                                if record.archived {
-                                    return Err(OwnerSessionError::ManagementStale);
-                                }
-                                Ok(EntityExtractionInput {
-                                    memory_id,
-                                    body_id: record.body_id,
-                                    body: body
-                                        .ok_or(OwnerSessionError::ManagementStale)?
-                                        .into_owned(),
-                                })
-                            })
-                            .collect::<Result<Vec<_>, OwnerSessionError>>()
-                    },
-                )??;
-                let extracted = extract_memory_mentions(endpoint.as_ref(), &input)
-                    .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
-                needs_retry |= extracted.len() < input.len();
-                if self.stopped() {
-                    break;
-                }
-                for route in extracted {
-                    let work_id = crate::hex(&route.memory_id.0);
-                    self.with_owner_writer(
-                        *owner,
-                        |writer| {
-                            if let Some(id) = self.open_import {
-                                writer.publish_native_import_memory_routing(id, route.clone())
-                            } else {
-                                writer.publish_memory_routing(route.clone())
-                            }
-                        },
-                        |writer| writer.publish_memory_routing(route.clone()),
-                    )?;
-                    progress.pending -= 1;
-                    progress.completed += 1;
-                    progress.work_ids.retain(|id| id != &work_id);
-                    limit -= 1;
-                    status.committed(LiveStage::EntityExtraction, None);
-                }
-            }
-        }
-        progress.finish_status();
-        if needs_retry {
-            progress.state = StageState::Deferred;
-        }
-        Ok(progress)
-    }
-
     pub fn resolve(
         &self,
         targets: &EntityTargets,

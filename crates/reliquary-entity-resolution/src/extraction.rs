@@ -53,21 +53,43 @@ pub fn extract_memory_mentions(
     endpoint: &dyn GeneralEndpoint,
     inputs: &[EntityExtractionInput],
 ) -> Result<Vec<MemoryRoutingMetadata>, EntityExtractionError> {
+    let (extracted, result) = extract_memory_mentions_partial(endpoint, inputs);
+    result.map(|()| extracted)
+}
+
+/// Preserve validated rows from completed split branches before a hard error.
+/// Callers can publish those rows independently and retry only missing Memories.
+pub fn extract_memory_mentions_partial(
+    endpoint: &dyn GeneralEndpoint,
+    inputs: &[EntityExtractionInput],
+) -> (
+    Vec<MemoryRoutingMetadata>,
+    Result<(), EntityExtractionError>,
+) {
+    let mut extracted = Vec::with_capacity(inputs.len().min(MAX_ENTITY_EXTRACTION_BATCH));
+    let result = extract_into(endpoint, inputs, &mut extracted);
+    (extracted, result)
+}
+
+fn extract_into(
+    endpoint: &dyn GeneralEndpoint,
+    inputs: &[EntityExtractionInput],
+    extracted: &mut Vec<MemoryRoutingMetadata>,
+) -> Result<(), EntityExtractionError> {
     if inputs.is_empty() || inputs.len() > MAX_ENTITY_EXTRACTION_BATCH {
         return Err(EntityExtractionError::Input(
             "Entity Extraction batch is outside its supported bounds".into(),
         ));
     }
-    match extract_once(endpoint, inputs) {
+    let result = match extract_once(endpoint, inputs) {
         Err(
             EntityExtractionError::Input(_)
             | EntityExtractionError::Output(_)
             | EntityExtractionError::Endpoint(GeneralEndpointError::InvalidResponse(_)),
         ) if inputs.len() > 1 => {
             let (left, right) = inputs.split_at(inputs.len() / 2);
-            let mut extracted = extract_memory_mentions(endpoint, left)?;
-            extracted.extend(extract_memory_mentions(endpoint, right)?);
-            Ok(extracted)
+            extract_into(endpoint, left, extracted)?;
+            return extract_into(endpoint, right, extracted);
         }
         Err(EntityExtractionError::Output(_)) => {
             for _ in 0..2 {
@@ -75,17 +97,18 @@ pub fn extract_memory_mentions(
                     Err(EntityExtractionError::Output(_)) => continue,
                     Err(EntityExtractionError::Endpoint(
                         GeneralEndpointError::InvalidResponse(_),
-                    )) => return Ok(Vec::new()),
-                    result => return result,
+                    )) => return Ok(()),
+                    result => return result.map(|rows| extracted.extend(rows)),
                 }
             }
-            Ok(Vec::new())
+            return Ok(());
         }
         Err(EntityExtractionError::Endpoint(GeneralEndpointError::InvalidResponse(_))) => {
-            Ok(Vec::new())
+            return Ok(());
         }
         result => result,
-    }
+    };
+    result.map(|rows| extracted.extend(rows))
 }
 
 fn extract_once(
@@ -241,4 +264,78 @@ fn append_mentions(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct SplitError(GeneralEndpointErrorKind);
+
+    #[derive(Clone, Copy)]
+    enum GeneralEndpointErrorKind {
+        Transport,
+        RateLimit,
+    }
+
+    impl GeneralEndpoint for SplitError {
+        fn model(&self) -> &str {
+            "scripted-extraction"
+        }
+
+        fn complete_json(
+            &self,
+            _: &str,
+            payload: &str,
+            schema: &str,
+            _: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            assert_eq!(schema, "insomnia_memory_entity_mentions");
+            let request: Value = serde_json::from_str(payload).unwrap();
+            let rows = request["memories"].as_array().unwrap();
+            match rows.as_slice() {
+                [_, _] => Ok(json!({})),
+                [row] if row["title"] == "Atlas" => Ok(json!({"memories": {
+                    "m0": {"entity_mentions": [{"field":"title","text":"Atlas","occurrence":-1}]}
+                }})),
+                [_] => match self.0 {
+                    GeneralEndpointErrorKind::Transport => Err(GeneralEndpointError::Failure(
+                        "synthetic transport failure".into(),
+                    )),
+                    GeneralEndpointErrorKind::RateLimit => {
+                        Err(GeneralEndpointError::Backpressure {
+                            message: "synthetic rate limit".into(),
+                            retry_after: Some(std::time::Duration::from_secs(2)),
+                        })
+                    }
+                },
+                _ => panic!("unexpected batch shape"),
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_batch_split_preserves_validated_half_even_on_transport_or_429() {
+        for kind in [
+            GeneralEndpointErrorKind::Transport,
+            GeneralEndpointErrorKind::RateLimit,
+        ] {
+            let make = |id, title: &str| EntityExtractionInput {
+                memory_id: MemoryId([id; 32]),
+                body_id: MemoryBodyId([id; 32]),
+                body: MemoryBody {
+                    title: title.to_owned(),
+                    content: String::new(),
+                },
+            };
+            let inputs = [make(1, "Atlas"), make(2, "Helios")];
+            let (rows, result) = extract_memory_mentions_partial(&SplitError(kind), &inputs);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].memory_id, inputs[0].memory_id);
+            assert_eq!(rows[0].body_id, inputs[0].body_id);
+            assert_eq!(rows[0].mentions[0].text, "Atlas");
+            assert!(matches!(result, Err(EntityExtractionError::Endpoint(_))));
+            assert!(extract_memory_mentions(&SplitError(kind), &inputs).is_err());
+        }
+    }
 }
