@@ -303,27 +303,62 @@ impl Redaction {
 }
 
 /// Embedding input uses deterministic markers rather than request-local aliases.
-/// Equal inputs must remain equal across query/document batches and restarts.
+/// Known private values are consistently masked across this entire request,
+/// including repetitions outside their originally labelled context.
+#[cfg(test)]
 pub(super) fn embedding_text(settings: &RedactionSettings, input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut cursor = 0;
-    for (span, label) in reliquary_archive::sensitive_spans(
-        input,
-        0..input.len(),
-        settings.credentials,
-        settings.pii,
-    ) {
-        if span.start == span.end || span.end <= cursor {
-            continue;
-        }
-        if span.start >= cursor {
-            out.push_str(&input[cursor..span.start]);
-            out.push_str(label);
-        }
-        cursor = span.end;
-    }
-    out.push_str(&input[cursor..]);
-    out
+    embedding_texts(settings, &[input.to_owned()]).remove(0)
+}
+pub(super) fn embedding_texts(settings: &RedactionSettings, inputs: &[String]) -> Vec<String> {
+    let detections = inputs
+        .iter()
+        .map(|input| {
+            reliquary_archive::sensitive_spans(
+                input,
+                0..input.len(),
+                settings.credentials,
+                settings.pii,
+            )
+        })
+        .collect::<Vec<_>>();
+    let known = inputs
+        .iter()
+        .zip(&detections)
+        .flat_map(|(input, spans)| {
+            spans
+                .iter()
+                .filter(|(span, _)| !span.is_empty())
+                .map(|(span, label)| (&input[span.clone()], *label))
+        })
+        .collect::<Vec<_>>();
+    inputs
+        .iter()
+        .zip(detections)
+        .map(|(input, mut spans)| {
+            for (raw, label) in &known {
+                spans.extend(
+                    input
+                        .match_indices(*raw)
+                        .map(|(start, value)| (start..start + value.len(), *label)),
+                );
+            }
+            spans.sort_by_key(|(span, label)| (span.start, std::cmp::Reverse(span.end), *label));
+            let mut out = String::with_capacity(input.len());
+            let mut cursor = 0;
+            for (span, label) in spans {
+                if span.is_empty() || span.end <= cursor {
+                    continue;
+                }
+                if span.start >= cursor {
+                    out.push_str(&input[cursor..span.start]);
+                    out.push_str(label);
+                }
+                cursor = span.end;
+            }
+            out.push_str(&input[cursor..]);
+            out
+        })
+        .collect()
 }
 
 #[cfg(test)]

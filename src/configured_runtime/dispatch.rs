@@ -551,7 +551,7 @@ struct Completion {
     system: &'static str,
 }
 type Failure = GeneralEndpointError;
-use super::redaction::{Redaction, embedding_text};
+use super::redaction::{Redaction, embedding_texts};
 use reliquary_switchboard::{CompletionUsageObserver, GeneralToolDefinition, GeneralToolSession};
 
 /// Dynamic tool metadata is usually static schema text. It must never contain
@@ -1171,10 +1171,7 @@ impl Embeddings {
             .redaction("vectors")
             .and_then(|p| p.effective(self.inner.recipient_host()))
         {
-            Some(policy) => inputs
-                .iter()
-                .map(|input| embedding_text(&policy, input))
-                .collect(),
+            Some(policy) => embedding_texts(&policy, inputs),
             None => inputs.to_vec(),
         }
     }
