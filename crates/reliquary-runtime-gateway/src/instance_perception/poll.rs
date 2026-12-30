@@ -142,8 +142,13 @@ fn tick_perception(owner: &OwnerWork<'_>, state: &mut WorkerState) -> Result<boo
             })();
             if let Err(error) = &result {
                 let delay = RETRY_INTERVALS[1];
-                state.review_deferred.insert(id, Instant::now() + delay);
-                report_retry("perception", "review", error, started, delay);
+                let at = Instant::now() + delay;
+                let (phase, detail) = report_retry("perception", "review", error, started, delay);
+                let stage = perception_stage(phase);
+                state
+                    .review_deferred
+                    .insert(id, ReviewRetry { at, stage, detail });
+                owner.status.retry(stage, detail, at);
             } else {
                 state.review_deferred.remove(&id);
             }
@@ -197,7 +202,7 @@ fn prepare(rel: &RelSession, state: &mut WorkerState) -> Result<TickInput, Owner
         })
     });
     if state.review_cut != Some(changes)
-        || (state.review_exhausted && state.review_deferred.values().any(|retry| *retry <= now))
+        || (state.review_exhausted && state.review_deferred.values().any(|retry| retry.at <= now))
     {
         state.review_cut = Some(changes);
         state.review_after = None;
@@ -211,7 +216,7 @@ fn prepare(rel: &RelSession, state: &mut WorkerState) -> Result<TickInput, Owner
                 && state
                     .review_deferred
                     .get(&head.revision.id)
-                    .is_none_or(|retry| *retry <= now)
+                    .is_none_or(|retry| retry.at <= now)
                 && matches!(
                     head.standing,
                     ObservationStanding::Pending(

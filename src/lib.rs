@@ -50,8 +50,8 @@ pub use governance_service::{
 };
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
-    HostAdmissionControl, HostCredentialBinding, Instance, OwnerGrant, PhyPerceptionWorker,
-    TrustedHostAdmission,
+    HostAdmissionControl, HostCredentialBinding, Instance, ManagedAuditStatus, OwnerGrant,
+    PerceptionProgressStatus, PhyPerceptionWorker, TrustedHostAdmission,
 };
 pub use host::{context::*, ego::*, external_source::*, project_source::*};
 pub use maintenance::*;

@@ -51,6 +51,9 @@ REL COMMANDS:
     work resume <PATH> [--import <ID>] [--live-status] ...
     vectors <status|build> <PATH> ...
     <insomnia|dream|entity-resolution|freshness> <status|run> <PATH> ...
+    <perception|ego|managed> status <PATH> --phy <PHY>
+    <perception|ego|managed> run <PATH> --phy <PHY> [--config <FILE>]
+        [--profile-dir <PRIVATE_DIR>] [--wait-seconds <N>]
     search <PATH> --query <TEXT> --mode <lexical|hybrid|semantic> [--scope <memory|archive>] [--config <FILE>] [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]
     query <PATH> --query <TEXT> --config <FILE> [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]
     interact <PATH> [--config <FILE>] [--commands <JSONL>]
@@ -217,6 +220,7 @@ fn run(args: Vec<String>, input: impl BufRead) -> Result<Value, ProductError> {
         "vectors" | "insomnia" | "dream" | "entity-resolution" | "freshness" => {
             operational::stage(command, &args[2..])
         }
+        "perception" | "ego" | "managed" => managed_stage::run(command, &args[2..]),
         "search" => retrieval_command::search(&args[2..]),
         "query" => retrieval_command::query(&args[2..]),
         "memory" => inspection::memory(&args[2..]),
@@ -291,6 +295,7 @@ mod inspection;
 mod interaction_input;
 mod interruption;
 mod local_host;
+mod managed_stage;
 mod mcp;
 mod operational;
 #[cfg(test)]

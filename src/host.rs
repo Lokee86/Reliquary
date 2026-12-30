@@ -168,8 +168,31 @@ impl Gateway {
             })
         });
         self.dream_maintenance.set_routes(dream)?;
+        self.bind_perception_routes(runtime).map(|_| ())
+    }
+
+    /// Bind only Perception in a dedicated managed-stage host. Dream and Identity
+    /// routes are not started by this command.
+    pub fn set_perception_only_runtime(
+        &self,
+        runtime: Option<&crate::ConfiguredRuntime>,
+    ) -> Result<(), ProductError> {
+        if !self.bind_perception_routes(runtime)? {
+            return Err(ProductError::new(
+                ProductErrorKind::Unavailable,
+                "Perception routes are unavailable",
+            ));
+        }
+        Ok(())
+    }
+
+    fn bind_perception_routes(
+        &self,
+        runtime: Option<&crate::ConfiguredRuntime>,
+    ) -> Result<bool, ProductError> {
         let Some(runtime) = runtime else {
-            return Ok(self.perception.set_routes(None)?);
+            self.perception.set_routes(None)?;
+            return Ok(true);
         };
         use crate::diagnostics::{self, DiagnosticCode, DiagnosticDetail};
         use reliquary_switchboard::DecisionConsumer;
@@ -204,11 +227,12 @@ impl Gateway {
                     started.elapsed(),
                     None,
                 );
-                return Ok(());
+                return Ok(false);
             }
         };
         crate::error::observe("perception", "route_binding", || {
-            Ok(self.perception.set_routes(Some(routes))?)
+            self.perception.set_routes(Some(routes))?;
+            Ok(true)
         })
     }
 
@@ -571,9 +595,48 @@ pub use admission::{
 #[path = "host_instance.rs"]
 mod instance;
 pub use instance::{ConversationQueue, Instance};
-pub use runtime::PhyPerceptionWorker;
+pub use runtime::{ManagedAuditStatus, PerceptionProgressStatus, PhyPerceptionWorker};
 
 impl Instance {
+    /// Validate stage policy against both independently enrolled owners.
+    pub fn validate_managed_stage_policy(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        runtime: &crate::ConfiguredRuntime,
+        perception: bool,
+        ego: bool,
+    ) -> Result<(), ProductError> {
+        self.require(OwnerGrant::OperatePhylactery(phy))?;
+        if perception {
+            self.require(OwnerGrant::ManageRel(rel))?;
+        } else {
+            self.require_rel_read(rel)?;
+        }
+        for owner in [rel, phy] {
+            for (selected, system) in [(perception, "perception"), (ego, "ego")] {
+                if selected && !runtime.scoped(owner).permits(system) {
+                    return Err(ProductError::new(
+                        ProductErrorKind::Unavailable,
+                        "managed stage is disabled or manual by owner policy",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Read durable audit and Ego publication metadata for a granted REL/PHY pair.
+    pub fn managed_audit_status(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+    ) -> Result<ManagedAuditStatus, ProductError> {
+        self.require_rel_read(rel)?;
+        self.require_phy_read(phy)?;
+        Ok(self.inner.managed_audit_status(rel.into(), phy.into())?)
+    }
+
     /// Admit the explicitly active PHY for local Perception on its writable mount.
     /// Stop the handle before switching owners or detaching the mount.
     pub fn start_phy_perception(&self, phy: OwnerId) -> Result<PhyPerceptionWorker, ProductError> {

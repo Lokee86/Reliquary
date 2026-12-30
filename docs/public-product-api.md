@@ -239,6 +239,8 @@ Use `WorkspaceManagement::list_observations`, `inspect_observation`, `observatio
 
 For an authorized PHY, use the same Observation inspection operations directly on `Instance` with the PHY owner and `OwnerKind::Phylactery`. The paged heads, retained revision history, and exact evidence reads use that owner's local proof. Ordinary recall withholds pending or withdrawn claims. [Active-PHY Perception](planning/phy-perception-spec-2026-11-27.md)
 
+A dedicated managed-stage host can call `Gateway::set_perception_only_runtime` to bind Perception without starting Dream maintenance or Identity. `Instance::validate_managed_stage_policy` checks the selected stage against both explicit owner grants and configured owner policies. `Instance::managed_audit_status` requires read access to the REL and PHY and returns durable `ManagedAuditStatus` audit and Ego metadata, including `PerceptionProgressStatus`. Exact-current Ego and schedule quiescence are separate: below-cadence changes can leave a valid previously covered summary without a refresh currently due.
+
 Observation claims and manual Relationships have distinct identities and histories. A relational Observation publishes through the same native Perception writer as an ordinary Observation. Existing 2.1 owners can open with an empty Observation history. Owner files with Observation publications require a reader that supports the new carrier. [Owner replay and maintenance](architecture/owner-session.md)
 
 ## Cross-REL Entity identity

@@ -548,7 +548,10 @@ mod ego_audit_handoff;
 mod instance_perception;
 mod instance_perception_lifecycle;
 pub use dream_maintenance_worker::DreamMaintenanceLifecycle;
-pub use instance_perception::{PerceptionLifecycle, PerceptionRoutes, PhyPerceptionWorker};
+pub use instance_perception::{
+    ManagedAuditStatus, PerceptionLifecycle, PerceptionProgressStatus, PerceptionRoutes,
+    PhyPerceptionWorker,
+};
 pub use live_processing::maintenance::DreamMaintenanceRoutes;
 mod instance_vectors;
 pub use instance_vectors::{

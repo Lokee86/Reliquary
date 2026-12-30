@@ -1825,3 +1825,121 @@ fn extract_split(path: &Path, episode: reliquary_archive::Episode, quote: &'stat
     )
     .unwrap();
 }
+
+#[test]
+fn rel_review_deferred_is_live_retry_not_idle_until_publication() {
+    struct RetryReview {
+        script: Arc<Script>,
+        failed: AtomicBool,
+    }
+    impl GeneralEndpoint for RetryReview {
+        fn model(&self) -> &str {
+            GeneralEndpoint::model(self.script.as_ref())
+        }
+
+        fn complete_json(
+            &self,
+            instruction: &str,
+            payload: &str,
+            schema: &str,
+            output: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            if schema == "observation_synthesis_v2"
+                && serde_json::from_str::<Value>(payload).unwrap()["proposal"]["proposition"] == A
+                && !self.failed.swap(true, Ordering::AcqRel)
+            {
+                return Err(GeneralEndpointError::Backpressure {
+                    message: "review-private-sentinel".into(),
+                    retry_after: Some(Duration::from_secs(10)),
+                });
+            }
+            self.script
+                .complete_json(instruction, payload, schema, output)
+        }
+    }
+
+    let fixture = Fixture::new();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    fixture.append(&[("atlas-policy".into(), BASE)], 0);
+    let initial = run(&fixture, 1, 1, &calls, |_| true);
+    assert_eq!(claim(&initial, A).standing, ObservationStanding::Current);
+    fixture.install_embedding_profile();
+    fixture.append(&[("atlas-qualification".into(), LIMIT)], 0);
+
+    let (gateway, owner, instance) = fixture.mount();
+    let script = Arc::new(Script { phase: 5, calls });
+    let retrying = Arc::new(RetryReview {
+        script: script.clone(),
+        failed: AtomicBool::new(false),
+    });
+    let lifecycle = gateway.perception_lifecycle();
+    lifecycle
+        .set_routes(Some(fixture_routes(retrying.clone(), script)))
+        .unwrap();
+    lifecycle.admit(&instance, vec![owner]).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let failed = loop {
+        let snapshot = instance.live_status(owner, true).unwrap();
+        if let Some(item) = snapshot.items.iter().find(|item| {
+            item.workflow == LiveWorkflow::Perception
+                && item.state == crate::LiveState::Retrying
+                && item
+                    .diagnostic
+                    .is_some_and(|detail| detail.code() == DiagnosticCode::InferenceBackpressure)
+        }) {
+            break item.clone();
+        }
+        assert!(Instant::now() < deadline, "review did not expose its retry");
+        thread::sleep(Duration::from_millis(25));
+    };
+    assert!(retrying.failed.load(Ordering::Acquire));
+    assert_eq!(
+        failed.operation_ref,
+        failed.diagnostic.map(|detail| detail.operation_reference())
+    );
+    assert!(
+        !serde_json::to_string(&failed)
+            .unwrap()
+            .contains("review-private-sentinel")
+    );
+
+    // The general owner poll continues while the individual review is deferred.
+    // No sampled idle observation during that wait may authorize CLI success.
+    let hold_until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < hold_until {
+        let snapshot = instance.live_status(owner, true).unwrap();
+        assert!(
+            !snapshot.items.iter().any(|item| {
+                item.workflow == LiveWorkflow::Perception && item.state == crate::LiveState::Idle
+            }),
+            "deferred review was incorrectly reported idle"
+        );
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    loop {
+        let items = instance.list_observations(owner, None, 16).unwrap().items;
+        let published = items.iter().any(|item| {
+            item.claim.proposition == QUALIFIED && item.standing == ObservationStanding::Current
+        });
+        let idle = instance
+            .live_status(owner, true)
+            .unwrap()
+            .items
+            .iter()
+            .any(|item| {
+                item.workflow == LiveWorkflow::Perception && item.state == crate::LiveState::Idle
+            });
+        if published && idle {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "review did not settle after its retry"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    drop(lifecycle);
+    gateway.quiesce_owner(owner).unwrap();
+}

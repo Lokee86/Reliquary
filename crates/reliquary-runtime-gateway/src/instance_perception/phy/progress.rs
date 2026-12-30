@@ -172,6 +172,51 @@ impl Progress {
         Ok(value)
     }
 
+    pub(super) fn bootstrap_complete(&self) -> bool {
+        self.bootstrap.is_none()
+            && self
+                .page
+                .as_ref()
+                .is_none_or(|page| page.kind != PageKind::Bootstrap)
+    }
+
+    pub(super) fn has_active_work(&self) -> bool {
+        !self.bootstrap_complete()
+            || self
+                .count
+                .as_ref()
+                .is_some_and(|count| count.cursor != count.cut.audit.into())
+            || self.routine.is_some()
+            || self.incoming.is_some()
+            || self.samples.is_some()
+            || self.page.is_some()
+            || self.incoming_page.is_some()
+    }
+
+    /// Shared Ego may be waiting normally for Perception's next five-change
+    /// window. Require an accepted completion for the covered frontier and
+    /// prove the entire newer change-count window was scanned below cadence.
+    pub(super) fn shared_ego_idle(
+        &self,
+        current: PhyObservationCut,
+        completion: Option<&reliquary_owner_session::EgoCompletion>,
+    ) -> bool {
+        let covered = self.covered.audit;
+        !self.has_active_work()
+            && completion.is_some_and(|completion| {
+                completion.cut.owner_id == covered.owner_id
+                    && completion.cut.history_generation == covered.history_generation
+                    && completion.cut.memory_version == covered.memory
+                    && completion.cut.audit_frontier == covered.settlements
+            })
+            && (same_memory(&current, &self.covered)
+                || self.count.as_ref().is_some_and(|count| {
+                    same_memory(&current, &count.cut)
+                        && count.cursor == count.cut.audit.into()
+                        && count.distinct.len() < CHANGE_CADENCE
+                }))
+    }
+
     pub(super) fn encode(&self) -> Result<Vec<u8>, OwnerSessionError> {
         rmp_serde::to_vec_named(self).map_err(|_| OwnerSessionError::ManagementEvidence)
     }
@@ -505,5 +550,118 @@ pub(super) fn ego_matches(phy: &PhyWriter, prior: Option<PhyAuditCut>, cut: PhyA
                 && prior.settlements == previous.audit_frontier
         }
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod managed_idle_tests {
+    use super::*;
+    use reliquary_owner_session::{EgoCompletion, EgoSourceCut};
+
+    #[test]
+    fn shared_ego_idle_requires_covered_completion_and_fully_counted_subcadence() {
+        let covered = PhyObservationCut {
+            audit: PhyAuditCut {
+                owner_id: [1; 16],
+                history_generation: [2; 32],
+                memory: 1,
+                graph: 0,
+                settlements: 1,
+            },
+            entity: 0,
+            retained_resolution: None,
+            observation: 0,
+        };
+        let complete = EgoCompletion {
+            id: [3; 32],
+            cut: EgoSourceCut {
+                owner_id: covered.audit.owner_id,
+                history_generation: covered.audit.history_generation,
+                memory_version: covered.audit.memory,
+                audit_frontier: covered.audit.settlements,
+            },
+            batch_ids: Vec::new(),
+        };
+        let mut progress = Progress {
+            format: FORMAT,
+            bootstrap: None,
+            covered,
+            incoming_covered: covered,
+            structure: covered.into(),
+            count: None,
+            routine: None,
+            incoming: None,
+            samples: None,
+            sample_after: None,
+            lane: 0,
+            page: None,
+            incoming_page: None,
+            closed_ego: None,
+        };
+        assert!(progress.shared_ego_idle(covered, Some(&complete)));
+        assert!(!progress.shared_ego_idle(covered, None));
+
+        let mut newer = covered;
+        newer.audit.memory = 2;
+        newer.audit.settlements = 2;
+        assert!(
+            !progress.shared_ego_idle(newer, Some(&complete)),
+            "not counted yet"
+        );
+        progress.count = Some(ChangeCount {
+            cut: newer,
+            cursor: covered.audit.into(),
+            distinct: BTreeSet::from([MemoryId([4; 32])]),
+        });
+        assert!(
+            !progress.shared_ego_idle(newer, Some(&complete)),
+            "scan incomplete"
+        );
+        progress.count.as_mut().unwrap().cursor = newer.audit.into();
+        assert!(
+            progress.shared_ego_idle(newer, Some(&complete)),
+            "one counted change is below cadence"
+        );
+        let mut wrong = complete.clone();
+        wrong.cut.history_generation = [9; 32];
+        assert!(
+            !progress.shared_ego_idle(newer, Some(&wrong)),
+            "stale history"
+        );
+        let mut fifth = newer;
+        fifth.audit.memory = 6;
+        fifth.audit.settlements = 6;
+        assert!(
+            !progress.shared_ego_idle(fifth, Some(&complete)),
+            "new uncounted range"
+        );
+        let count = progress.count.as_mut().unwrap();
+        count.cut = fifth;
+        count.cursor = fifth.audit.into();
+        count.distinct = (4..9).map(|byte| MemoryId([byte; 32])).collect();
+        assert!(
+            !progress.shared_ego_idle(fifth, Some(&complete)),
+            "five distinct changes require audit"
+        );
+        progress.count = None;
+        progress.routine = Some(Changes {
+            cut: fifth,
+            cursor: covered.audit.into(),
+            ego_route: Some([8; 32]),
+        });
+        assert!(
+            !progress.shared_ego_idle(fifth, Some(&complete)),
+            "active audit cannot quiesce"
+        );
+        progress.routine = None;
+        progress.covered = fifth;
+        assert!(
+            !progress.shared_ego_idle(fifth, Some(&complete)),
+            "Ego publication still outstanding"
+        );
+        let mut refreshed = complete;
+        refreshed.cut.memory_version = fifth.audit.memory;
+        refreshed.cut.audit_frontier = fifth.audit.settlements;
+        assert!(progress.shared_ego_idle(fifth, Some(&refreshed)));
     }
 }
