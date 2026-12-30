@@ -80,6 +80,9 @@ Copied-source preparation binds explicit retention to the verified completed use
 
 ## Failure, recovery, and invariants
 
+Entity failure propagation preserves whether the actual rejected evaluation used the General or Decision route; the same accepted mention and vector bindings govern explicit resume. Decoding and publication remain distinct and no rejection is converted into a successful resolution.
+
+
 The key invariants are: no semantic output is treated as truth without validation; source evidence must match the owner’s accepted records; mutation is explicit and owner-local; bounded inputs are rejected before expensive reads or provider work where possible; and durable publication goes through a typed owner-session method. Recovery is performed by rereading/replaying owner state and retrying the same stable workflow identity, not by rewriting store files in Application.
 
 Audit discovery and draft preparation retain a content-free provider failure through Application. Observation draft failures identify synthesis, receptor generation, embedding or verification from the relevant stage. Gateway uses these facts when the existing scheduler defers a page. Memory Context investigations enforce bounded iteration, per-step lookup, and serialized prompt-size limits; agentic traversal bounds concurrent anchor evaluation with a fixed worker pool; rewrite closure expansion runs in linear BFS/worklist order; and fixed-pool Dream slot guards recover cleanly from poisoned mutexes. [Observation draft workflow](../../crates/reliquary-application/src/observation_drafts.rs)
@@ -102,6 +105,8 @@ Application prepares Archive vectors using the whole-turn policy bound into the 
 ## Extension seams
 
 Put an operation here when it coordinates distinct owners, translates semantic results into named product policy, or needs to validate provenance across a workflow. Put a single-store replay invariant in that store or owner-session; put provider routing in Switchboard; put host authorization and process lifecycle in Gateway.
+
+
 
 A standalone user-origin Memory uses the selected REL or PHY cut and the principal's stable request ID. A replay reuses the timestamp from the accepted revision so the writer can compare the original draft after reopening.
 

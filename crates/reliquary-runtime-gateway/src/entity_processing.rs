@@ -141,7 +141,7 @@ impl EntityStages<'_> {
                     }
                 }
                 if let Some(failure) = failure {
-                    return Err(failure);
+                    return Err(with_entity_counts(failure, &progress));
                 }
                 if !prefix_open {
                     progress.finish_status();
@@ -378,9 +378,29 @@ fn commit_fresh<T>(
     }
 }
 
+fn with_entity_counts(mut error: GatewayError, progress: &LiveStageProgress) -> GatewayError {
+    if let GatewayError::EntityInference { counts, .. } = &mut error {
+        *counts = Some(crate::LiveCounts {
+            completed: progress.completed,
+            pending: Some(progress.pending),
+            partial: false,
+        });
+    }
+    error
+}
+
 fn entity_inference_error(error: EntityWorkflowError) -> GatewayError {
     match error {
-        EntityWorkflowError::Endpoint(failure) => GatewayError::EntityInference { failure },
+        EntityWorkflowError::Endpoint { failure, decision } => GatewayError::EntityInference {
+            failure,
+            stage: LiveStage::EntityResolution,
+            route: if decision {
+                crate::LiveRoute::Decision
+            } else {
+                crate::LiveRoute::General
+            },
+            counts: None,
+        },
         EntityWorkflowError::InvalidMention(_)
         | EntityWorkflowError::MemoryUnavailable
         | EntityWorkflowError::MemoryTombstoned
@@ -397,7 +417,7 @@ fn retain_entity_failure(saved: &mut Option<GatewayError>, error: GatewayError) 
         | GatewayError::InvalidCredential
         | GatewayError::NativeImportConflict
         | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => (7, None),
-        GatewayError::EntityInference { failure } => {
+        GatewayError::EntityInference { failure, .. } => {
             let detail = crate::diagnostics::DiagnosticDetail::inference(*failure);
             let rank = if detail.blocks_provider() {
                 6

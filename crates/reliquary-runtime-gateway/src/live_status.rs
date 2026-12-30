@@ -477,10 +477,14 @@ impl LiveWork {
         };
         self.update(|entry| {
             if entry.item.workflow == LiveWorkflow::Processing && entry.item.stage == Some(stage) {
-                entry.provider_failure = result
-                    .as_ref()
-                    .err()
-                    .map(|error| DiagnosticDetail::inference(RuntimeEndpointFailure::from(error)));
+                entry.provider_failure = result.as_ref().err().map(|error| {
+                    DiagnosticDetail::inference_at(
+                        RuntimeEndpointFailure::from(error),
+                        stage,
+                        route,
+                        None,
+                    )
+                });
             }
         });
         result
@@ -912,9 +916,16 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
         GatewayError::StaleRelContext | GatewayError::StaleRetrieval => DiagnosticCode::StaleCut,
         GatewayError::OwnerSession(error) if error.is_processing_race() => DiagnosticCode::StaleCut,
         GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
-        GatewayError::PerceptionInference { failure, .. }
-        | GatewayError::EntityInference { failure } => {
+        GatewayError::PerceptionInference { failure, .. } => {
             return DiagnosticDetail::inference(*failure);
+        }
+        GatewayError::EntityInference {
+            failure,
+            stage,
+            route,
+            counts,
+        } => {
+            return DiagnosticDetail::inference_at(*failure, *stage, *route, *counts);
         }
         _ => DiagnosticCode::HostUnavailable,
     })

@@ -99,6 +99,9 @@ Gateway derives a stable explicit Memory request ID from the trusted host turn a
 
 ## Failure, recovery, and invariants
 
+A nonretryable Entity or embedding provider rejection yields a non-success Held processing receipt with a separate blocked diagnostic (not retry). Entity errors carry the actual extraction or resolution stage, General or Decision role, and durably settled mention counts across parallel drain. Accepted source records remain the resume authority; the driver does not automatically retry, reroute, or relax provider policy on 403.
+
+
 Authorization is checked at the Instance boundary and again for sensitive operations such as owner mutation, queue cancellation, and external memory delivery. Stale prepared retrieval is rejected against current owner state. Unknown host status leaves an operation held for later reconciliation; it is not interpreted as success or failure. Queue and stream journals replay bounded local state after restart; external recipient replay requires a fresh authorized snapshot. A real host's durability, status, idempotency, and cancellation behavior is outside the proof boundary of Gateway unit tests.
 
 Gateway emits operation outcomes on the `reliquary::diagnostics` target. It projects typed failures before a retry or a held result consumes them. Operation references correlate a synchronous host request with its Core error. A managed attempt uses its own reference. Native services can install the shared bounded local sink under their profile lease before mounting owners. The sink accepts only the normalized diagnostic fields and writes asynchronously. [Diagnostics implementation](../../crates/reliquary-runtime-gateway/src/diagnostics.rs) · [Operator workflow](../operator-workflow.md#read-runtime-diagnostics)
@@ -151,6 +154,8 @@ Add owner/domain semantics to Application or the relevant semantic package, not 
 ## Configured worker admission
 
 [Processing](../../crates/reliquary-runtime-gateway/src/instance_processing.rs) assigns unique leases to concurrent Insomnia claims. [Fixed Dream](../../crates/reliquary-runtime-gateway/src/fixed_dream.rs) passes endpoint quotas and bindings through the observed endpoint. Background loops check owner eligibility before admission. Perception retains the installed route pointer for lifecycle fencing while executing on the owner-specific endpoint. See [execution controls](../configured-runtime.md#execution-controls).
+
+
 
 ## Related docs
 

@@ -95,14 +95,26 @@ impl Visit for Fields {
         let name = field.name();
         let accepted = match name {
             "operation" | "phase" | "outcome" | "code" | "action" | "owner_kind" | "open_mode"
-            | "checkpoint" | "route" => {
+            | "checkpoint" | "route" | "stage" => {
                 !value.is_empty()
                     && value.len() <= 64
                     && value.bytes().all(|byte| {
                         byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
                     })
             }
-            "operation_ref" => {
+            "provider_category" => matches!(
+                value,
+                "unclassified"
+                    | "body_unavailable"
+                    | "body_too_large"
+                    | "moderation_or_content_policy"
+                    | "guardrail_block"
+                    | "budget_block"
+                    | "regional_restriction"
+                    | "permission_denied"
+                    | "provider_refusal"
+            ),
+            "operation_ref" | "provider_request_correlation" => {
                 value.len() == 32
                     && value
                         .bytes()
@@ -118,8 +130,19 @@ impl Visit for Fields {
     fn record_u64(&mut self, field: &Field, value: u64) {
         if matches!(
             field.name(),
-            "elapsed_ms" | "retry_after_ms" | "scheduled_delay_ms" | "provider_status"
+            "elapsed_ms"
+                | "retry_after_ms"
+                | "scheduled_delay_ms"
+                | "provider_status"
+                | "completed"
+                | "pending"
         ) {
+            self.0.insert(field.name().to_owned(), Value::from(value));
+        }
+    }
+
+    fn record_bool(&mut self, field: &Field, value: bool) {
+        if field.name() == "retryable" {
             self.0.insert(field.name().to_owned(), Value::from(value));
         }
     }

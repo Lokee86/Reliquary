@@ -162,6 +162,9 @@ Explicit Memory requests preserve the current header version. Readers that preda
 
 ## Native and copied-source import contracts
 
+A ProcessingReport can finish in Held with a separate blocked diagnostic when a nonretryable provider rejection occurs. Its retry field remains absent. The diagnostic can contain a typed stage, route, settled counts, status and sanitized category/correlation metadata, without request or response text. Explicitly resume a held scope only after provider or configuration review.
+
+
 `NativeImportPlan::from_path` prepares a bounded ChatGPT export or normalized manifest, optionally selected by a half-open RFC3339 window. `NativeImportPlan::from_hermes_copy` accepts a trusted host's already privacy-filtered text snapshot, including original profile/session scope, optional known branch/revision, ordered source message IDs, roles, timestamps, text, and provenance-only author metadata. Copy bytes and message sizes are bounded. The resulting receipt preserves the source digest and identity; a local Archive branch describes only the accepted copied view. Unknown source branch or parent identity is not asserted, and author metadata grants no PHY access.
 
 Insomnia can process an imported Episode containing one accepted turn up to the native import turn limit of 256 KiB. Supplemental Archive evidence and multi-turn Episodes use the 128 KiB text limit. Native import processing checks the complete Episode before claiming work and reuses accepted Episode identities on resume.

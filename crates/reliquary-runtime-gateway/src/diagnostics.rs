@@ -317,6 +317,18 @@ pub struct DiagnosticDetail {
     provider_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verification_attempts: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_category: Option<reliquary_switchboard::ProviderRejectionCategory>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_request_correlation: Option<reliquary_switchboard::ProviderRequestCorrelation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<crate::LiveStage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<crate::LiveRoute>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage_counts: Option<crate::LiveCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retryable: Option<bool>,
 }
 
 impl DiagnosticDetail {
@@ -330,6 +342,12 @@ impl DiagnosticDetail {
             retry_after_ms: None,
             provider_status: None,
             verification_attempts: None,
+            provider_category: None,
+            provider_request_correlation: None,
+            stage: None,
+            route: None,
+            stage_counts: None,
+            retryable: None,
         }
     }
 
@@ -348,11 +366,20 @@ impl DiagnosticDetail {
                 };
                 Self {
                     provider_status: Some(status),
+                    retryable: Some(status == 429 || transient_status(status)),
                     ..Self::new(code)
                 }
             }
+            ProviderRejected(rejection) => Self {
+                provider_status: Some(rejection.status),
+                provider_category: Some(rejection.category),
+                provider_request_correlation: rejection.request_correlation,
+                retryable: Some(transient_status(rejection.status)),
+                ..Self::new(DiagnosticCode::ProviderRejected)
+            },
             Backpressure { retry_after } => Self {
                 retry_after_ms: retry_after.map(milliseconds),
+                retryable: Some(true),
                 ..Self::new(DiagnosticCode::InferenceBackpressure)
             },
         }
@@ -361,6 +388,27 @@ impl DiagnosticDetail {
     pub(crate) fn verification_attempts(mut self, attempts: u32) -> Self {
         self.verification_attempts = Some(attempts);
         self
+    }
+
+    pub fn inference_at(
+        failure: RuntimeEndpointFailure,
+        stage: crate::LiveStage,
+        route: crate::LiveRoute,
+        counts: Option<crate::LiveCounts>,
+    ) -> Self {
+        let mut detail = Self::inference(failure);
+        detail.stage = Some(stage);
+        detail.route = Some(route);
+        detail.stage_counts = counts;
+        detail.retryable = Some(detail.is_processing_retry());
+        detail
+    }
+
+    pub(crate) fn stage(&self) -> Option<crate::LiveStage> {
+        self.stage
+    }
+    pub(crate) fn stage_counts(&self) -> Option<crate::LiveCounts> {
+        self.stage_counts
     }
 
     pub fn code(&self) -> DiagnosticCode {
@@ -486,6 +534,20 @@ fn report_problem(
 ) {
     if tracing::enabled!(target: TARGET, Level::WARN) {
         let reference = detail.operation_ref.to_string();
+        let correlation = detail.provider_request_correlation.map(|id| id.hex());
+        let stage = detail.stage.and_then(|stage| match stage {
+            crate::LiveStage::EntityExtraction => Some("entity_extraction"),
+            crate::LiveStage::EntityResolution => Some("entity_resolution"),
+            crate::LiveStage::Vectors => Some("vectors"),
+            crate::LiveStage::Dream => Some("dream"),
+            _ => None,
+        });
+        let route = detail.route.map(|route| match route {
+            crate::LiveRoute::General => "general",
+            crate::LiveRoute::Decision => "decision",
+            crate::LiveRoute::Embedding => "embedding",
+            crate::LiveRoute::MemoryContext => "memory_context",
+        });
         tracing::warn!(
             target: TARGET,
             operation, phase, outcome, operation_ref = reference.as_str(),
@@ -493,6 +555,11 @@ fn report_problem(
             action = detail.action.as_str(), retry_after_ms = detail.retry_after_ms,
             provider_status = detail.provider_status.map(u64::from),
             verification_attempts = detail.verification_attempts.map(u64::from),
+            provider_category = detail.provider_category.map(|category| category.as_str()),
+            provider_request_correlation = correlation.as_deref(),
+            stage, route, retryable = detail.retryable,
+            completed = detail.stage_counts.map(|counts| counts.completed as u64),
+            pending = detail.stage_counts.and_then(|counts| counts.pending.map(|value| value as u64)),
             scheduled_delay_ms = delay.map(milliseconds),
         );
     }

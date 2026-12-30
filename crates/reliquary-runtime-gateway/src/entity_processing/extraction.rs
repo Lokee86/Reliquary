@@ -141,7 +141,37 @@ impl EntityStages<'_> {
                 },
             );
             if let Some(error) = failure {
-                return Err(error);
+                let mut current = LiveStageProgress::new(ImportStage::EntityExtraction);
+                let scanned = targets.iter().try_for_each(|(owner, ids)| {
+                    self.instance.with_management_read(
+                        *owner,
+                        owner != &self.source,
+                        |read| {
+                            for &id in ids {
+                                let record = match read.memory_record(id, None) {
+                                    Ok(record) => record,
+                                    Err(MemoryError::TerminalTombstone) => continue,
+                                    Err(error) => return Err(OwnerSessionError::from(error)),
+                                };
+                                if record.archived || !read.memory_is_readable(id) {
+                                    continue;
+                                }
+                                if read.memory_routing_metadata(id).is_some() {
+                                    current.completed += 1;
+                                } else {
+                                    current.pending += 1;
+                                }
+                            }
+                            Ok::<_, OwnerSessionError>(())
+                        },
+                    )??;
+                    Ok::<_, GatewayError>(())
+                });
+                return Err(if scanned.is_ok() {
+                    super::with_entity_counts(error, &current)
+                } else {
+                    error
+                });
             }
         }
         progress.finish_status();
@@ -158,6 +188,9 @@ fn extraction_failure(error: EntityExtractionError) -> GatewayError {
     match error {
         EntityExtractionError::Endpoint(error) => GatewayError::EntityInference {
             failure: RuntimeEndpointFailure::from(&error),
+            stage: LiveStage::EntityExtraction,
+            route: crate::LiveRoute::General,
+            counts: None,
         },
         other => OwnerSessionError::Record(other.to_string()).into(),
     }

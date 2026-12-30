@@ -32,6 +32,7 @@ enum ProcessingFault {
     None,
     RecoverableReplies,
     Backpressure,
+    EntityBlocked,
 }
 
 struct Provider {
@@ -135,7 +136,19 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
     let request: Value = serde_json::from_slice(&body).unwrap();
     let schema = request["response_format"]["json_schema"]["name"]
         .as_str()
-        .unwrap_or("embedding_or_decision");
+        .unwrap_or_else(|| {
+            if request["input"].as_array().is_some_and(|inputs| {
+                inputs.iter().any(|input| {
+                    input
+                        .as_str()
+                        .is_some_and(|text| text.contains(PROJECT) || text.contains(PRIVATE))
+                })
+            }) {
+                "embedding_imported_memory"
+            } else {
+                "embedding_or_decision"
+            }
+        });
     let first = {
         let mut calls = calls.lock().unwrap();
         let first = !calls.iter().any(|call| call == schema);
@@ -149,16 +162,19 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
         (ProcessingFault::Backpressure, "insomnia_authority_disposition_ledger", true) => {
             "429 Too Many Requests"
         }
+        (ProcessingFault::EntityBlocked, "entity_resolution", true) => "403 Forbidden",
         _ => "200 OK",
     };
     let body = if response == "200 OK" {
         provider_reply(&request, fault).to_string()
+    } else if response == "403 Forbidden" {
+        json!({"error":{"code":"UNTRUSTED_FIXTURE_SENTINEL","message":"UNTRUSTED_FIXTURE_SENTINEL"}}).to_string()
     } else {
         "{}".to_owned()
     };
     write!(
         stream,
-        "HTTP/1.1 {response}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {response}\r\nContent-Type: application/json\r\nx-request-id: req_UNTRUSTED_FIXTURE_SENTINEL\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     ).unwrap();
 }
@@ -639,6 +655,102 @@ fn only(items: &Value) -> &Value {
     let items = items.as_array().expect("expected a JSON array");
     assert_eq!(items.len(), 1, "{items:?}");
     &items[0]
+}
+
+#[test]
+fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reembedding() {
+    let provider = Provider::with_fault(ProcessingFault::EntityBlocked);
+    let cli = Cli::new(provider.addr.port());
+    let (rel, phy, config, input) = ("block.rel", "block.phy", "block.cfg", "block.json");
+    let base = format!("http://{}", provider.addr);
+    cli.add_key(config);
+    for (route, model) in [
+        ("general", "fixture"),
+        ("entity-extraction", "extraction-fixture"),
+        ("entity-resolution", "fixture"),
+    ] {
+        cli.set_route(config, route, model, &base, &["--provider", "openai-ready"]);
+    }
+    cli.set_route(config, "general-decision", "decision-fixture", &base, &[]);
+    cli.set_route(
+        config,
+        "embedding",
+        "embed-fixture",
+        &base,
+        &["--dimensions", "2"],
+    );
+    cli.json(&["rel", "create", rel]);
+    cli.json(&["phy", "create", phy]);
+    fs::write(
+        input,
+        json!([{
+            "id":"chat","current_node":"accepted","mapping":{
+                "accepted":{"id":"accepted","parent":null,"children":[],"message":{
+                    "id":"accepted","author":{"role":"user"},"create_time":1000,
+                    "content":{"content_type":"text","parts":[format!("{PROJECT} {PRIVATE}")]}
+                }}
+            }
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let imported = cli.json(&[
+        "rel", "import", rel, "--source", input, "--format", "chatgpt",
+    ]);
+    let process = [
+        "rel",
+        "process",
+        rel,
+        "--config",
+        config,
+        "--until",
+        "ready",
+        "--import",
+        imported["import_id"].as_str().unwrap(),
+        "--phy",
+        phy,
+        "--max-episodes",
+        "1",
+    ];
+    let (ok, output) = cli.execute(&process, b"").unwrap();
+    assert!(!ok);
+    assert!(!output.contains("UNTRUSTED_FIXTURE_SENTINEL"));
+    let held: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(held["report"]["state"], "held");
+    let blocked = &held["report"]["blocked"];
+    assert_eq!(blocked["provider_status"], 403);
+    assert_eq!(blocked["stage"], "entity_resolution");
+    assert_eq!(blocked["route"], "general");
+    assert_eq!(blocked["retryable"], false);
+    assert!(
+        blocked["provider_request_correlation"]
+            .as_str()
+            .is_some_and(|id| id.len() == 32)
+    );
+    assert!(held["report"]["retry"].is_null());
+    assert_eq!(held["report"]["stages"][1]["state"], "complete");
+    assert_eq!(held["report"]["stages"][3]["state"], "held");
+    let count = |schema: &str| {
+        provider
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.as_str() == schema)
+            .count()
+    };
+    assert_eq!(
+        count("entity_resolution"),
+        1,
+        "no automatic provider refusal retry"
+    );
+    let vectors = count("embedding_imported_memory");
+    assert!(vectors > 0);
+    let extraction = count("insomnia_memory_entity_mentions");
+    // An explicit operator retry uses the same accepted owners and vectors.
+    assert_eq!(cli.json(&process)["report"]["state"], "ready");
+    assert_eq!(count("embedding_imported_memory"), vectors);
+    assert_eq!(count("insomnia_memory_entity_mentions"), extraction);
 }
 
 #[test]

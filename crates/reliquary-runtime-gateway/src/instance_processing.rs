@@ -14,8 +14,8 @@ use crate::{
 };
 use reliquary_application::live_processing::{LiveProcessingSelection, LiveStageProgress};
 use reliquary_application::processing_plan::{
-    ImportProcessingTarget, InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress, StageState,
-    import_plan_identity, import_stages, inspect_insomnia_work,
+    ImportProcessingTarget, ImportStage, InsomniaProgress, MAX_PROCESS_EPISODES, StageProgress,
+    StageState, import_plan_identity, import_stages, inspect_insomnia_work,
 };
 use reliquary_owner_session::{ImportControlProgress, ImportRetryTarget, model::EpisodeId};
 use reliquary_switchboard::{
@@ -78,6 +78,8 @@ pub struct ProcessingReport {
     /// Remaining selected provider pause, distinct from the earliest queued Episode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_retry_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<DiagnosticDetail>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub live_stages: Vec<LiveStageProgress>,
 }
@@ -217,26 +219,53 @@ impl ProcessingLive {
         error: GatewayError,
     ) -> Result<ProcessingReport, GatewayError> {
         let detail = processing_diagnostic(&error, self.provider_diagnostic());
-        if !detail.is_processing_retry() {
+        let state = if detail.is_processing_retry() {
+            report.state = ProcessingState::Deferred;
+            report.retry = Some(detail);
+            StageState::Deferred
+        } else if detail.blocks_provider() || detail.code() == DiagnosticCode::ProviderRejected {
+            // Preserve the actual nonretryable provider disposition as a
+            // successful transport of a non-success processing receipt.
+            // The caller can park this scope; accepted owner records remain.
+            report.state = ProcessingState::Held;
+            report.retry = None;
+            report.blocked = Some(detail);
+            StageState::Held
+        } else {
             report.state = ProcessingState::Failed;
             return Err(error);
+        };
+        let failing_stage = match detail.stage() {
+            Some(LiveStage::EntityExtraction) => Some(ImportStage::EntityExtraction),
+            Some(LiveStage::EntityResolution) => Some(ImportStage::Entity),
+            Some(LiveStage::Vectors) => Some(ImportStage::Vectors),
+            Some(LiveStage::Dream) => Some(ImportStage::Dream),
+            _ => None,
+        };
+        if let Some(stage) = report.stages.iter_mut().find(|stage| {
+            failing_stage.map_or(stage.state == StageState::Failed, |name| {
+                stage.stage == name
+            })
+        }) {
+            stage.state = state;
+            if let Some(counts) = detail.stage_counts() {
+                stage.completed = counts.completed;
+            }
         }
-        report.state = ProcessingState::Deferred;
-        report.retry = Some(detail);
-        if let Some(stage) = report
-            .stages
-            .iter_mut()
-            .find(|stage| stage.state == StageState::Failed)
-        {
-            stage.state = StageState::Deferred;
-        }
-        if let Some(stage) = report
-            .live_stages
-            .iter_mut()
-            .find(|stage| stage.state == StageState::Failed)
-        {
-            stage.state = StageState::Deferred;
-            stage.pending += stage.failed;
+        if let Some(stage) = report.live_stages.iter_mut().find(|stage| {
+            failing_stage.map_or(stage.state == StageState::Failed, |name| {
+                stage.stage == name
+            })
+        }) {
+            stage.state = state;
+            if let Some(counts) = detail.stage_counts() {
+                stage.completed = counts.completed;
+                if let Some(pending) = counts.pending {
+                    stage.pending = pending;
+                }
+            } else {
+                stage.pending += stage.failed;
+            }
             stage.failed = 0;
         }
         Ok(report.clone())
@@ -264,9 +293,14 @@ impl ProcessingLive {
                         }
                     }
                     ProcessingState::Held => {
-                        let detail = provider_diagnostic.unwrap_or_else(|| {
+                        let detail = report.blocked.or(provider_diagnostic).unwrap_or_else(|| {
                             DiagnosticDetail::new(DiagnosticCode::ProcessingHeld)
                         });
+                        if detail.blocks_provider()
+                            || detail.code() == DiagnosticCode::ProviderRejected
+                        {
+                            report.blocked = Some(detail);
+                        }
                         self.rel.held(detail);
                         diagnostics::report_deferred(
                             "owner_processing",
@@ -491,6 +525,7 @@ impl Gateway {
             insomnia: initial.clone(),
             retry: None,
             provider_retry_ms: None,
+            blocked: None,
             stages: options
                 .import_id
                 .as_ref()
@@ -579,6 +614,8 @@ impl Gateway {
                             report.insomnia = progress;
                             if report.state == ProcessingState::Deferred {
                                 report.retry = provider;
+                            } else if report.state == ProcessingState::Held {
+                                report.blocked = provider.filter(|detail| detail.blocks_provider());
                             }
                             if postprocess {
                                 report.state = ProcessingState::Running;
@@ -1049,6 +1086,9 @@ mod entity_pool_diagnostics_tests {
             failure: RuntimeEndpointFailure::Backpressure {
                 retry_after: Some(Duration::from_secs(3)),
             },
+            stage: LiveStage::EntityResolution,
+            route: LiveRoute::Decision,
+            counts: None,
         };
         let unrelated = DiagnosticDetail::inference(RuntimeEndpointFailure::InvalidResponse);
         for observed in [None, Some(unrelated)] {
@@ -1062,6 +1102,9 @@ mod entity_pool_diagnostics_tests {
     fn entity_pool_defers_local_capacity_without_pausing_provider() {
         let error = GatewayError::EntityInference {
             failure: RuntimeEndpointFailure::LocalCapacityTimeout,
+            stage: LiveStage::EntityResolution,
+            route: LiveRoute::Decision,
+            counts: None,
         };
         let diagnostic = processing_diagnostic(&error, None);
         assert_eq!(
@@ -1080,6 +1123,9 @@ mod entity_pool_diagnostics_tests {
     fn entity_pool_preserves_hard_provider_block() {
         let error = GatewayError::EntityInference {
             failure: RuntimeEndpointFailure::HttpStatus(403),
+            stage: LiveStage::EntityResolution,
+            route: LiveRoute::Decision,
+            counts: None,
         };
         let unrelated = DiagnosticDetail::inference(RuntimeEndpointFailure::RequestFailed);
         let diagnostic = processing_diagnostic(&error, Some(unrelated));

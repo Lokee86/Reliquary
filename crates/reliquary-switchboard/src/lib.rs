@@ -80,6 +80,7 @@ pub enum EmbeddingEndpointError {
     InvalidResponse(&'static str),
     Failure(String),
     HttpStatus(u16),
+    ProviderRejected(ProviderRejection),
 }
 
 impl fmt::Display for EmbeddingEndpointError {
@@ -451,6 +452,7 @@ pub enum GeneralEndpointError {
     InvalidConfiguration(&'static str),
     Failure(String),
     HttpStatus(u16),
+    ProviderRejected(ProviderRejection),
     Backpressure {
         message: String,
         retry_after: Option<Duration>,
@@ -670,6 +672,7 @@ pub enum DecisionEndpointError {
     InvalidConfiguration(&'static str),
     Failure(String),
     HttpStatus(u16),
+    ProviderRejected(ProviderRejection),
     Backpressure {
         message: String,
         retry_after: Option<Duration>,
@@ -737,7 +740,11 @@ mod device_auth;
 mod hosted_config;
 mod model_config;
 mod protected_config;
+mod provider_rejection;
 mod runtime_probe;
+pub use provider_rejection::{
+    ProviderRejection, ProviderRejectionCategory, ProviderRequestCorrelation,
+};
 mod transport;
 pub use config_document::ConfigObject;
 pub use configured::{
@@ -1017,6 +1024,9 @@ fn map_general_error(error: GeneralEndpointError) -> DecisionEndpointError {
         GeneralEndpointError::LocalCapacityTimeout => DecisionEndpointError::LocalCapacityTimeout,
         GeneralEndpointError::Failure(message) => DecisionEndpointError::Failure(message),
         GeneralEndpointError::HttpStatus(status) => DecisionEndpointError::HttpStatus(status),
+        GeneralEndpointError::ProviderRejected(rejection) => {
+            DecisionEndpointError::ProviderRejected(rejection)
+        }
     }
 }
 

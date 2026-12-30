@@ -96,6 +96,14 @@ impl ConfiguredEmbeddingEndpoint {
             .send().map_err(|_| EmbeddingEndpointError::Failure("provider request failed".into()))?;
         let status = response.status();
         if !status.is_success() {
+            if status.as_u16() == 403 {
+                return Err(EmbeddingEndpointError::ProviderRejected(
+                    ProviderRejection::from_response(
+                        response,
+                        self.completion_limited || timeout.is_some(),
+                    ),
+                ));
+            }
             return Err(EmbeddingEndpointError::HttpStatus(status.as_u16()));
         }
         let cap = u64::try_from(limit)
@@ -686,6 +694,14 @@ impl ConfiguredGeneralEndpoint {
             });
         }
         if !status.is_success() {
+            if status.as_u16() == 403 {
+                return Err(GeneralEndpointError::ProviderRejected(
+                    ProviderRejection::from_response(
+                        response,
+                        self.completion_limited || self.options.timeout_ms.is_some(),
+                    ),
+                ));
+            }
             return Err(GeneralEndpointError::HttpStatus(status.as_u16()));
         }
         // Codex SSE wire frames include reasoning, deltas and repeated snapshots.
@@ -901,6 +917,7 @@ impl ConfiguredGeneralEndpoint {
                 .and_then(|bytes| response_token_counts(bytes, codex));
             let http_error_status = match &response {
                 Err(GeneralEndpointError::HttpStatus(status)) => Some(*status),
+                Err(GeneralEndpointError::ProviderRejected(rejection)) => Some(rejection.status),
                 Err(GeneralEndpointError::Backpressure { .. }) => Some(429),
                 _ => None,
             };
@@ -1144,6 +1161,7 @@ fn parse_tool_call(
 /// Configured direct decision route using an API-key JSON endpoint.
 #[derive(Clone)]
 pub struct ConfiguredDecisionEndpoint {
+    completion_limited: bool,
     client: reqwest::blocking::Client,
     url: reqwest::Url,
     model: String,
@@ -1207,6 +1225,7 @@ impl ConfiguredDecisionEndpoint {
             .build()
             .map_err(|_| DecisionEndpointError::Failure("provider client setup failed".into()))?;
         Ok(Self {
+            completion_limited,
             client,
             url,
             model,
@@ -1252,6 +1271,11 @@ impl DecisionEndpoint for ConfiguredDecisionEndpoint {
             });
         }
         if !status.is_success() {
+            if status.as_u16() == 403 {
+                return Err(DecisionEndpointError::ProviderRejected(
+                    ProviderRejection::from_response(response, self.completion_limited),
+                ));
+            }
             return Err(DecisionEndpointError::HttpStatus(status.as_u16()));
         }
         let bytes = if max_response_bytes < MAX_RESPONSE_BYTES {

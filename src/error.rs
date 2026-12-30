@@ -264,8 +264,15 @@ impl From<GatewayError> for ProductError {
             | GatewayError::ProjectSource(_) => ProductErrorKind::Verification,
         };
         let diagnostic = match &error {
-            GatewayError::PerceptionInference { failure, .. }
-            | GatewayError::EntityInference { failure } => DiagnosticDetail::inference(*failure),
+            GatewayError::PerceptionInference { failure, .. } => {
+                DiagnosticDetail::inference(*failure)
+            }
+            GatewayError::EntityInference {
+                failure,
+                stage,
+                route,
+                counts,
+            } => DiagnosticDetail::inference_at(*failure, *stage, *route, *counts),
             GatewayError::HostStatusUnknown => {
                 DiagnosticDetail::new(DiagnosticCode::DeliveryUnconfirmed)
             }
