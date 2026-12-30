@@ -80,13 +80,28 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                 },
             )?;
             let phy = host.phy.expect("required PHY");
-            host.instance.validate_managed_stage_policy(
-                host.rel,
-                phy,
-                &configured,
-                perception,
-                ego,
-            )?;
+            let [rel_perception, phy_perception, rel_ego, phy_ego] = host
+                .instance
+                .managed_stage_availability(host.rel, phy, &configured, perception, ego)?;
+            // Do not start a subset silently when an explicitly requested stage cannot run.
+            if [rel_perception, phy_perception, rel_ego, phy_ego]
+                .iter()
+                .any(|value| matches!(*value, "disabled" | "blocked_configuration"))
+            {
+                let pending = |value| {
+                    if value == "available" {
+                        "pending"
+                    } else {
+                        value
+                    }
+                };
+                return Ok(
+                    json!({"operation":"managed_run", "stage":family, "ok":false, "status":"blocked", "stages":{
+                    "rel_perception":pending(rel_perception), "phy_perception":pending(phy_perception),
+                    "rel_ego":pending(rel_ego), "phy_ego":pending(phy_ego)
+                }, "durable":host.instance.managed_audit_status(host.rel, phy)?}),
+                );
+            }
             let retried_ego_verifications = if retry_held_ego {
                 host.instance.retry_held_rel_ego_verification(
                     phy,
