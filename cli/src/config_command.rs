@@ -20,8 +20,14 @@ pub(crate) fn run(args: &[String], input: impl Read) -> Result<Value, ProductErr
             validate_options(args, 1, &[("--config", false)])?;
             let config = open_or_default(args)?;
             let mut routes = serde_json::Map::new();
+            let mut model_advisories = Vec::new();
             for slot in ModelSlot::ALL {
                 let route = config.model(slot).map_err(config_error)?;
+                if let Some(route) = &route
+                    && let Some(advisory) = model_advisory(slot, route)
+                {
+                    model_advisories.push(advisory);
+                }
                 routes.insert(
                     slot.object_key().to_owned(),
                     route.map_or(Value::Null, route_report),
@@ -35,7 +41,7 @@ pub(crate) fn run(args: &[String], input: impl Read) -> Result<Value, ProductErr
                     "candidate_limit":retrieval.candidate_limit, "result_limit":retrieval.result_limit,
                     "lexical_weight":retrieval.lexical_weight, "semantic_weight":retrieval.semantic_weight,
                 },
-                "credentials":inventory(&config),
+                "credentials":inventory(&config), "model_advisories":model_advisories,
             }))
         }
         Some("verify") => {
@@ -51,8 +57,12 @@ pub(crate) fn run(args: &[String], input: impl Read) -> Result<Value, ProductErr
             }
             let runtime = operational::runtime(config_path(args))?;
             let readiness = match (online, route) {
-                (true, Some(route)) => runtime.online_probe_route(route).map_err(config_error)?,
-                (true, None) => runtime.online_probe().map_err(config_error)?,
+                (true, Some(route)) => runtime
+                    .online_probe_route(route)
+                    .map_err(|error| probe_error(args, error))?,
+                (true, None) => runtime
+                    .online_probe()
+                    .map_err(|error| probe_error(args, error))?,
                 (false, _) => runtime.readiness(),
             };
             Ok(
@@ -84,6 +94,68 @@ fn inventory(config: &ReliquaryConfig) -> Vec<Value> {
         .credentials()
         .map(|(id, kind)| json!({"id":id.as_str(),"auth_kind":format!("{kind:?}")}))
         .collect()
+}
+
+// Recommendations apply only to explicit legacy routes. They never rewrite a
+// profile, enable an absent route, or imply the provider has been contacted.
+fn model_advisory(slot: ModelSlot, route: &ModelRoute) -> Option<Value> {
+    let (model, suggested) = match route {
+        ModelRoute::General(route) if route.endpoint.provider == ModelProvider::OpenAiCodex => {
+            let suggested = match route.endpoint.model.as_str() {
+                "gpt-5.6-sol" | "gpt-6-sol" => "gpt-6.2-sol",
+                "gpt-5.6-luna" => "gpt-6-luna",
+                _ => return None,
+            };
+            (route.endpoint.model.as_str(), suggested)
+        }
+        ModelRoute::Decision(route)
+            if route.model == "typesafe/jev-1.13"
+                && slot == ModelSlot::EntityResolutionDecision =>
+        {
+            (route.model.as_str(), "typesafe/jev-1.16")
+        }
+        _ => return None,
+    };
+    Some(json!({
+        "route": slot.object_key(), "model":model, "suggested_model":suggested,
+        "reason":"legacy_default", "update_command": format!("config model set-{}",
+            slot.object_key().trim_start_matches("models.").replace('_', "-")),
+    }))
+}
+
+fn probe_error(args: &[String], error: ConfiguredRuntimeError) -> ProductError {
+    let ConfiguredRuntimeError::Probe { route, .. } = &error else {
+        return config_error(error);
+    };
+    let slot = ModelSlot::ALL.into_iter().find(|slot| {
+        slot.object_key().trim_start_matches("models.") == *route
+            || (*slot == ModelSlot::GeneralDecision && *route == "decision")
+    });
+    let Some(slot) = slot else {
+        return config_error(error);
+    };
+    let model = ReliquaryConfig::inspect(config_path(args))
+        .ok()
+        .and_then(|config| config.model(slot).ok().flatten())
+        .map(|route| route_report(route))
+        .and_then(|report| {
+            report
+                .get("model")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        });
+    let Some(model) = model else {
+        return config_error(error);
+    };
+    ProductError::new(
+        ProductErrorKind::Unavailable,
+        format!(
+            "{error}; configured model {model:?}; check provider availability and route settings with config show; if unavailable, explicitly use config model set-{} with the chosen model and existing route settings",
+            slot.object_key()
+                .trim_start_matches("models.")
+                .replace('_', "-")
+        ),
+    )
 }
 
 fn route_report(route: ModelRoute) -> Value {
