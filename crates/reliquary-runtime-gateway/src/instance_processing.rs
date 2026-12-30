@@ -260,12 +260,16 @@ pub(super) fn processing_diagnostic(
     provider: Option<DiagnosticDetail>,
 ) -> DiagnosticDetail {
     let boundary = work_failure(error);
-    if matches!(
-        boundary.code(),
-        DiagnosticCode::AuthorizationDenied
-            | DiagnosticCode::AuthorizationRevoked
-            | DiagnosticCode::Conflict
-    ) {
+    // A pool's sticky failed call must not be displaced by another worker's
+    // later success or a different transient LiveWork observation.
+    if matches!(error, GatewayError::EntityInference { .. })
+        || matches!(
+            boundary.code(),
+            DiagnosticCode::AuthorizationDenied
+                | DiagnosticCode::AuthorizationRevoked
+                | DiagnosticCode::Conflict
+        )
+    {
         boundary
     } else {
         provider.unwrap_or(boundary)
@@ -873,5 +877,38 @@ impl Instance {
             })?
         }
         self.insomnia_progress(owner, import_id)
+    }
+}
+
+#[cfg(test)]
+mod entity_pool_diagnostics_tests {
+    use super::*;
+    use reliquary_switchboard::RuntimeEndpointFailure;
+    use std::time::Duration;
+
+    #[test]
+    fn entity_pool_preserves_backpressure_after_siblings_drain() {
+        let error = GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::Backpressure {
+                retry_after: Some(Duration::from_secs(3)),
+            },
+        };
+        let unrelated = DiagnosticDetail::inference(RuntimeEndpointFailure::InvalidResponse);
+        for observed in [None, Some(unrelated)] {
+            let diagnostic = processing_diagnostic(&error, observed);
+            assert_eq!(diagnostic.code(), DiagnosticCode::InferenceBackpressure);
+            assert_eq!(diagnostic.retry_delay(), Some(Duration::from_secs(3)));
+        }
+    }
+
+    #[test]
+    fn entity_pool_preserves_hard_provider_block() {
+        let error = GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::HttpStatus(403),
+        };
+        let unrelated = DiagnosticDetail::inference(RuntimeEndpointFailure::RequestFailed);
+        let diagnostic = processing_diagnostic(&error, Some(unrelated));
+        assert!(diagnostic.blocks_provider());
+        assert!(!diagnostic.is_processing_retry());
     }
 }

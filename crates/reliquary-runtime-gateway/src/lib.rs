@@ -121,6 +121,11 @@ pub enum GatewayError {
         phase: &'static str,
         failure: reliquary_switchboard::RuntimeEndpointFailure,
     },
+    /// A sanitized provider failure from the Entity worker pool. Carries the
+    /// failed call's disposition even when a sibling later succeeds.
+    EntityInference {
+        failure: reliquary_switchboard::RuntimeEndpointFailure,
+    },
     IncompleteHostContract(RuntimeCapability),
     UnsupportedHostCapability(RuntimeCapability),
     RoutedMemory(String),
@@ -195,6 +200,7 @@ impl fmt::Display for GatewayError {
             Self::PerceptionInference { phase, .. } => {
                 write!(f, "Perception {phase} inference could not complete")
             }
+            Self::EntityInference { .. } => f.write_str("Entity inference could not complete"),
             Self::IncompleteHostContract(capability) => {
                 write!(f, "host queue contract is incomplete for {capability:?}")
             }
