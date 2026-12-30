@@ -423,3 +423,152 @@ fn live_rel_and_phy_resume_the_verification_and_graph_receipts() {
         fs::remove_file(path).unwrap();
     }
 }
+
+#[test]
+fn routed_import_counts_accumulate_across_capture_pages_and_reopen() {
+    use reliquary_container::Container;
+    use reliquary_memory_core::{MemoryDraft, MemoryStore};
+    use reliquary_owner_session::{MemoryVectorRow, PhyWriter};
+    use std::{fs, path::PathBuf};
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("routed-dream-progress-{}.phy", std::process::id()));
+    let owner_id = [0x68; 16];
+    let _ = fs::remove_file(&path);
+    drop(PhyWriter::create_path(&path, owner_id).unwrap());
+    let mut container = Container::open_writer(&path).unwrap();
+    let mut store = MemoryStore::open(&container).unwrap();
+    let rows: Vec<MemoryVectorRow> = ["Old plan", "New schedule", "New owner"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let time = i as i64 + 1;
+            let record = store
+                .publish_versioned_creation(
+                    &mut container,
+                    MemoryDraft {
+                        title: title.into(),
+                        content: format!("{title} is recorded."),
+                        mutation_id: title.into(),
+                        category: "fact".into(),
+                        memory_type: "semantic".into(),
+                        authority_kind: "user".into(),
+                        temporal_status: "current".into(),
+                        scope: "user".into(),
+                        lifecycle_state: if i == 0 { "knowledge" } else { "extracted" }.into(),
+                        archived: false,
+                        parent_id: None,
+                        superseded_by: None,
+                        source_node_id: None,
+                        content_source_conversation_id: None,
+                        content_source_node_id: None,
+                        grounding_source_conversation_id: None,
+                        grounding_source_node_id: None,
+                        source_episode_id: None,
+                        source_ref: None,
+                        source_time_ns: Some(time),
+                        temporal_inference: None,
+                        created_at_ns: time,
+                        updated_at_ns: time,
+                    },
+                    time,
+                )
+                .unwrap()
+                .revision
+                .record;
+            MemoryVectorRow {
+                memory_id: record.id,
+                revision: record.revision,
+                body_id: record.body_id,
+                vector: vec![1.0, 0.0],
+            }
+        })
+        .collect();
+    container.sync().unwrap();
+    drop(container);
+    let sources = [rows[1].memory_id, rows[2].memory_id];
+    let mut phy = PhyWriter::open_path_current(&path).unwrap();
+    let profile = phy.publish_compatibility_profile(profile()).unwrap();
+    phy.publish_memory_vectors(profile, &rows).unwrap();
+    let script = Script::default();
+    let run = FixedDreamRun {
+        scope: FixedDreamRun::live_scope(
+            owner_id,
+            Some("multi-page-import"),
+            script.model(),
+            [0; 32],
+        ),
+        model: script.model(),
+        profile,
+        route_policy: [0; 32],
+    };
+    let read_counts = |owner: &PhyWriter| {
+        native_dream_counts(
+            &owner.management_read().unwrap(),
+            &sources,
+            &BTreeSet::new(),
+            owner_id,
+            "multi-page-import",
+            true,
+        )
+    };
+    assert_eq!(
+        (read_counts(&phy).settled, read_counts(&phy).remaining),
+        (0, 2)
+    );
+    for (i, source) in sources.iter().enumerate() {
+        // One-source pages exercise the same durable resume boundary as
+        // larger native captures without a huge synthetic inference workload.
+        let mut writer = DreamOwnerWriter::Phy(&mut phy);
+        for attempt in 0..4 {
+            match prepare_fixed_dream(&mut writer, &run, &[*source], &BTreeSet::new()).unwrap() {
+                FixedDreamNext::Evaluate(work) => {
+                    work.evaluate(
+                        &DreamClassifier::new(script.clone()),
+                        &DreamVerifier::new(script.clone()),
+                        1,
+                        || false,
+                        |id, rows| save_fixed_dream(&mut writer, id, rows),
+                    )
+                    .unwrap()
+                    .unwrap();
+                }
+                FixedDreamNext::Publish { capture, .. } => {
+                    assert!(
+                        publish_fixed_dream(&mut writer, capture, &BTreeSet::new(), 100 + i as i64)
+                            .unwrap()
+                    );
+                    settle_fixed_dream(&mut writer, capture, 100 + i as i64).unwrap();
+                }
+                FixedDreamNext::Complete => break,
+                _ => panic!("unexpected legacy pass during page {i}, iteration {attempt}"),
+            }
+        }
+        let counts = read_counts(&phy);
+        assert_eq!(
+            (counts.settled, counts.remaining),
+            (i + 1, sources.len() - i - 1)
+        );
+        let calls = script.calls();
+        drop(phy);
+        phy = PhyWriter::open_path_current(&path).unwrap();
+        assert_eq!(read_counts(&phy), counts);
+        assert!(matches!(
+            prepare_fixed_dream(
+                &mut DreamOwnerWriter::Phy(&mut phy),
+                &run,
+                &[*source],
+                &BTreeSet::new()
+            )
+            .unwrap(),
+            FixedDreamNext::Complete
+        ));
+        assert_eq!(
+            script.calls(),
+            calls,
+            "reopen must not rerun completed inference"
+        );
+    }
+    drop(phy);
+    fs::remove_file(path).unwrap();
+}

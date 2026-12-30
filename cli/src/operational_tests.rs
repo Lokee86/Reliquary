@@ -33,6 +33,7 @@ enum ProcessingFault {
     RecoverableReplies,
     Backpressure,
     SlowInsomnia,
+    ProbeUnavailable,
 }
 
 struct Provider {
@@ -150,6 +151,7 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
         thread::sleep(Duration::from_millis(2200));
     }
     let response = match (fault, schema, first) {
+        (ProcessingFault::ProbeUnavailable, "readiness_probe", _) => "404 Not Found",
         (ProcessingFault::RecoverableReplies, "insomnia_memory_entity_mentions", true) => {
             "503 Service Unavailable"
         }
@@ -1032,6 +1034,36 @@ fn live_stage_status_and_run_use_the_root_coordinator() {
             "complete"
         );
     }
+}
+
+#[test]
+fn online_model_probe_failure_reports_preserved_model_selection() {
+    let provider = Provider::with_fault(ProcessingFault::ProbeUnavailable);
+    let cli = Cli::new(provider.addr.port());
+    let path = "unavailable-model.cfg";
+    cli.add_key(path);
+    cli.set_route(
+        path,
+        "general",
+        "unavailable-fixture-model",
+        &format!("http://{}", provider.addr),
+        &["--provider", "openai-ready"],
+    );
+    let before = fs::read(cli.root.join(path)).unwrap();
+    let error = cli
+        .execute(
+            &[
+                "config", "verify", "--online", "--route", "general", "--config", path,
+            ],
+            b"",
+        )
+        .unwrap_err();
+    let message = error.message();
+    assert!(message.contains("unavailable-fixture-model"));
+    assert!(message.contains("general provider probe failed"));
+    assert!(message.contains("config model set-general"));
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(fs::read(cli.root.join(path)).unwrap(), before);
 }
 
 #[test]
