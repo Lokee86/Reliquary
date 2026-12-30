@@ -29,12 +29,22 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                     ("--config", false),
                     ("--profile-dir", false),
                     ("--wait-seconds", false),
+                    ("--retry-held-ego", false),
+                    ("--import-drain", false),
                 ],
             )?;
             let phy_path = required_option(args, "--phy")?;
             let wait_seconds = number_option::<u64>(args, "--wait-seconds")?.unwrap_or(300);
             if !(1..=86400).contains(&wait_seconds) {
                 return Err(invalid("--wait-seconds must be between 1 and 86400"));
+            }
+            let retry_held_ego = args.iter().any(|arg| arg == "--retry-held-ego");
+            let import_drain = args.iter().any(|arg| arg == "--import-drain");
+            if import_drain && !ego {
+                return Err(invalid("--import-drain is only used for Ego"));
+            }
+            if retry_held_ego && !ego {
+                return Err(invalid("--retry-held-ego is only used for Ego"));
             }
             let profile = if ego {
                 let path = Path::new(required_option(args, "--profile-dir")?);
@@ -77,6 +87,17 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                 perception,
                 ego,
             )?;
+            let retried_ego_verifications = if retry_held_ego {
+                host.instance.retry_held_rel_ego_verification(
+                    phy,
+                    host.rel,
+                    profile.expect("required Ego profile"),
+                    &configured,
+                )?
+            } else {
+                0
+            };
+            let before = host.instance.managed_audit_status(host.rel, phy)?;
             let interrupt = interruption::InterruptGuard::install()?;
             // Route binding and activation use only this dedicated local Gateway.
             // The same configured dispatcher is shared by both native workers.
@@ -90,10 +111,23 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
             let mut ego_worker = profile
                 .map(|profile| {
                     // A UTF-8 byte upper bound is conservative without a provider-specific tokenizer.
-                    host.instance
-                        .start_ego_worker(phy, &[host.rel], profile, &configured, |text| {
-                            text.len() as u64
-                        })
+                    if import_drain {
+                        host.instance.start_ego_import_worker(
+                            phy,
+                            &[host.rel],
+                            profile,
+                            &configured,
+                            |text| text.len() as u64,
+                        )
+                    } else {
+                        host.instance.start_ego_worker(
+                            phy,
+                            &[host.rel],
+                            profile,
+                            &configured,
+                            |text| text.len() as u64,
+                        )
+                    }
                 })
                 .transpose()?;
 
@@ -103,7 +137,27 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                 let rel_status = host.instance.live_status(host.rel, OwnerKind::Rel)?;
                 let phy_status = host.instance.live_status(phy, OwnerKind::Phylactery)?;
                 let durable = host.instance.managed_audit_status(host.rel, phy)?;
-                let idle = scheduled_idle(&durable, &rel_status, &phy_status, perception, ego);
+                let idle = scheduled_idle(&durable, &rel_status, &phy_status, perception, ego)
+                    && (!import_drain || durable.phy_ego_current);
+                // The held REL must not block the other requested work. Stop
+                // once that independent work reaches its ordinary idle cut.
+                if ego
+                    && durable.phy_ego_revision.is_some()
+                    && verification_held(&rel_status)
+                    && scheduled_idle(&durable, &rel_status, &phy_status, perception, false)
+                    && if import_drain {
+                        durable.phy_ego_current
+                            && workflow_idle(
+                                &phy_status,
+                                LiveWorkflow::Ego,
+                                perception && durable.phy_ego_shared_idle,
+                            )
+                    } else {
+                        phy_ego_idle(&phy_status, perception && durable.phy_ego_shared_idle)
+                    }
+                {
+                    break ("held", rel_status, phy_status);
+                }
                 if idle {
                     let since = idle_since.get_or_insert_with(Instant::now);
                     if since.elapsed() >= Duration::from_secs(1) {
@@ -143,11 +197,27 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                 "operation":"managed_run", "stage":family,
                 "ok":outcome == "quiescent",
                 "status":outcome, "durable":durable,
+                "retried_ego_verifications": retried_ego_verifications,
+                "import_drain": import_drain,
+                "stages": {
+                    "rel_perception": stage_outcome(perception, &rel_status, LiveWorkflow::Perception, durable.rel_perception.bootstrap_complete && !durable.rel_perception.active_work, !before.rel_perception.bootstrap_complete, outcome),
+                    "phy_perception": stage_outcome(perception, &phy_status, LiveWorkflow::Perception, durable.phy_perception.bootstrap_complete && !durable.phy_perception.active_work, !before.phy_perception.bootstrap_complete, outcome),
+                    "rel_ego": stage_outcome(ego, &rel_status, LiveWorkflow::Ego, durable.rel_ego_revision.is_some(), durable.rel_ego_revision != before.rel_ego_revision, outcome),
+                    "phy_ego": stage_outcome(ego, &phy_status, LiveWorkflow::Ego, durable.phy_ego_revision.is_some(), durable.phy_ego_revision != before.phy_ego_revision, outcome),
+                },
                 "last_live":{"rel":rel_status, "phy":phy_status},
             }))
         }
         _ => Err(invalid("managed stage requires status or run")),
     }
+}
+
+fn verification_held(snapshot: &LiveStatusSnapshot) -> bool {
+    snapshot.items.iter().any(|item| {
+        item.workflow == LiveWorkflow::Ego
+            && item.stage == Some(reliquary_memory::LiveStage::Verification)
+            && item.state == LiveState::Held
+    })
 }
 
 /// Idle must actually have been observed for every selected workflow. A
@@ -177,6 +247,73 @@ fn workflow_idle(
             })
 }
 
+/// A routine cadence hold is not an exhausted verification or provider pause.
+fn phy_ego_idle(snapshot: &LiveStatusSnapshot, shared: bool) -> bool {
+    workflow_idle(snapshot, LiveWorkflow::Ego, shared)
+        || (!snapshot.truncated
+            && snapshot
+                .items
+                .iter()
+                .any(|item| item.workflow == LiveWorkflow::Ego && cadence_hold(item))
+            && snapshot
+                .items
+                .iter()
+                .filter(|item| item.workflow == LiveWorkflow::Ego)
+                .all(|item| {
+                    matches!(item.state, LiveState::Idle | LiveState::Complete)
+                        || cadence_hold(item)
+                }))
+}
+
+fn cadence_hold(item: &reliquary_memory::LiveStatusItem) -> bool {
+    item.state == LiveState::Held
+        && item
+            .diagnostic
+            .as_ref()
+            .is_some_and(|detail| detail.code() == reliquary_memory::DiagnosticCode::AuditCadence)
+}
+
+fn stage_outcome(
+    selected: bool,
+    snapshot: &LiveStatusSnapshot,
+    workflow: LiveWorkflow,
+    durable: bool,
+    changed: bool,
+    outcome: &str,
+) -> &'static str {
+    if !selected {
+        return "not_requested";
+    }
+    let items: Vec<_> = snapshot
+        .items
+        .iter()
+        .filter(|item| item.workflow == workflow)
+        .collect();
+    if items
+        .iter()
+        .any(|item| item.state == LiveState::Held && !cadence_hold(item))
+    {
+        return "held";
+    }
+    if items.iter().any(|item| item.state == LiveState::Retrying) {
+        return "retrying";
+    }
+    if durable
+        && (workflow_idle(snapshot, workflow, true)
+            || (workflow == LiveWorkflow::Ego && phy_ego_idle(snapshot, true)))
+    {
+        if changed {
+            "complete"
+        } else {
+            "no_eligible_work"
+        }
+    } else if outcome == "interrupted" {
+        "interrupted"
+    } else {
+        "pending"
+    }
+}
+
 fn scheduled_idle(
     status: &ManagedAuditStatus,
     rel: &LiveStatusSnapshot,
@@ -197,11 +334,7 @@ fn scheduled_idle(
             || (status.rel_ego_revision.is_some()
                 && status.phy_ego_revision.is_some()
                 && workflow_idle(rel, LiveWorkflow::Ego, false)
-                && workflow_idle(
-                    phy,
-                    LiveWorkflow::Ego,
-                    perception && status.phy_ego_shared_idle,
-                )))
+                && phy_ego_idle(phy, perception && status.phy_ego_shared_idle)))
 }
 
 #[cfg(test)]
@@ -241,6 +374,53 @@ mod tests {
             items,
             truncated: false,
         }
+    }
+
+    #[test]
+    fn held_verification_is_not_scheduled_idle() {
+        let settled = PerceptionProgressStatus {
+            bootstrap_complete: true,
+            active_work: false,
+        };
+        let durable = ManagedAuditStatus {
+            rel_perception: settled,
+            phy_perception: settled,
+            rel_ego_revision: Some(1),
+            phy_ego_revision: Some(1),
+            rel_ego_current: false,
+            phy_ego_current: true,
+            phy_ego_shared_idle: true,
+        };
+        let mut held = item(LiveWorkflow::Ego, LiveState::Held, None);
+        held.stage = Some(reliquary_memory::LiveStage::Verification);
+        held.attempt = Some(4);
+        let rel = snapshot(vec![held]);
+        let phy = snapshot(vec![item(LiveWorkflow::Ego, LiveState::Idle, None)]);
+        assert!(verification_held(&rel));
+        assert!(!scheduled_idle(&durable, &rel, &phy, false, true));
+        assert!(workflow_idle(&phy, LiveWorkflow::Ego, false));
+        let mut cadence = item(LiveWorkflow::Ego, LiveState::Held, None);
+        cadence.stage = Some(reliquary_memory::LiveStage::Audit);
+        cadence.diagnostic = Some(reliquary_memory::DiagnosticDetail::new(
+            reliquary_memory::DiagnosticCode::AuditCadence,
+        ));
+        assert!(phy_ego_idle(&snapshot(vec![cadence]), false));
+        assert!(!phy_ego_idle(
+            &snapshot(vec![item(LiveWorkflow::Ego, LiveState::Retrying, None)]),
+            false
+        ));
+
+        let args = [
+            "run",
+            "fixture.rel",
+            "--retry-held-ego",
+            "--phy",
+            "fixture.phy",
+        ]
+        .map(str::to_owned);
+        assert!(
+            validate_options(&args, 2, &[("--retry-held-ego", false), ("--phy", false)]).is_ok()
+        );
     }
 
     #[test]

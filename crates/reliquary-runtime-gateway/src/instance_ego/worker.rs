@@ -14,6 +14,7 @@ use crate::{
 use reliquary_application::{
     ego_pending::{
         AcceptedEgoBatch, EgoBatchKey, EgoPendingError, EgoPendingWork, EgoRun, EgoRunKind,
+        RelVerificationCategory, RelVerificationFailure,
     },
     ego_phy::PhySummaryError,
     ego_rel_workflow::RelEgoError,
@@ -88,9 +89,41 @@ pub(super) struct EgoWorker {
 struct EgoRetry {
     failures: usize,
     at: Instant,
+    parked: bool,
 }
 
 impl Gateway {
+    /// Reset only the exhausted verification budget for the selected authorized
+    /// REL's next sealed run. The caller must drain an existing worker first.
+    pub fn retry_held_rel_ego_verification(
+        &self,
+        instance: &Arc<Instance>,
+        phy: OwnerId,
+        source: OwnerId,
+        profile_dir: &Path,
+        route: [u8; 32],
+    ) -> Result<usize, GatewayError> {
+        if !Arc::ptr_eq(&self.owners, &instance.owners) || !profile_dir.is_dir() {
+            return Err(GatewayError::HostAdapter(
+                "invalid Ego profile admission".into(),
+            ));
+        }
+        instance.ego_phy_writer_mount(phy)?;
+        instance.authorize_rel_access(source)?;
+        let unavailable = |_| GatewayError::RetrievalUnavailable("Ego pending work unavailable");
+        let mut pending =
+            EgoPendingWork::open(&profile_dir.join("ego-pending.sqlite3")).map_err(unavailable)?;
+        let Some(run) = pending.ready_run(phy.0, source.0).map_err(unavailable)? else {
+            return Ok(0);
+        };
+        if run.route != route {
+            return Ok(0);
+        }
+        pending
+            .retry_held_rel_verification(run)
+            .map_err(unavailable)
+    }
+
     pub fn start_ego_worker(
         &self,
         instance: Arc<Instance>,
@@ -219,7 +252,7 @@ impl OwnerWorkerDriver for EgoWorker {
                 .map_err(|_| "Ego retry state unavailable")?;
             if retry
                 .get(&owner)
-                .is_some_and(|entry| entry.at > Instant::now())
+                .is_some_and(|entry| entry.parked || entry.at > Instant::now())
             {
                 return Ok(OwnerWorkerPoll::Idle);
             }
@@ -250,6 +283,36 @@ impl OwnerWorkerDriver for EgoWorker {
                     }
                 }
                 Err(error) => {
+                    if let Some(failure) = error.1 {
+                        let attempts = failure.attempts as usize;
+                        // Reopened work may be held without making a provider
+                        // call, so do not rely on the in-memory stage marker.
+                        status.begin(LiveStage::Verification, reference, Some(attempts));
+                        if failure.held() {
+                            if let Ok(mut retry) = self.retry.lock() {
+                                retry.insert(
+                                    owner,
+                                    EgoRetry {
+                                        failures: attempts,
+                                        at: Instant::now(),
+                                        parked: true,
+                                    },
+                                );
+                            }
+                            diagnostics::report_deferred(
+                                "ego",
+                                "verification",
+                                &error.0,
+                                started.elapsed(),
+                                None,
+                            );
+                            status.held(error.0);
+                            return Ok(OwnerWorkerPoll::Idle);
+                        }
+                    }
+                    let failures = error.1.map_or(failures, |failure| {
+                        failure.attempts.saturating_sub(1) as usize
+                    });
                     const BACKOFF: [u64; 3] = [2, 10, 60];
                     let delay = Duration::from_secs(BACKOFF[failures.min(BACKOFF.len() - 1)]);
                     let at = Instant::now() + delay;
@@ -259,6 +322,7 @@ impl OwnerWorkerDriver for EgoWorker {
                             EgoRetry {
                                 failures: failures.saturating_add(1),
                                 at,
+                                parked: false,
                             },
                         );
                     }
@@ -529,6 +593,13 @@ impl EgoGeneral<'_> {
 }
 
 impl GeneralEndpoint for EgoGeneral<'_> {
+    fn contract_digest(&self, operation: &str) -> Option<[u8; 32]> {
+        self.endpoint.contract_digest(operation)
+    }
+    fn operation_model(&self, operation: &str) -> &str {
+        self.endpoint.operation_model(operation)
+    }
+
     fn model(&self) -> &str {
         self.endpoint.model()
     }
@@ -558,16 +629,16 @@ impl GeneralEndpoint for EgoGeneral<'_> {
     }
 }
 
-struct EgoPollError(DiagnosticDetail);
+struct EgoPollError(DiagnosticDetail, Option<RelVerificationFailure>);
 
 impl EgoPollError {
     fn new(code: DiagnosticCode) -> Self {
-        Self(DiagnosticDetail::new(code))
+        Self(DiagnosticDetail::new(code), None)
     }
 
     fn inference(failure: Option<RuntimeEndpointFailure>) -> Self {
         match failure {
-            Some(failure) => Self(DiagnosticDetail::inference(failure)),
+            Some(failure) => Self(DiagnosticDetail::inference(failure), None),
             None => Self::new(DiagnosticCode::InferenceInvalidResponse),
         }
     }
@@ -586,7 +657,7 @@ impl From<GatewayError> for EgoPollError {
                 Self::new(DiagnosticCode::AuthorizationDenied)
             }
             GatewayError::OwnerSession(error) => error.into(),
-            _ => Self(crate::live_status::work_failure(&error)),
+            _ => Self(crate::live_status::work_failure(&error), None),
         }
     }
 }
@@ -619,6 +690,32 @@ impl From<RelEgoError> for EgoPollError {
             RelEgoError::Embedding(error) => Self::inference(Some((&error).into())),
             RelEgoError::General(error) => Self::inference(Some((&error).into())),
             RelEgoError::Contract(_) => Self::new(DiagnosticCode::InferenceInvalidResponse),
+            RelEgoError::Verification(failure) => {
+                let code = match failure.category {
+                    RelVerificationCategory::ProviderSchema => {
+                        DiagnosticCode::EgoVerificationProviderSchema
+                    }
+                    RelVerificationCategory::ReplySchema => {
+                        DiagnosticCode::EgoVerificationReplySchema
+                    }
+                    RelVerificationCategory::CheckCount => {
+                        DiagnosticCode::EgoVerificationCheckCount
+                    }
+                    RelVerificationCategory::CheckBinding => {
+                        DiagnosticCode::EgoVerificationCheckBinding
+                    }
+                    RelVerificationCategory::CheckValue => {
+                        DiagnosticCode::EgoVerificationCheckValue
+                    }
+                    RelVerificationCategory::Replacement => {
+                        DiagnosticCode::EgoVerificationReplacement
+                    }
+                };
+                Self(
+                    DiagnosticDetail::new(code).verification_attempts(failure.attempts),
+                    Some(failure),
+                )
+            }
         }
     }
 }

@@ -113,6 +113,12 @@ pub enum DiagnosticCode {
     ProcessingHeld,
     ProcessingRetry,
     AuditCadence,
+    EgoVerificationProviderSchema,
+    EgoVerificationReplySchema,
+    EgoVerificationCheckCount,
+    EgoVerificationCheckBinding,
+    EgoVerificationCheckValue,
+    EgoVerificationReplacement,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -249,6 +255,36 @@ impl DiagnosticCode {
                 "Processing can resume from its saved work after the retry delay.",
                 Wait,
             ),
+            Self::EgoVerificationProviderSchema => (
+                "ego_verification_provider_schema",
+                "The provider response failed the structured Ego verification contract.",
+                None,
+            ),
+            Self::EgoVerificationReplySchema => (
+                "ego_verification_reply_schema",
+                "The Ego verification reply failed native schema decoding.",
+                None,
+            ),
+            Self::EgoVerificationCheckCount => (
+                "ego_verification_check_count",
+                "The Ego verification reply did not cover the required checks.",
+                None,
+            ),
+            Self::EgoVerificationCheckBinding => (
+                "ego_verification_check_binding",
+                "The Ego verification checks were duplicated or outside the admitted binding.",
+                None,
+            ),
+            Self::EgoVerificationCheckValue => (
+                "ego_verification_check_value",
+                "The Ego verification check was internally invalid.",
+                None,
+            ),
+            Self::EgoVerificationReplacement => (
+                "ego_verification_replacement",
+                "The Ego verification replacement checks did not match the admitted candidates.",
+                None,
+            ),
             Self::AuditCadence => (
                 "audit_cadence",
                 "The audit is waiting for enough owner changes.",
@@ -279,6 +315,8 @@ pub struct DiagnosticDetail {
     retry_after_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     provider_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    verification_attempts: Option<u32>,
 }
 
 impl DiagnosticDetail {
@@ -291,6 +329,7 @@ impl DiagnosticDetail {
             operation_ref: OperationReference::current_or_new(),
             retry_after_ms: None,
             provider_status: None,
+            verification_attempts: None,
         }
     }
 
@@ -317,6 +356,11 @@ impl DiagnosticDetail {
                 ..Self::new(DiagnosticCode::InferenceBackpressure)
             },
         }
+    }
+
+    pub(crate) fn verification_attempts(mut self, attempts: u32) -> Self {
+        self.verification_attempts = Some(attempts);
+        self
     }
 
     pub fn code(&self) -> DiagnosticCode {
@@ -448,6 +492,7 @@ fn report_problem(
             elapsed_ms = elapsed.map(milliseconds), code = detail.code.as_str(),
             action = detail.action.as_str(), retry_after_ms = detail.retry_after_ms,
             provider_status = detail.provider_status.map(u64::from),
+            verification_attempts = detail.verification_attempts.map(u64::from),
             scheduled_delay_ms = delay.map(milliseconds),
         );
     }

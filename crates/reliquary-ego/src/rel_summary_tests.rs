@@ -141,10 +141,10 @@ fn rejects_missing_duplicate_or_unknown_checks() {
         packet.parse(json!({"points": vec![item.clone(); 6]})),
         Err(Error::InvalidSynthesis)
     ));
-    for checks in [
-        vec![check(0)],
-        vec![check(0), check(0)],
-        vec![check(0), check(2)],
+    for (checks, expected) in [
+        (vec![check(0)], Error::VerificationCount),
+        (vec![check(0), check(0)], Error::VerificationBinding),
+        (vec![check(0), check(2)], Error::VerificationBinding),
     ] {
         let drafts = packet
             .parse(json!({"points": [item.clone(), item.clone()]}))
@@ -152,7 +152,7 @@ fn rejects_missing_duplicate_or_unknown_checks() {
         let verification = Verification::new(&packet, &work, drafts, &[], &[]);
         assert_eq!(
             verification.accept(json!({"checks": checks})),
-            Err(Error::InvalidVerification)
+            Err(expected)
         );
     }
     let drafts = packet.parse(json!({"points": []})).unwrap();
@@ -258,7 +258,7 @@ fn replacement_checks_bind_predecessors_and_allow_independent_scopes() {
     forged["replacement_checks"][0]["predecessor_revision"] = json!(17);
     assert_eq!(
         verification().accept(forged),
-        Err(Error::InvalidVerification)
+        Err(Error::VerificationReplacement)
     );
 }
 

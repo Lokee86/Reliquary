@@ -95,6 +95,27 @@ impl Instance {
         )?)
     }
 
+    /// Explicitly reset exhausted REL Ego verification for the selected ready
+    /// run, retaining its accepted stages. Stop the existing worker first.
+    pub fn retry_held_rel_ego_verification(
+        &self,
+        phy: OwnerId,
+        source: OwnerId,
+        protected_profile_dir: &Path,
+        runtime: &ConfiguredRuntime,
+    ) -> Result<usize, ProductError> {
+        self.require(OwnerGrant::OperatePhylactery(phy))?;
+        self.require_rel_read(source)?;
+        let identity = runtime.scoped(phy).processing_route_identity().perception;
+        Ok(self.gateway.inner.retry_held_rel_ego_verification(
+            &self.inner,
+            phy.into(),
+            source.into(),
+            protected_profile_dir,
+            identity,
+        )?)
+    }
+
     /// Bind the explicitly active PHY and managed source RELs during normal
     /// profile startup. Dropping the handle drains the worker before switching
     /// owners or replacing the configured routes.

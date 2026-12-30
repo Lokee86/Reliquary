@@ -53,7 +53,7 @@ REL COMMANDS:
     <insomnia|dream|entity-resolution|freshness> <status|run> <PATH> ...
     <perception|ego|managed> status <PATH> --phy <PHY>
     <perception|ego|managed> run <PATH> --phy <PHY> [--config <FILE>]
-        [--profile-dir <PRIVATE_DIR>] [--wait-seconds <N>]
+        [--profile-dir <PRIVATE_DIR>] [--wait-seconds <N>] [--retry-held-ego] [--import-drain]
     search <PATH> --query <TEXT> --mode <lexical|hybrid|semantic> [--scope <memory|archive>] [--config <FILE>] [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]
     query <PATH> --query <TEXT> --config <FILE> [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]
     interact <PATH> [--config <FILE>] [--commands <JSONL>]
@@ -145,6 +145,8 @@ fn strip_json_flag(args: Vec<String>) -> Result<Vec<String>, ProductError> {
                     | "--process"
                     | "--stdin"
                     | "--live-status"
+                    | "--retry-held-ego"
+                    | "--import-drain"
                     | "--read-only"
                     | "--passphrase"
                     | "--unlock"

@@ -1,6 +1,9 @@
 //! Prepare a complete REL Ego publication from authorized, immutable evidence.
 
-use crate::ego_pending::{AcceptedEgoBatch, EgoPendingError, EgoPendingWork, EgoRun, EgoRunKind};
+use crate::ego_pending::{
+    AcceptedEgoBatch, EgoPendingError, EgoPendingWork, EgoRun, EgoRunKind, RelVerificationCategory,
+    RelVerificationFailure,
+};
 use chrono::{DateTime, Utc};
 use reliquary_ego::rel_summary::{
     self, Embedding, ExistingPoint, MemoryEvidence, SavedTopic, Status, Synthesis, TimeScope,
@@ -54,6 +57,7 @@ pub enum RelEgoError {
     Embedding(EmbeddingEndpointError),
     General(GeneralEndpointError),
     Contract(rel_summary::Error),
+    Verification(RelVerificationFailure),
 }
 
 impl std::fmt::Display for RelEgoError {
@@ -66,6 +70,7 @@ impl std::fmt::Display for RelEgoError {
             Self::Embedding(_) => "Ego REL embedding request failed",
             Self::General(_) => "Ego REL structured request failed",
             Self::Contract(_) => "Ego REL structured reply failed validation",
+            Self::Verification(_) => "Ego REL verification response failed validation",
         })
     }
 }
@@ -289,6 +294,7 @@ pub fn prepare_rel_ego_publication(
     }
 
     let mut changes = Vec::new();
+    let mut held_verification = None;
     for proposal in by_section.into_values().chain(new_sections) {
         let Some(plan) = rel_summary::plan_topic(proposal, &saved) else {
             continue;
@@ -338,12 +344,28 @@ pub fn prepare_rel_ego_publication(
             let (live, suppressed) =
                 session.existing_points(topic_id, work.prior, work.evidence)?;
             let verify = Verification::new(&synthesis, &plan, drafts, &live, &suppressed);
-            let (key, reply) = session.request(
+            let (key, reply) = match session.request(
                 "reliquary_ego_rel_verify",
                 &stage_binding,
                 &verify.request(),
-            )?;
-            points = verify.accept(reply.clone())?;
+            ) {
+                Ok(result) => result,
+                Err(RelEgoError::Verification(failure)) if failure.held() => {
+                    held_verification.get_or_insert(failure);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            points = match verify.accept(reply.clone()) {
+                Ok(points) => points,
+                Err(error) => match session.verification_error(key, error)? {
+                    RelEgoError::Verification(failure) if failure.held() => {
+                        held_verification.get_or_insert(failure);
+                        continue;
+                    }
+                    error => return Err(error),
+                },
+            };
             session.remember(key, &reply)?;
         }
 
@@ -415,6 +437,11 @@ pub fn prepare_rel_ego_publication(
         }
     }
 
+    // A failed topic does not prevent independent topics accepting stage
+    // receipts, but the publication remains atomic across the complete cut.
+    if let Some(failure) = held_verification {
+        return Err(RelEgoError::Verification(failure));
+    }
     Ok(EgoRelPublication {
         source_owner_id: work.run.source.owner_id,
         expected_revision: work.prior.map_or(0, |prior| prior.revision),
@@ -642,7 +669,7 @@ impl RelPreparation<'_, '_> {
     }
 
     fn request(
-        &self,
+        &mut self,
         stage: &'static str,
         binding: &[u8],
         request: &rel_summary::StructuredRequest,
@@ -667,12 +694,77 @@ impl RelPreparation<'_, '_> {
         if let Some(reply) = self.pending.stage(self.run, key)? {
             return Ok((key, reply));
         }
-        let reply = self
-            .routes
-            .general
-            .complete_json(&request.instruction, &payload, stage, &request.schema)
-            .map_err(RelEgoError::General)?;
+        let verification = stage == "reliquary_ego_rel_verify";
+        let failure_key = self.verification_failure_key(key);
+        if verification
+            && let Some(failure) = self.pending.verification_failure(self.run, failure_key)?
+            && failure.held()
+        {
+            return Err(RelEgoError::Verification(failure));
+        }
+        let reply = match self.routes.general.complete_json(
+            &request.instruction,
+            &payload,
+            stage,
+            &request.schema,
+        ) {
+            Ok(reply) => reply,
+            Err(GeneralEndpointError::InvalidResponse(_)) if verification => {
+                return Err(RelEgoError::Verification(
+                    self.pending.record_verification_failure(
+                        self.run,
+                        failure_key,
+                        RelVerificationCategory::ProviderSchema,
+                    )?,
+                ));
+            }
+            Err(error) => return Err(RelEgoError::General(error)),
+        };
         Ok((key, reply))
+    }
+
+    fn verification_failure_key(&self, stage_key: [u8; 32]) -> [u8; 32] {
+        // The shared audit identity stays stable; the failure budget binds
+        // only to this operation\x27s effective verifier and contract.
+        let mut digest = Sha256::new();
+        digest.update(b"Reliquary Ego REL verification failure v1");
+        digest.update(stage_key);
+        let model = self.routes.general.operation_model("ego.rel_verify");
+        digest.update((model.len() as u64).to_le_bytes());
+        digest.update(model.as_bytes());
+        if let Some(contract) = self.routes.general.contract_digest("ego.rel_verify") {
+            digest.update([1]);
+            digest.update(contract);
+        } else {
+            digest.update([0]);
+        }
+        digest.finalize().into()
+    }
+
+    fn verification_error(
+        &mut self,
+        key: [u8; 32],
+        error: rel_summary::Error,
+    ) -> Result<RelEgoError, EgoPendingError> {
+        use rel_summary::Error::*;
+        let category = match error {
+            InvalidVerification => RelVerificationCategory::ReplySchema,
+            VerificationCount => RelVerificationCategory::CheckCount,
+            VerificationBinding => RelVerificationCategory::CheckBinding,
+            VerificationCheck => RelVerificationCategory::CheckValue,
+            VerificationReplacement => RelVerificationCategory::Replacement,
+            _ => return Ok(RelEgoError::Contract(error)),
+        };
+        // A stored accepted stage that no longer validates is a binding
+        // conflict, not a model retry. Never overwrite that receipt.
+        if self.pending.stage(self.run, key)?.is_some() {
+            return Ok(RelEgoError::Binding);
+        }
+        let failure_key = self.verification_failure_key(key);
+        Ok(RelEgoError::Verification(
+            self.pending
+                .record_verification_failure(self.run, failure_key, category)?,
+        ))
     }
 
     fn remember(&mut self, key: [u8; 32], reply: &Value) -> Result<(), RelEgoError> {

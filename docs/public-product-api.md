@@ -275,6 +275,8 @@ Later edits to the reviewed Entities preserve the confirmation when both histori
 
 ## Ego
 
+The authorized native host can reset the exhausted verification budget for the selected ready REL Ego run using Instance::retry_held_rel_ego_verification after stopping its existing worker. Supply the same protected profile, mounted PHY and configured route. This does not discard accepted stage receipts or other owner work.
+
 `Instance::start_ego_worker` binds the explicitly selected writable PHY, readable source RELs, configured routes and a profile-local pending directory. The host retains the worker handle while that admission is current and drains it before changing the profile's routes or mounts. Ordinary chat read credentials can call `ego_context` at request assembly with active owner IDs, query and host token budget.
 
 Persistent-agent hosts call `ego_context_with_options` with `EgoIdentityPolicy::Exclude` and the selected `RelDependencyScope`. The package leaves Identity empty and never passes its text to the counter. Pins, the PHY summary and the scoped REL summaries use the available budget. The host retains its own system instructions and personality. Stored Identities remain available to authorized ordinary assistants and management callers.

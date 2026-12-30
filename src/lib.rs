@@ -104,3 +104,5 @@ pub use reliquary_runtime_gateway::{
     LiveCounts, LiveRoute, LiveStage, LiveState, LiveStatusItem, LiveStatusSnapshot,
     LiveWaitReason, LiveWorkflow,
 };
+
+pub use reliquary_runtime_gateway::diagnostics::{DiagnosticCode, DiagnosticDetail};

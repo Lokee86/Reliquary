@@ -226,6 +226,10 @@ pub enum Error {
     InvalidEvidence,
     InvalidSynthesis,
     InvalidVerification,
+    VerificationCount,
+    VerificationBinding,
+    VerificationCheck,
+    VerificationReplacement,
 }
 
 impl fmt::Display for Error {
@@ -233,7 +237,11 @@ impl fmt::Display for Error {
         f.write_str(match self {
             Self::InvalidEvidence => "invalid REL summary evidence packet",
             Self::InvalidSynthesis => "invalid REL summary synthesis reply",
-            Self::InvalidVerification => "invalid REL summary verification reply",
+            Self::InvalidVerification => "invalid REL summary verification schema",
+            Self::VerificationCount => "invalid REL summary verification check count",
+            Self::VerificationBinding => "invalid REL summary verification check binding",
+            Self::VerificationCheck => "invalid REL summary verification check",
+            Self::VerificationReplacement => "invalid REL summary verification replacement",
         })
     }
 }
@@ -539,15 +547,16 @@ impl<'a> Verification<'a> {
         }
         let reply: Reply = serde_json::from_value(reply).map_err(|_| Error::InvalidVerification)?;
         if reply.checks.len() != self.drafts.len() {
-            return Err(Error::InvalidVerification);
+            return Err(Error::VerificationCount);
         }
         let mut checks = BTreeMap::new();
         for check in reply.checks {
-            if check.point_id >= self.drafts.len()
-                || !check.valid()
-                || checks.insert(check.point_id, check).is_some()
+            if !check.valid() {
+                return Err(Error::VerificationCheck);
+            }
+            if check.point_id >= self.drafts.len() || checks.insert(check.point_id, check).is_some()
             {
-                return Err(Error::InvalidVerification);
+                return Err(Error::VerificationBinding);
             }
         }
         let relationships = validate_replacements(&self.candidate_lists, reply.replacement_checks)?;
@@ -639,14 +648,14 @@ fn validate_replacements(
     let checks = match (count, checks) {
         (0, None) => Vec::new(),
         (n, Some(checks)) if n > 0 && checks.len() == n => checks,
-        _ => return Err(Error::InvalidVerification),
+        _ => return Err(Error::VerificationReplacement),
     };
     let mut relationships = BTreeMap::new();
     for check in checks {
         let point = lists
             .get(check.point_id)
             .and_then(|candidates| candidates.get(check.candidate_id))
-            .ok_or(Error::InvalidVerification)?
+            .ok_or(Error::VerificationReplacement)?
             .point;
         if point.id != check.predecessor_id
             || point.revision != check.predecessor_revision
@@ -654,7 +663,7 @@ fn validate_replacements(
                 .insert((check.point_id, check.candidate_id), check.relationship)
                 .is_some()
         {
-            return Err(Error::InvalidVerification);
+            return Err(Error::VerificationReplacement);
         }
     }
     Ok(lists
