@@ -3,7 +3,7 @@
 use crate::EntityOwnerSession;
 use reliquary_owner_session::model::{CompatibilityProfileId, EmbeddingMode};
 use reliquary_owner_session::model::{MemoryBodyId, MemoryId, PayloadState};
-use reliquary_vectors::{EmbeddingEndpoint, validate_embedding_batch, verify_endpoint};
+use reliquary_vectors::{EmbeddingEndpoint, validate_embedding_batch, verify_memory_endpoint};
 use std::{collections::HashSet, fmt};
 
 pub const MAX_MEMORY_EMBEDDING_BATCH: usize = 64;
@@ -129,7 +129,7 @@ pub fn prepare_memory_embeddings<E: EmbeddingEndpoint>(
     let profile = owner
         .active_compatibility_profile(profile_id)
         .ok_or(VectorWorkflowError::MissingOrRetiredProfile)?;
-    let report = verify_endpoint(&profile, endpoint)
+    let report = verify_memory_endpoint(&profile, endpoint)
         .map_err(|error| VectorWorkflowError::Probe(error.to_string()))?;
     if !report.compatible {
         return Err(VectorWorkflowError::IncompatibleEndpoint);

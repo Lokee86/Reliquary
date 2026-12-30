@@ -253,7 +253,20 @@ pub(crate) fn redact_embedding_range_with_policy(
     credentials: bool,
     pii: bool,
 ) -> Cow<'_, str> {
-    let matches = sensitive_spans(text, range.clone(), credentials, pii);
+    // A labelled sensitive value elsewhere in the same original turn can recur in
+    // an unlabelled passage. Discover before slicing and mask every exact repeat.
+    let detected = sensitive_spans(text, 0..text.len(), credentials, pii);
+    let mut matches = detected.clone();
+    for (span, label) in &detected {
+        if !span.is_empty() {
+            matches.extend(
+                text.match_indices(&text[span.clone()])
+                    .map(|(start, value)| (start..start + value.len(), *label)),
+            );
+        }
+    }
+    matches.retain(|(span, _)| span.start < range.end && range.start < span.end);
+    matches.sort_by_key(|(span, label)| (span.start, std::cmp::Reverse(span.end), *label));
     if matches.is_empty() {
         return Cow::Borrowed(&text[range]);
     }
@@ -496,4 +509,19 @@ mod tests {
             "[SECRET]' end"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_credential_is_redacted_even_in_a_passage_without_the_label() {
+    let source = "The value fictional-secret is copied.\npassword=fictional-secret";
+    let end = source.find('\n').unwrap();
+    assert_eq!(
+        redact_embedding_range(source, 0..end),
+        "The value [SECRET] is copied."
+    );
+    assert_eq!(
+        redact_embedding_range(source, end + 1..source.len()),
+        "password=[SECRET]"
+    );
 }
