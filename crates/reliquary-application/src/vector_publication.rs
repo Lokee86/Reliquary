@@ -62,7 +62,7 @@ pub fn verify_compatibility_profile(
     if !endpoint.supports_bounded_embedding() {
         return Err(VectorWorkflowError::IncompatibleEndpoint);
     }
-    let report = reliquary_vectors::verify_endpoint(profile, &Bounded(endpoint))
+    let report = reliquary_vectors::verify_memory_endpoint(profile, &Bounded(endpoint))
         .map_err(|error| VectorWorkflowError::Probe(error.to_string()))?;
     if report.compatible {
         Ok(())
@@ -107,7 +107,7 @@ pub fn evaluate_memory_vectors(
         if !endpoint.supports_bounded_embedding() {
             return Err(VectorWorkflowError::IncompatibleEndpoint);
         }
-        let report = reliquary_vectors::verify_endpoint(input.profile(), &Bounded(endpoint))
+        let report = reliquary_vectors::verify_memory_endpoint(input.profile(), &Bounded(endpoint))
             .map_err(|e| VectorWorkflowError::Probe(e.to_string()))?;
         if !report.compatible {
             return Err(VectorWorkflowError::IncompatibleEndpoint);
@@ -195,7 +195,7 @@ pub fn evaluate_archive_vectors(
         return Ok(Vec::new());
     }
     if !endpoint.supports_bounded_embedding()
-        || !reliquary_vectors::verify_endpoint(input.profile(), &Bounded(endpoint))
+        || !reliquary_vectors::verify_archive_endpoint(input.profile(), &Bounded(endpoint))
             .map_err(|error| VectorWorkflowError::Probe(error.to_string()))?
             .compatible
     {

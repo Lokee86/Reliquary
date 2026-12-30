@@ -58,17 +58,73 @@ pub fn verify_endpoint(
 ) -> Result<CompatibilityReport, ProbeError> {
     Ok(compare_profiles(profile, &profile_from_endpoint(endpoint)?))
 }
+
+pub fn verify_memory_endpoint(
+    profile: &CompatibilityProfile,
+    endpoint: &impl EmbeddingEndpoint,
+) -> Result<CompatibilityReport, ProbeError> {
+    Ok(compare_memory_profiles(
+        profile,
+        &profile_from_endpoint(endpoint)?,
+    ))
+}
+pub fn verify_archive_endpoint(
+    profile: &CompatibilityProfile,
+    endpoint: &impl EmbeddingEndpoint,
+) -> Result<CompatibilityReport, ProbeError> {
+    Ok(compare_archive_profiles(
+        profile,
+        &profile_from_endpoint(endpoint)?,
+    ))
+}
+pub fn compare_memory_profiles(
+    expected: &CompatibilityProfile,
+    observed: &CompatibilityProfile,
+) -> CompatibilityReport {
+    compare_scoped_profiles(expected, observed, |profile| {
+        profile
+            .compatibility_policy_version
+            .saturating_sub(COMPATIBILITY_POLICY_VERSION)
+            & 3
+    })
+}
+pub fn compare_archive_profiles(
+    expected: &CompatibilityProfile,
+    observed: &CompatibilityProfile,
+) -> CompatibilityReport {
+    compare_scoped_profiles(
+        expected,
+        observed,
+        CompatibilityProfile::archive_redaction_flags,
+    )
+}
+fn compare_scoped_profiles(
+    expected: &CompatibilityProfile,
+    observed: &CompatibilityProfile,
+    flags: impl Fn(&CompatibilityProfile) -> u32,
+) -> CompatibilityReport {
+    compare_with_policy(expected, observed, flags(expected) == flags(observed))
+}
 pub fn compare_profiles(
     expected: &CompatibilityProfile,
     observed: &CompatibilityProfile,
+) -> CompatibilityReport {
+    let policy_matches = (expected.compatibility_policy_version <= COMPATIBILITY_POLICY_VERSION
+        && observed.compatibility_policy_version <= COMPATIBILITY_POLICY_VERSION)
+        || expected.compatibility_policy_version == observed.compatibility_policy_version;
+    compare_with_policy(expected, observed, policy_matches)
+}
+fn compare_with_policy(
+    expected: &CompatibilityProfile,
+    observed: &CompatibilityProfile,
+    policy_matches: bool,
 ) -> CompatibilityReport {
     if expected.dimensions != observed.dimensions
         || expected.normalization != observed.normalization
         || expected.probe_suite_version != observed.probe_suite_version
         // The legacy v2 and v3 policies used the same input. New privacy policies
         // change input semantics and therefore require an exact policy match.
-        || (expected.compatibility_policy_version > COMPATIBILITY_POLICY_VERSION || observed.compatibility_policy_version > COMPATIBILITY_POLICY_VERSION)
-            && expected.compatibility_policy_version != observed.compatibility_policy_version
+        || !policy_matches
         || expected.references.len() != observed.references.len()
     {
         return CompatibilityReport {

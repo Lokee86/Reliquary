@@ -681,13 +681,18 @@ fn redaction_embedding_versions_prevent_silent_profile_mixing() {
     let values = [
         "alice@example.test".into(),
         "password=sample-secret-value".into(),
+        "Unlabelled sample-secret-value copied here".into(),
     ];
     protected
         .embed_bounded(Mode::Document, &values, 100)
         .unwrap();
     assert_eq!(
         target.seen.lock().unwrap()[0],
-        json!(["[EMAIL]", "password=[SECRET]"])
+        json!([
+            "[EMAIL]",
+            "password=[SECRET]",
+            "Unlabelled [SECRET] copied here"
+        ])
     );
     let ordinary = reliquary_vectors::SwitchboardEmbeddingEndpoint::new(target.clone());
     let redacted = reliquary_vectors::SwitchboardEmbeddingEndpoint::new(protected);

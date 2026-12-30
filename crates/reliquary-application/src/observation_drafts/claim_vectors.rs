@@ -4,7 +4,7 @@ use reliquary_owner_session::observation::{
     MAX_OBSERVATION_CLAIM_VECTOR_ROWS, ObservationCitation, ObservationClaimVector,
 };
 use reliquary_vectors::{
-    EmbeddingEndpoint, compare_profiles, embed_batch_bounded, validate_embedding_batch,
+    EmbeddingEndpoint, compare_memory_profiles, embed_batch_bounded, validate_embedding_batch,
 };
 
 pub const MAX_CLAIM_VECTOR_BATCH_BYTES: usize = 1 << 20;
@@ -19,7 +19,7 @@ pub fn select_claim_vector_profile<'a>(
     }
     let mut compatible = profiles
         .iter()
-        .filter(|profile| compare_profiles(profile, observed).compatible);
+        .filter(|profile| compare_memory_profiles(profile, observed).compatible);
     let profile = compatible.next()?;
     compatible.next().is_none().then_some(profile)
 }
