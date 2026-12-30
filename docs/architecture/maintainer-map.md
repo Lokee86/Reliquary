@@ -86,3 +86,5 @@ Start at [Root policy](../../src/configuration/policy.rs) for validation, [revis
 ## Notes
 
 Routes identify repository responsibilities rather than personal maintainers. No CODEOWNERS identity or external service ownership is inferred.
+
+Outbound inference redaction: [Configuration reference](../configured-runtime.md#outbound-inference-redaction). Root resolves system and provider policy at the configured inference dispatcher; Archive detects original turn spans before clipping, and vector compatibility identity includes both input policies. Tests: `configured_runtime::dispatch::tests::redaction_*`, `configured_runtime::redaction`, and Archive redaction regressions.

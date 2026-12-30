@@ -95,7 +95,12 @@ impl RelWriter {
                     self.publish_memory_vectors(profile.id, &rows)?;
                 }
             }
-            if t.fragments.is_empty() || t.messages().is_empty() {
+            // The transfer's fragment text commitments were calculated with legacy Archive redaction.
+            // A different Archive input policy must regenerate these vectors from its own source.
+            if profile.archive_redaction_flags() != 3
+                || t.fragments.is_empty()
+                || t.messages().is_empty()
+            {
                 continue;
             }
             let Some(generation) = source.generations.current_generation(profile.id) else {
