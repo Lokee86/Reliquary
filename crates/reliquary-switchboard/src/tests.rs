@@ -1364,3 +1364,75 @@ fn codex_session_enforces_turn_and_input_byte_bounds() {
         GeneralEndpointError::InvalidConfiguration("structured tool input exceeded the byte limit")
     ));
 }
+
+#[test]
+fn general_transport_classifies_send_timeout_read_failure_and_invalid_envelope() {
+    for (response, expected_stage) in [
+        (None, GeneralTransportStage::SendTimeout),
+        (
+            Some("HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n{"),
+            GeneralTransportStage::Read,
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/completion", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 8192];
+            let _ = stream.read(&mut request).unwrap();
+            if let Some(response) = response {
+                stream.write_all(response.as_bytes()).unwrap();
+            } else {
+                std::thread::sleep(Duration::from_millis(400));
+            }
+        });
+        let route = GeneralModelEndpoint {
+            provider: ModelProvider::OpenAiReady,
+            model: "fixture".into(),
+            url,
+            credential_id: CredentialId::new("general").unwrap(),
+        };
+        let endpoint = ConfiguredGeneralEndpoint::from_route(
+            &route,
+            &credential_store("general", "fixture-secret"),
+        )
+        .unwrap();
+        let endpoint = endpoint
+            .configured(CompletionOptions {
+                timeout_ms: Some(100),
+                ..Default::default()
+            })
+            .unwrap();
+        let error = endpoint
+            .complete_json("system", "fixture", "answer", &json!({"type":"object"}))
+            .unwrap_err();
+        assert_eq!(
+            RuntimeEndpointFailure::from(&error),
+            RuntimeEndpointFailure::GeneralTransport(GeneralTransportFailure {
+                stage: expected_stage,
+                response_status: (expected_stage == GeneralTransportStage::Read).then_some(200)
+            })
+        );
+        server.join().unwrap();
+    }
+    let (url, server) = mock_server("200 OK", "Content-Type: application/json\r\n", "not-json");
+    let route = GeneralModelEndpoint {
+        provider: ModelProvider::OpenAiReady,
+        model: "fixture".into(),
+        url,
+        credential_id: CredentialId::new("general").unwrap(),
+    };
+    let endpoint = ConfiguredGeneralEndpoint::from_route(
+        &route,
+        &credential_store("general", "fixture-secret"),
+    )
+    .unwrap();
+    let error = endpoint
+        .complete_json("system", "fixture", "answer", &json!({"type":"object"}))
+        .unwrap_err();
+    assert_eq!(
+        RuntimeEndpointFailure::from(&error),
+        RuntimeEndpointFailure::InvalidProviderEnvelope
+    );
+    server.join().unwrap();
+}

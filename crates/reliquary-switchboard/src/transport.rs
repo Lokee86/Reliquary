@@ -681,10 +681,18 @@ impl ConfiguredGeneralEndpoint {
         if responses_lite {
             request = request.header("x-openai-internal-codex-responses-lite", "true");
         }
-        let response = request
-            .body(payload)
-            .send()
-            .map_err(|_error| GeneralEndpointError::Failure("provider request failed".into()))?;
+        let response = request.body(payload).send().map_err(|error| {
+            GeneralEndpointError::Transport(GeneralTransportFailure {
+                stage: if error.is_timeout() {
+                    GeneralTransportStage::SendTimeout
+                } else if error.is_connect() {
+                    GeneralTransportStage::Connect
+                } else {
+                    GeneralTransportStage::Send
+                },
+                response_status: None,
+            })
+        })?;
         let status = response.status();
         let retry_after = retry_after(response.headers());
         if status.as_u16() == 429 {
@@ -706,11 +714,21 @@ impl ConfiguredGeneralEndpoint {
         }
         // Codex SSE wire frames include reasoning, deltas and repeated snapshots.
         // Bound the full stream independently of ordinary JSON responses.
+        let read_failure = |reason: String| {
+            if reason == "provider response read failed" {
+                GeneralEndpointError::Transport(GeneralTransportFailure {
+                    stage: GeneralTransportStage::Read,
+                    response_status: Some(status.as_u16()),
+                })
+            } else {
+                GeneralEndpointError::Failure(reason)
+            }
+        };
         if self.completion_limited && !codex {
-            response_bytes(response).map_err(GeneralEndpointError::Failure)
+            response_bytes(response).map_err(read_failure)
         } else {
             let bytes = read_response_bytes(response, MAX_UNLIMITED_RESPONSE_BYTES)
-                .map_err(GeneralEndpointError::Failure)?;
+                .map_err(read_failure)?;
             if bytes.len() > MAX_UNLIMITED_RESPONSE_BYTES {
                 return Err(GeneralEndpointError::Failure(
                     "provider response exceeded the 64 MiB safety ceiling".into(),

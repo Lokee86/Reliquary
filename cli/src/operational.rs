@@ -12,6 +12,7 @@ const PROCESS_OPTIONS: &[(&str, bool)] = &[
     ("--manual-system", false),
     ("--phy", false),
     ("--config", false),
+    ("--wait", false),
 ];
 
 pub(crate) const DEFAULT_CONFIG: &str = "reliquary.cfg";
@@ -214,6 +215,19 @@ fn process_from_args(
     let episode = option(args, "--episode")
         .map(|value| parse_hex(value, "Episode ID").map(reliquary_memory::EpisodeId))
         .transpose()?;
+    let unattended = args.iter().any(|arg| arg == "--wait");
+    let saved_only = args.iter().any(|arg| arg == "--saved-only");
+    if saved_only && (import_id.is_none() || episode.is_none() || option(args, "--until").is_some())
+    {
+        return Err(invalid(
+            "--saved-only requires --import and --episode, without a later-stage target",
+        ));
+    }
+    if unattended && (import_id.is_none() || episode.is_some() || selection.is_some()) {
+        return Err(invalid(
+            "--wait requires a native import without a named Episode or live stage",
+        ));
+    }
     let max_episodes = number_option(args, "--max-episodes")?.unwrap_or(128);
     if !(1..=reliquary_memory::MAX_PROCESS_EPISODES).contains(&max_episodes) {
         return Err(invalid("--max-episodes is outside the supported bounds"));
@@ -234,7 +248,7 @@ fn process_from_args(
         configured = configured.for_manual_run(system).map_err(config_error)?;
     }
     let host = LocalHost::open(path, option(args, "--phy"), RelAccess::Operate)?;
-    if args.iter().any(|arg| arg == "--saved-only") {
+    if saved_only {
         let import_id = import_id.ok_or_else(|| invalid("--saved-only requires --import"))?;
         let episode = episode.ok_or_else(|| invalid("--saved-only requires --episode"))?;
         let complete = host.instance.resume_saved_import_episode(
@@ -258,6 +272,7 @@ fn process_from_args(
         selection,
         episode,
         args.iter().any(|arg| arg == "--live-status"),
+        unattended,
     )
 }
 
@@ -277,6 +292,7 @@ pub(crate) fn run_processing(
         None,
         None,
         false,
+        import_id.is_some(),
     )
 }
 
@@ -289,6 +305,7 @@ fn run_selected_processing(
     selection: Option<LiveProcessingSelection>,
     retry_episode: Option<reliquary_memory::EpisodeId>,
     live_status: bool,
+    unattended: bool,
 ) -> Result<Value, ProductError> {
     run_selected_processing_with_progress(
         host,
@@ -322,6 +339,12 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
         max_episodes,
     };
     let job = match (selection, retry_episode) {
+        (None, None) if unattended => host.instance.start_import_processing_unattended(
+            host.rel,
+            configured,
+            options,
+            target == "entity-resolution",
+        )?,
         (None, episode) if target == "entity-resolution" => host
             .instance
             .start_import_entity_resolution(host.rel, configured, options, episode)?,

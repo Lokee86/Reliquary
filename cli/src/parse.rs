@@ -63,6 +63,7 @@ pub(super) fn validate_options(
                 | "--retry-held-ego"
                 | "--import-drain"
                 | "--saved-only"
+                | "--wait"
                 | "--read-only"
                 | "--passphrase"
                 | "--unlock"

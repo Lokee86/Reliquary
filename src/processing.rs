@@ -61,12 +61,8 @@ impl OwnerProcessingJob {
     pub fn poll(&self) -> Result<ProcessingReport, ProductError> {
         self.instance.require(OwnerGrant::OperateRel(self.owner))?;
         let mut report = self.inner.poll()?;
-        if report.state == ProcessingState::Running {
-            report.insomnia = self
-                .instance
-                .inner
-                .insomnia_progress(self.owner.into(), report.import_id.as_deref())?;
-        }
+        // The processing worker publishes bounded, durable count snapshots.
+        // Polling itself does not wait on the owner writer or rescan a corpus.
         self.filter_private_counts(&mut report)?;
         Ok(report)
     }
@@ -245,6 +241,7 @@ impl Instance {
             selection,
             ImportProcessingTarget::Ready,
             None,
+            false,
         )
     }
 
@@ -261,6 +258,37 @@ impl Instance {
             LiveProcessingSelection::All,
             ImportProcessingTarget::Ready,
             None,
+            false,
+        )
+    }
+
+    /// Continue a native import across bounded due Episode batches and timed
+    /// retries, until eligible Insomnia work finishes or a route is blocked.
+    pub fn start_import_processing_unattended(
+        &self,
+        owner: OwnerId,
+        runtime: &ConfiguredRuntime,
+        options: ProcessOptions,
+        entity_only: bool,
+    ) -> Result<OwnerProcessingJob, ProductError> {
+        if options.import_id.is_none() {
+            return Err(ProductError::new(
+                ProductErrorKind::InvalidInput,
+                "unattended processing requires an import ID",
+            ));
+        }
+        self.start_processing_selected(
+            owner,
+            runtime,
+            options,
+            LiveProcessingSelection::All,
+            if entity_only {
+                ImportProcessingTarget::EntityResolution
+            } else {
+                ImportProcessingTarget::Ready
+            },
+            None,
+            true,
         )
     }
 
@@ -288,6 +316,7 @@ impl Instance {
             LiveProcessingSelection::All,
             ImportProcessingTarget::EntityResolution,
             retry_episode,
+            false,
         )
     }
 
@@ -337,6 +366,7 @@ impl Instance {
             LiveProcessingSelection::All,
             ImportProcessingTarget::Ready,
             Some(episode),
+            false,
         )
     }
 
@@ -348,6 +378,7 @@ impl Instance {
         live_selection: LiveProcessingSelection,
         import_target: ImportProcessingTarget,
         retry_episode: Option<EpisodeId>,
+        unattended: bool,
     ) -> Result<OwnerProcessingJob, ProductError> {
         self.require(OwnerGrant::OperateRel(owner))?;
         if let Some(phy) = options.destination {
@@ -375,7 +406,7 @@ impl Instance {
             extraction_workers: entity_workers("entity_extraction"),
             resolution_workers: entity_workers("entity_resolution"),
         };
-        let job = self.gateway.inner.start_processing_with_entities(
+        let job = self.gateway.inner.start_processing_with_retry(
             Arc::clone(&self.inner),
             owner.into(),
             endpoint,
@@ -403,6 +434,7 @@ impl Instance {
             runtime.archive_layout(),
             runtime.permits("archive"),
             entity_options,
+            unattended,
         )?;
         Ok(OwnerProcessingJob {
             instance: self.clone(),

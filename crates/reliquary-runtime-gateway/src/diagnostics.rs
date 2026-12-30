@@ -105,6 +105,11 @@ pub enum DiagnosticCode {
     TemporalQueryRequired,
     RouteUnconfigured,
     InferenceTransport,
+    InferenceConnect,
+    InferenceSendTimeout,
+    InferenceSend,
+    InferenceRead,
+    InferenceInvalidEnvelope,
     ProviderRejected,
     InferenceBackpressure,
     LocalInferenceCapacityTimeout,
@@ -218,6 +223,31 @@ impl DiagnosticCode {
             Self::InferenceTransport => (
                 "inference_transport",
                 "The inference request could not reach completion.",
+                None,
+            ),
+            Self::InferenceConnect => (
+                "inference_connect",
+                "The provider connection could not be established.",
+                Wait,
+            ),
+            Self::InferenceSendTimeout => (
+                "inference_send_timeout",
+                "The request timed out before an HTTP response was available.",
+                Wait,
+            ),
+            Self::InferenceSend => (
+                "inference_send",
+                "The provider request failed before an HTTP response was available.",
+                Wait,
+            ),
+            Self::InferenceRead => (
+                "inference_read",
+                "The provider response body could not be read.",
+                Wait,
+            ),
+            Self::InferenceInvalidEnvelope => (
+                "inference_invalid_envelope",
+                "The provider response envelope or event stream was invalid.",
                 None,
             ),
             Self::ProviderRejected => (
@@ -357,6 +387,20 @@ impl DiagnosticDetail {
             LocalCapacityTimeout => Self::new(DiagnosticCode::LocalInferenceCapacityTimeout),
             InvalidConfiguration => Self::new(DiagnosticCode::RouteUnconfigured),
             RequestFailed => Self::new(DiagnosticCode::InferenceTransport),
+            GeneralTransport(failure) => {
+                use reliquary_switchboard::GeneralTransportStage;
+                let code = match failure.stage {
+                    GeneralTransportStage::Connect => DiagnosticCode::InferenceConnect,
+                    GeneralTransportStage::SendTimeout => DiagnosticCode::InferenceSendTimeout,
+                    GeneralTransportStage::Send => DiagnosticCode::InferenceSend,
+                    GeneralTransportStage::Read => DiagnosticCode::InferenceRead,
+                };
+                Self {
+                    provider_status: failure.response_status,
+                    ..Self::new(code)
+                }
+            }
+            InvalidProviderEnvelope => Self::new(DiagnosticCode::InferenceInvalidEnvelope),
             InvalidResponse => Self::new(DiagnosticCode::InferenceInvalidResponse),
             HttpStatus(status) => {
                 let code = if status == 429 {
@@ -431,6 +475,11 @@ impl DiagnosticDetail {
     pub(crate) fn is_processing_retry(self) -> bool {
         match self.code {
             DiagnosticCode::InferenceTransport
+            | DiagnosticCode::InferenceConnect
+            | DiagnosticCode::InferenceSendTimeout
+            | DiagnosticCode::InferenceSend
+            | DiagnosticCode::InferenceRead
+            | DiagnosticCode::InferenceInvalidEnvelope
             | DiagnosticCode::InferenceInvalidResponse
             | DiagnosticCode::InferenceBackpressure
             | DiagnosticCode::LocalInferenceCapacityTimeout
@@ -449,6 +498,10 @@ impl DiagnosticDetail {
                 DiagnosticCode::InferenceBackpressure
                     | DiagnosticCode::ProviderRejected
                     | DiagnosticCode::InferenceTransport
+                    | DiagnosticCode::InferenceConnect
+                    | DiagnosticCode::InferenceSendTimeout
+                    | DiagnosticCode::InferenceSend
+                    | DiagnosticCode::InferenceRead
             )
     }
 
@@ -469,7 +522,10 @@ pub(crate) fn transient_status(status: u16) -> bool {
 pub(crate) fn retry_provider_call(failure: RuntimeEndpointFailure) -> bool {
     matches!(
         failure,
-        RuntimeEndpointFailure::RequestFailed | RuntimeEndpointFailure::InvalidResponse
+        RuntimeEndpointFailure::RequestFailed
+            | RuntimeEndpointFailure::GeneralTransport(_)
+            | RuntimeEndpointFailure::InvalidProviderEnvelope
+            | RuntimeEndpointFailure::InvalidResponse
     ) || matches!(failure, RuntimeEndpointFailure::HttpStatus(status) if transient_status(status))
 }
 

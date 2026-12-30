@@ -596,6 +596,48 @@ impl Gateway {
         archive_enabled: bool,
         entity_options: EntityProcessingOptions,
     ) -> Result<ProcessingJob, GatewayError> {
+        self.start_processing_with_retry(
+            instance,
+            owner,
+            endpoint,
+            ownership,
+            dream,
+            entity_extraction,
+            entity,
+            embedding,
+            route_identity,
+            retry_episode,
+            options,
+            archive_layout,
+            archive_enabled,
+            entity_options,
+            false,
+        )
+    }
+
+    pub fn start_processing_with_retry(
+        &self,
+        instance: Arc<Instance>,
+        owner: OwnerId,
+        endpoint: Option<Arc<dyn GeneralEndpoint>>,
+        ownership: Option<Arc<dyn GeneralEndpoint>>,
+        dream: Option<Arc<dyn GeneralEndpoint>>,
+        entity_extraction: Option<Arc<dyn GeneralEndpoint>>,
+        entity: Option<Arc<dyn GeneralEndpoint>>,
+        embedding: Option<Arc<dyn EmbeddingEndpoint>>,
+        route_identity: ProcessingRouteIdentity,
+        retry_episode: Option<EpisodeId>,
+        options: InsomniaRunOptions,
+        archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
+        archive_enabled: bool,
+        entity_options: EntityProcessingOptions,
+        unattended: bool,
+    ) -> Result<ProcessingJob, GatewayError> {
+        if unattended && (options.import_id.is_none() || retry_episode.is_some()) {
+            return Err(GatewayError::HostAdapter(
+                "unattended processing requires a native import and no named Episode".into(),
+            ));
+        }
         if !Arc::ptr_eq(&self.owners, &instance.owners) {
             return Err(GatewayError::HostAdapter(
                 "processing Instance belongs to another Gateway".into(),
@@ -701,14 +743,92 @@ impl Gateway {
                         let observe = |endpoint| {
                             ProcessingLive::general(&thread_live.rel, LiveStage::Insomnia, endpoint)
                         };
-                        instance.drain_insomnia_selected(
-                            owner,
-                            observe(endpoint),
-                            ownership.map(observe),
-                            &options,
-                            &thread_stop,
-                            retry_episode,
-                        )
+                        let endpoint = observe(endpoint);
+                        let ownership = ownership.map(observe);
+                        let update_progress = |progress: InsomniaProgress| {
+                            if let Ok(mut report) = thread_report.lock() {
+                                if progress.complete > report.insomnia.complete {
+                                    thread_live.rel.committed(
+                                        LiveStage::Insomnia,
+                                        Some(LiveCounts {
+                                            completed: progress.complete,
+                                            pending: Some(progress.unfinished()),
+                                            partial: true,
+                                        }),
+                                    );
+                                }
+                                report.insomnia = progress;
+                            }
+                        };
+                        loop {
+                            let result = instance.drain_insomnia_selected(
+                                owner,
+                                endpoint.clone(),
+                                ownership.clone(),
+                                &options,
+                                &thread_stop,
+                                retry_episode,
+                                Some(&update_progress),
+                            );
+                            let (progress, pause) = match result {
+                                Ok(value) => value,
+                                Err(error) => break Err(error),
+                            };
+                            update_progress(progress.clone());
+                            if !unattended
+                                || thread_stop.load(Ordering::Acquire)
+                                || progress.import_complete
+                                || progress.pending + progress.retrying + progress.processing == 0
+                                || pause.is_some_and(|stop| stop.detail.blocks_provider())
+                            {
+                                break Ok((progress, pause));
+                            }
+                            // A route-wide pause wins over runnable work. Otherwise
+                            // leave lanes free for due independent Episodes and wait
+                            // only until the earliest durable next-eligible time.
+                            let delay = pause.map_or_else(
+                                || {
+                                    if progress.due > 0 {
+                                        std::time::Duration::ZERO
+                                    } else {
+                                        std::time::Duration::from_millis(
+                                            progress.next_retry_ms.unwrap_or(1000),
+                                        )
+                                    }
+                                },
+                                |stop| stop.remaining().unwrap_or_default(),
+                            );
+                            if !delay.is_zero() {
+                                let diagnostic =
+                                    pause.map(|stop| stop.detail).unwrap_or_else(|| {
+                                        DiagnosticDetail::new(DiagnosticCode::ProcessingRetry)
+                                            .delay(delay)
+                                    });
+                                if let Ok(mut report) = thread_report.lock() {
+                                    report.retry = Some(diagnostic);
+                                    report.provider_retry_ms = pause.and_then(InsomniaProviderStop::remaining).map(|delay| u64::try_from(delay.as_millis()).unwrap_or(u64::MAX));
+                                }
+                                thread_live.rel.deferred_with_delay(diagnostic, Some(delay));
+                                let started = std::time::Instant::now();
+                                while !thread_stop.load(Ordering::Acquire) {
+                                    let remaining = delay.saturating_sub(started.elapsed());
+                                    if remaining.is_zero() {
+                                        break;
+                                    }
+                                    thread::sleep(
+                                        remaining.min(std::time::Duration::from_millis(100)),
+                                    );
+                                }
+                                if thread_stop.load(Ordering::Acquire) {
+                                    break Ok((progress, pause));
+                                }
+                                if let Ok(mut report) = thread_report.lock() {
+                                    report.retry = None;
+                                    report.provider_retry_ms = None;
+                                }
+                                thread_live.rel.running(LiveStage::Insomnia);
+                            }
+                        }
                     } else {
                         instance
                             .insomnia_progress(owner, None)
@@ -734,11 +854,16 @@ impl Gateway {
                             *thread_live
                                 .insomnia_stop
                                 .lock()
-                                .map_err(|_| GatewayError::RegistryPoisoned)? = stop_reason.map(|(detail, _)| detail);
+                                .map_err(|_| GatewayError::RegistryPoisoned)? =
+                                stop_reason;
                             let provider = thread_live.provider_diagnostic();
                             report.state = if thread_stop.load(Ordering::Acquire) {
                                 ProcessingState::Stopped
-                            } else if provider.is_some_and(DiagnosticDetail::pauses_provider) {
+                            } else if provider.is_some_and(DiagnosticDetail::pauses_provider)
+                                && (options.import_id.is_none()
+                                    || progress.pending + progress.processing + progress.retrying
+                                        > 0)
+                            {
                                 ProcessingState::Deferred
                             } else if provider.is_some_and(DiagnosticDetail::blocks_provider) {
                                 ProcessingState::Held
@@ -1081,7 +1206,8 @@ impl Instance {
         options: &InsomniaRunOptions,
         stop: &AtomicBool,
     ) -> Result<InsomniaProgress, GatewayError> {
-        self.drain_insomnia_selected(owner, endpoint, ownership, options, stop, None).map(|(progress, _)| progress)
+        self.drain_insomnia_selected(owner, endpoint, ownership, options, stop, None, None)
+            .map(|(progress, _)| progress)
     }
 
     fn drain_insomnia_selected(
@@ -1092,6 +1218,7 @@ impl Instance {
         options: &InsomniaRunOptions,
         stop: &AtomicBool,
         target: Option<EpisodeId>,
+        on_progress: Option<&(dyn Fn(InsomniaProgress) + Sync)>,
     ) -> Result<(InsomniaProgress, Option<InsomniaProviderStop>), GatewayError> {
         if !(1..=MAX_PROCESS_EPISODES).contains(&options.max_episodes)
             || options.lease_duration_ns <= 0
@@ -1132,10 +1259,17 @@ impl Instance {
                 })??;
                 if let Some(claim) = claim {
                     let stopped = match process_claim(
-                        self, owner, &endpoint, options.destination, claim, import_id, ownership.as_ref(),
+                        self,
+                        owner,
+                        &endpoint,
+                        options.destination,
+                        claim,
+                        import_id,
+                        ownership.as_ref(),
                     )? {
                         ClaimOutcome::ProviderPaused(deadline_ns, detail) => Some(InsomniaProviderStop { detail, deadline_ns: Some(deadline_ns) }),
                         ClaimOutcome::ProviderBlocked(detail) => Some(InsomniaProviderStop { detail, deadline_ns: None }),
+
                         _ => None,
                     };
                     return Ok((self.insomnia_progress(owner, import_id)?, stopped));
@@ -1178,6 +1312,18 @@ impl Instance {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let halt = AtomicBool::new(false);
         let stop_reason = Mutex::new(None::<InsomniaProviderStop>);
+        let next_snapshot = Mutex::new(std::time::Instant::now());
+        let publish_progress = || -> Result<(), GatewayError> {
+            if let Some(on_progress) = on_progress
+                && let Ok(mut next) = next_snapshot.try_lock()
+                && std::time::Instant::now() >= *next
+            {
+                on_progress(self.insomnia_progress(owner, import_id)?);
+                *next = std::time::Instant::now() + std::time::Duration::from_secs(1);
+            }
+            Ok(())
+        };
+
         let drain = || -> Result<(), GatewayError> {
             let worker = format!("owner-process-{}", uuid::Uuid::new_v4());
             while !stop.load(Ordering::Acquire) && !halt.load(Ordering::Acquire) {
@@ -1208,6 +1354,7 @@ impl Instance {
                     };
                     claim
                 };
+                publish_progress()?;
                 if let Some(id) = import_id
                     && let Some(payload) = claim.work.held_payload.as_deref()
                     && !reliquary_application::NativeInsomniaExtraction::reopen_checkpoint(
@@ -1227,6 +1374,7 @@ impl Instance {
                             claim.work.held_payload.clone(),
                         )
                     })??;
+                    publish_progress()?;
                     continue;
                 }
                 let outcome = process_claim(
@@ -1262,6 +1410,7 @@ impl Instance {
                         *reason = Some(stopped);
                     }
                 }
+                publish_progress()?;
             }
             Ok(())
         };

@@ -445,12 +445,27 @@ pub fn resolve_decision_endpoint(
     }
 }
 
+/// Content-free transport attribution. A response read follows a successful
+/// HTTP header status; a send/connection failure has no known response status.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GeneralTransportStage {
+    Connect,
+    SendTimeout,
+    Send,
+    Read,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GeneralTransportFailure {
+    pub stage: GeneralTransportStage,
+    pub response_status: Option<u16>,
+}
 #[derive(Debug)]
 pub enum GeneralEndpointError {
     /// Local inference admission elapsed before any provider attempt.
     LocalCapacityTimeout,
     InvalidConfiguration(&'static str),
     Failure(String),
+    Transport(GeneralTransportFailure),
     HttpStatus(u16),
     ProviderRejected(ProviderRejection),
     Backpressure {
@@ -1028,6 +1043,9 @@ fn map_general_error(error: GeneralEndpointError) -> DecisionEndpointError {
         }
         GeneralEndpointError::LocalCapacityTimeout => DecisionEndpointError::LocalCapacityTimeout,
         GeneralEndpointError::Failure(message) => DecisionEndpointError::Failure(message),
+        GeneralEndpointError::Transport(_) => {
+            DecisionEndpointError::Failure("general provider transport failed".into())
+        }
         GeneralEndpointError::HttpStatus(status) => DecisionEndpointError::HttpStatus(status),
         GeneralEndpointError::ProviderRejected(rejection) => {
             DecisionEndpointError::ProviderRejected(rejection)
