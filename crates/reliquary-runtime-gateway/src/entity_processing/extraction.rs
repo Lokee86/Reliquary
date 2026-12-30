@@ -1,7 +1,7 @@
 use super::EntityStages;
 use super::EntityTargets;
 use crate::{
-    GatewayError, LiveStage, OwnerSessionError,
+    GatewayError, LiveCounts, LiveStage, OwnerSessionError,
     diagnostics::{OperationReference, with_operation_reference},
     instance_processing::ProcessingLive,
 };
@@ -29,6 +29,7 @@ impl EntityStages<'_> {
         let mut progress = LiveStageProgress::new(ImportStage::EntityExtraction);
         let mut needs_retry = false;
         for (owner, ids) in targets {
+            let completed_before = progress.completed;
             let pending =
                 self.instance
                     .with_management_read(*owner, owner != &self.source, |read| {
@@ -51,6 +52,15 @@ impl EntityStages<'_> {
                         }
                         Ok::<_, OwnerSessionError>(pending)
                     })??;
+            let status = self
+                .live
+                .owner(*owner == self.source, LiveStage::EntityExtraction);
+            let mut counts = LiveCounts {
+                completed: progress.completed - completed_before,
+                pending: Some(pending.len()),
+                partial: false,
+            };
+            status.set_counts(LiveStage::EntityExtraction, counts);
             if pending.is_empty() || limit == 0 || self.stopped() {
                 continue;
             }
@@ -58,9 +68,6 @@ impl EntityStages<'_> {
                 progress.state = StageState::NotConfigured;
                 return Ok(progress);
             };
-            let status = self
-                .live
-                .owner(*owner == self.source, LiveStage::EntityExtraction);
             let endpoint = endpoint
                 .for_owner(owner.as_bytes())
                 .unwrap_or_else(|| endpoint.clone());
@@ -134,7 +141,9 @@ impl EntityStages<'_> {
                             progress.completed += 1;
                             progress.work_ids.retain(|id| id != &work_id);
                             limit -= 1;
-                            status.committed(LiveStage::EntityExtraction, None);
+                            counts.completed += 1;
+                            counts.pending = counts.pending.map(|pending| pending - 1);
+                            status.committed(LiveStage::EntityExtraction, Some(counts));
                         }
                     }
                     failure.is_some()

@@ -1,6 +1,6 @@
 //! Execute Application-declared stages against authenticated mounted owners.
 use crate::{
-    GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError, ProcessingState,
+    GatewayError, Instance, LiveCounts, LiveStage, OwnerId, OwnerSessionError, ProcessingState,
     entity_processing::EntityStages,
     fixed_dream::DreamAccess,
     insomnia_worker::{SharedEndpoint, now_ns},
@@ -302,6 +302,23 @@ pub(crate) fn run_import_stages(
                     )?;
                     let missing =
                         instance.native_import_missing_memory_vectors(owner, import_id, id)?;
+                    let vector_counts = |owner: OwnerId,
+                                         routed: bool,
+                                         profile: CompatibilityProfileId,
+                                         ids: &[MemoryId]| {
+                        instance
+                            .with_management_read(owner, routed, |read| {
+                                read.memory_vector_mapping_counts(profile, ids)
+                            })?
+                            .map(|(eligible, covered)| LiveCounts {
+                                completed: covered,
+                                pending: Some(eligible - covered),
+                                partial: false,
+                            })
+                            .map_err(GatewayError::from)
+                    };
+                    let mut rel_counts = vector_counts(owner, false, id, &targets[0].1[..])?;
+                    live.rel.set_counts(LiveStage::Vectors, rel_counts);
                     for ids in missing.chunks(VECTOR_BATCH) {
                         if stopped() {
                             break;
@@ -313,9 +330,23 @@ pub(crate) fn run_import_stages(
                             ids,
                             &rel_embedding,
                         )?;
-                        live.rel.committed(LiveStage::Vectors, None);
+                        let updated = vector_counts(owner, false, id, &targets[0].1)?;
+                        if updated.completed > rel_counts.completed {
+                            live.rel.committed(LiveStage::Vectors, Some(updated));
+                        } else {
+                            live.rel.set_counts(LiveStage::Vectors, updated);
+                        }
+                        rel_counts = updated;
                     }
                     if publish_archive && routes.archive_enabled && !stopped() {
+                        live.rel.set_counts(
+                            LiveStage::Vectors,
+                            LiveCounts {
+                                completed: rel_counts.completed,
+                                pending: None,
+                                partial: true,
+                            },
+                        );
                         instance.publish_archive_vectors_for_scope(
                             owner,
                             Some(import_id),
@@ -323,7 +354,7 @@ pub(crate) fn run_import_stages(
                             &rel_embedding,
                             routes.archive_layout,
                         )?;
-                        live.rel.committed(LiveStage::Vectors, None);
+                        live.rel.committed(LiveStage::Vectors, Some(rel_counts));
                     }
                     profile = Some(id);
                     plan.memory_vector_profiles.push(id);
@@ -346,6 +377,8 @@ pub(crate) fn run_import_stages(
                         let active = instance.with_entity_phy_writer(phy, |writer| {
                             active_routed_vector_ids(writer, &routed)
                         })??;
+                        let mut phy_counts = vector_counts(phy, true, phy_profile, &active)?;
+                        status.set_counts(LiveStage::Vectors, phy_counts);
                         for ids in active.chunks(VECTOR_BATCH) {
                             if stopped() {
                                 break;
@@ -357,7 +390,13 @@ pub(crate) fn run_import_stages(
                                 &phy_embedding,
                             )?;
                             instance.publish_owner_memory_vectors(&prepared)?;
-                            status.committed(LiveStage::Vectors, None);
+                            let updated = vector_counts(phy, true, phy_profile, &active)?;
+                            if updated.completed > phy_counts.completed {
+                                status.committed(LiveStage::Vectors, Some(updated));
+                            } else {
+                                status.set_counts(LiveStage::Vectors, updated);
+                            }
+                            phy_counts = updated;
                         }
                     }
                     Ok(missing.len() + routed.len())

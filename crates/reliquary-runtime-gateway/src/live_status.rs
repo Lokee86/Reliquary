@@ -112,6 +112,8 @@ pub struct LiveStatusItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<LiveCounts>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_unit: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<DiagnosticDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_in_ms: Option<u64>,
@@ -173,6 +175,18 @@ impl Entry {
         self.retry_at = None;
         self.item.state = state;
         self.item.stage = stage;
+        self.item.work_unit = if self.item.workflow == LiveWorkflow::Processing {
+            match stage {
+                Some(LiveStage::Insomnia) => Some("episodes"),
+                Some(LiveStage::EntityExtraction | LiveStage::Dream) => Some("memories"),
+                Some(LiveStage::EntityResolution) => Some("mentions"),
+                Some(LiveStage::Vectors) => Some("memory_vectors"),
+                Some(LiveStage::Publication) => Some("publication_receipts"),
+                _ => None,
+            }
+        } else {
+            None
+        };
         self.item.route = None;
         self.item.waiting_on = None;
         self.item.diagnostic = None;
@@ -225,6 +239,7 @@ impl LiveOwner {
                     stage_elapsed_ms: None,
                     last_progress_at_ms: None,
                     counts: None,
+                    work_unit: None,
                     diagnostic: None,
                     retry_in_ms: None,
                 },
@@ -571,6 +586,15 @@ impl LiveWork {
         }
     }
 
+    /// Stage entry/reopen count projection must not claim a new commit.
+    pub(crate) fn set_counts(&self, stage: LiveStage, counts: LiveCounts) {
+        self.update(|entry| {
+            if entry.item.stage == Some(stage) {
+                entry.item.counts = Some(counts);
+            }
+        });
+    }
+
     /// Call only after the workflow receives a committed result.
     pub(crate) fn committed(&self, stage: LiveStage, counts: Option<LiveCounts>) {
         if let Some((mount, id)) = &self.registration
@@ -906,6 +930,50 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_counts_distinguish_entry_from_committed_work_and_report_unit() {
+        let scope = Arc::new(LiveOwner::default());
+        let owner = OwnerId::from_bytes([4; 16]);
+        let work = scope.track(LiveWorkflow::Processing, Arc::new(|| true));
+        work.running(LiveStage::EntityResolution);
+        work.set_counts(
+            LiveStage::EntityResolution,
+            LiveCounts {
+                completed: 10,
+                pending: Some(4),
+                partial: false,
+            },
+        );
+        let first = scope.observe(owner, true, None);
+        assert_eq!(first.items[0].work_unit, Some("mentions"));
+        assert_eq!(first.items[0].counts.unwrap().completed, 10);
+        assert!(first.items[0].last_progress_at_ms.is_none());
+        work.committed(
+            LiveStage::EntityResolution,
+            Some(LiveCounts {
+                completed: 11,
+                pending: Some(3),
+                partial: false,
+            }),
+        );
+        let settled = work.registration.as_ref().unwrap().1;
+        let current = scope.observe(owner, true, Some(settled));
+        assert_eq!(current.items[0].counts.unwrap().completed, 11);
+        assert!(current.items[0].last_progress_at_ms.is_some());
+        work.running(LiveStage::EntityExtraction);
+        work.set_counts(
+            LiveStage::EntityExtraction,
+            LiveCounts {
+                completed: 2,
+                pending: Some(6),
+                partial: false,
+            },
+        );
+        let current = scope.observe(owner, true, Some(settled));
+        assert_eq!(current.items[0].work_unit, Some("memories"));
+        assert_eq!(current.items[0].counts.unwrap().completed, 2);
+    }
 
     #[test]
     fn processing_provider_diagnostic_retains_safe_retry_metadata() {
