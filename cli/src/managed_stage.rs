@@ -8,6 +8,14 @@ use reliquary_memory::{
 use std::time::{Duration, Instant};
 
 pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> {
+    run_with_progress(family, args, &mut std::io::stderr())
+}
+
+pub(crate) fn run_with_progress(
+    family: &str,
+    args: &[String],
+    progress_output: &mut impl std::io::Write,
+) -> Result<Value, ProductError> {
     let perception = family != "ego";
     let ego = family != "perception";
     match args.first().map(String::as_str) {
@@ -31,6 +39,7 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                     ("--wait-seconds", false),
                     ("--retry-held-ego", false),
                     ("--import-drain", false),
+                    ("--live-status", false),
                 ],
             )?;
             let phy_path = required_option(args, "--phy")?;
@@ -40,6 +49,7 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
             }
             let retry_held_ego = args.iter().any(|arg| arg == "--retry-held-ego");
             let import_drain = args.iter().any(|arg| arg == "--import-drain");
+            let live_status = args.iter().any(|arg| arg == "--live-status");
             if import_drain && !ego {
                 return Err(invalid("--import-drain is only used for Ego"));
             }
@@ -95,12 +105,20 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                         value
                     }
                 };
-                return Ok(
-                    json!({"operation":"managed_run", "stage":family, "ok":false, "status":"blocked", "stages":{
+                let receipt = json!({"operation":"managed_run", "stage":family, "ok":false, "status":"blocked", "stages":{
                     "rel_perception":pending(rel_perception), "phy_perception":pending(phy_perception),
                     "rel_ego":pending(rel_ego), "phy_ego":pending(phy_ego)
-                }, "durable":host.instance.managed_audit_status(host.rel, phy)?}),
-                );
+                }, "durable":host.instance.managed_audit_status(host.rel, phy)?});
+                if live_status {
+                    emit_managed_progress(
+                        progress_output,
+                        &json!({
+                            "operation":"managed_progress", "event":"terminal",
+                            "stage":family, "status":"blocked", "receipt":receipt,
+                        }),
+                    )?;
+                }
+                return Ok(receipt);
             }
             let retried_ego_verifications = if retry_held_ego {
                 host.instance.retry_held_rel_ego_verification(
@@ -148,9 +166,38 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
 
             let start = Instant::now();
             let mut idle_since = None;
+            let mut next_heartbeat = start;
+            let mut previous_stages = None;
             let (outcome, rel_status, phy_status) = loop {
                 let rel_status = host.instance.live_status(host.rel, OwnerKind::Rel)?;
                 let phy_status = host.instance.live_status(phy, OwnerKind::Phylactery)?;
+                if live_status {
+                    let stages = |status: &LiveStatusSnapshot| {
+                        status
+                            .items
+                            .iter()
+                            .map(|item| (item.workflow, item.stage, item.state))
+                            .collect::<Vec<_>>()
+                    };
+                    let current = (stages(&rel_status), stages(&phy_status));
+                    let event = match previous_stages.as_ref() {
+                        None => Some("start"),
+                        Some(previous) if *previous != current => Some("stage_transition"),
+                        Some(_) if Instant::now() >= next_heartbeat => Some("heartbeat"),
+                        Some(_) => None,
+                    };
+                    if let Some(event) = event {
+                        emit_managed_progress(
+                            progress_output,
+                            &json!({
+                                "operation":"managed_progress", "event":event,
+                                "stage":family, "rel":rel_status, "phy":phy_status,
+                            }),
+                        )?;
+                        next_heartbeat = Instant::now() + Duration::from_secs(1);
+                    }
+                    previous_stages = Some(current);
+                }
                 let durable = host.instance.managed_audit_status(host.rel, phy)?;
                 let idle = scheduled_idle(&durable, &rel_status, &phy_status, perception, ego)
                     && (!import_drain || durable.phy_ego_current);
@@ -208,6 +255,16 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
                 })?;
             }
             let durable = host.instance.managed_audit_status(host.rel, phy)?;
+            if live_status {
+                emit_managed_progress(
+                    progress_output,
+                    &json!({
+                        "operation":"managed_progress", "event":"terminal",
+                        "stage":family, "status":outcome, "rel":rel_status, "phy":phy_status,
+                        "durable":durable,
+                    }),
+                )?;
+            }
             Ok(json!({
                 "operation":"managed_run", "stage":family,
                 "ok":outcome == "quiescent",
@@ -225,6 +282,19 @@ pub(crate) fn run(family: &str, args: &[String]) -> Result<Value, ProductError> 
         }
         _ => Err(invalid("managed stage requires status or run")),
     }
+}
+
+/// The same content-free status snapshots that drive selected-worker quiescence.
+/// Flush each record even when stderr is redirected to a buffered file.
+fn emit_managed_progress(out: &mut impl std::io::Write, value: &Value) -> Result<(), ProductError> {
+    out.write_all(format!("{value}\n").as_bytes())
+        .and_then(|_| out.flush())
+        .map_err(|error| {
+            ProductError::new(
+                ProductErrorKind::Io,
+                format!("could not write managed progress: {}", error.kind()),
+            )
+        })
 }
 
 fn verification_held(snapshot: &LiveStatusSnapshot) -> bool {

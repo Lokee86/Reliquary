@@ -1259,20 +1259,64 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         &base,
         &["--dimensions", "2"],
     );
-    let result = cli.json(&[
-        "rel",
-        "managed",
-        "run",
-        rel,
-        "--phy",
-        phy,
-        "--profile-dir",
-        profile,
-        "--config",
-        config,
-        "--wait-seconds",
-        "30",
-    ]);
+    let progress_file = cli.root.join("managed-progress.jsonl");
+    let mut output = std::io::BufWriter::new(fs::File::create(&progress_file).unwrap());
+    let done = AtomicBool::new(false);
+    let result = thread::scope(|scope| {
+        let observed = scope.spawn(|| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            while std::time::Instant::now() < deadline && !done.load(Ordering::Acquire) {
+                let records = fs::read_to_string(&progress_file).unwrap_or_default();
+                if records
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|record| {
+                        record["operation"] == "managed_progress"
+                            && matches!(
+                                record["event"].as_str(),
+                                Some("heartbeat" | "stage_transition")
+                            )
+                            && record["rel"]["owner_kind"] == "rel"
+                            && record["phy"]["owner_kind"] == "phylactery"
+                    })
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            false
+        });
+        let args = [
+            "run",
+            rel,
+            "--phy",
+            phy,
+            "--profile-dir",
+            profile,
+            "--config",
+            config,
+            "--wait-seconds",
+            "30",
+            "--live-status",
+        ]
+        .map(str::to_owned);
+        let result = super::managed_stage::run_with_progress("managed", &args, &mut output);
+        done.store(true, Ordering::Release);
+        assert!(
+            observed.join().unwrap(),
+            "managed progress was not visible before completion"
+        );
+        result.unwrap()
+    });
+    let events: Vec<Value> = fs::read_to_string(&progress_file)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["event"], "start");
+    assert_eq!(events.last().unwrap()["event"], "terminal");
+    assert_eq!(events.last().unwrap()["durable"], result["durable"]);
+    assert!(!serde_json::to_string(&events).unwrap().contains(KEY));
     assert_eq!(result["status"], "quiescent");
     assert_eq!(
         result["durable"]["rel_perception"]["bootstrap_complete"],
