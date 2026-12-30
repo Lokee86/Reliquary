@@ -211,6 +211,21 @@ impl ConfiguredRuntime {
         )
     }
 
+    pub(crate) fn entity_fast_decision_endpoint(&self) -> Option<Arc<dyn DecisionEndpoint>> {
+        if !self.permits("entity_resolution") {
+            return None;
+        }
+        self.routes
+            .entity_fast_decision_endpoint()
+            .map(|e| self.decision(e, DecisionConsumer::EntityResolution))
+    }
+
+    pub(crate) fn entity_stage_workers(&self, system: &str) -> usize {
+        self.scope
+            .as_ref()
+            .map_or(1, |scope| scope.settings().workers(system))
+    }
+
     pub(crate) fn decision_endpoint_for(
         &self,
         consumer: DecisionConsumer,

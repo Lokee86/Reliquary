@@ -88,6 +88,8 @@ A held PHY Ego synthesis or verification stage is represented by a null receipt.
 
 External Memory preparation opts into bounded wording repair when any candidate is rejected, using the same previously accepted ledger. A verbatim but repeated quote triggers that same repair to obtain a unique contiguous range. The batch must still be entirely valid and each quote uniquely bound to the hydrated host evidence before a proposal can be returned.
 
+Entity evaluation may run on bounded owner-specific snapshots concurrently. Proposals are invalidated and recomputed when newly committed candidate evidence changes their source cut, and a recommendation to create a new Entity is never interpreted as proof of identity. The coordinator preserves the existing validation on every publication.
+
 ## Code map and protecting tests
 
 - Workflow composition and validation: [`crates/reliquary-application/src/lib.rs`](../../crates/reliquary-application/src/lib.rs).

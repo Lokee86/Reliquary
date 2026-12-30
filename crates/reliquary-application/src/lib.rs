@@ -155,7 +155,8 @@ pub use rel_reconciliation_workflow::{
 };
 pub use reliquary_dream::{DreamClassifier, DreamVerificationPolicy, DreamVerifier};
 pub use reliquary_entity_resolution::{
-    EntityExtractionInput, MAX_ENTITY_EXTRACTION_BATCH, TextField, extract_memory_mentions,
+    EntityExtractionError, EntityExtractionInput, MAX_ENTITY_EXTRACTION_BATCH, TextField,
+    extract_memory_mentions, extract_memory_mentions_partial,
 };
 pub use reliquary_owner_session::{
     ArchivePruneReport, EntityPruneReport, ProfileRepairError, ProfileRepairPlan,

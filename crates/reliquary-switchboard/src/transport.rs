@@ -1210,6 +1210,9 @@ impl ConfiguredDecisionEndpoint {
 }
 
 impl DecisionEndpoint for ConfiguredDecisionEndpoint {
+    fn supports_choice_probabilities(&self) -> bool {
+        true
+    }
     fn model(&self) -> &str {
         &self.model
     }
