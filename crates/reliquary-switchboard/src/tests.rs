@@ -340,6 +340,69 @@ fn configured_general_http_sends_structured_request_with_api_key() {
 }
 
 #[test]
+fn bounded_codex_accepts_large_wire_stream_with_small_terminal_json() {
+    let ignored_event = json!({
+        "type": "response.reasoning_summary_text.delta",
+        "delta": "x".repeat(128)
+    });
+    let event = format!("data: {ignored_event}\n\n");
+    let mut stream = event.repeat(1024 * 1024 / event.len() + 1);
+    stream.push_str(
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{\\\"ok\\\":true}\"}\n\n",
+    );
+    stream.push_str("data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":17,\"output_tokens\":5}}}\n\n");
+    stream.push_str("data: [DONE]\n\n");
+    assert!(stream.len() > 1024 * 1024);
+
+    let (url, server) = mock_server("200 OK", "Content-Type: text/event-stream\r\n", &stream);
+    let id = CredentialId::new("codex").unwrap();
+    let route = GeneralModelEndpoint {
+        provider: ModelProvider::OpenAiCodex,
+        model: "gpt-6.2-test".into(),
+        url,
+        credential_id: id.clone(),
+    };
+    let mut credentials = CredentialsConfig::default();
+    credentials
+        .insert_codex_oauth(id, "oauth-secret", "account-42")
+        .unwrap();
+    let endpoint = ConfiguredGeneralEndpoint::from_route(&route, &credentials).unwrap();
+    assert_eq!(
+        endpoint
+            .complete_json("system", "payload", "answer", &json!({"type": "object"}))
+            .unwrap(),
+        json!({"ok": true})
+    );
+    server.join().unwrap();
+}
+
+#[test]
+fn bounded_openai_ready_retains_ordinary_json_response_limit() {
+    let answer = json!({"answer": "a".repeat(1024 * 1024 + 1)});
+    let response = json!({"choices": [{"message": {"content": answer.to_string()}}]});
+    let (url, server) = mock_server(
+        "200 OK",
+        "Content-Type: application/json\r\n",
+        &response.to_string(),
+    );
+    let route = GeneralModelEndpoint {
+        provider: ModelProvider::OpenAiReady,
+        model: "mock-model".into(),
+        url,
+        credential_id: CredentialId::new("general").unwrap(),
+    };
+    let endpoint =
+        ConfiguredGeneralEndpoint::from_route(&route, &credential_store("general", "secret-value"))
+            .unwrap();
+    assert!(matches!(
+        endpoint.complete_json("system", "payload", "answer", &json!({"type": "object"})),
+        Err(GeneralEndpointError::Failure(ref reason))
+            if reason == "provider response exceeded the 1 MiB limit"
+    ));
+    server.join().unwrap();
+}
+
+#[test]
 fn configured_general_without_completion_limits_accepts_large_answers() {
     let answer = json!({"answer": "a".repeat(1024 * 1024 + 1)});
     let response = json!({"choices": [{"message": {"content": answer.to_string()}}]});
