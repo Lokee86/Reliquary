@@ -15,7 +15,8 @@ pub(crate) mod policy;
 mod revisions;
 pub use policy::{
     ArchiveSettings, HostRestrictions, InferenceContract, InferenceLimits, MAX_PRESET_BYTES,
-    OperationSettings, OwnerPolicy, RetrievalSettings, RuntimePolicy, SystemMode, SystemSettings,
+    OperationSettings, OwnerPolicy, RedactionCategoryOverride, RedactionSettings,
+    RetrievalSettings, RuntimePolicy, SystemMode, SystemSettings,
 };
 pub use revisions::PolicyRevision;
 

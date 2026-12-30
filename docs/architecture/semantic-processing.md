@@ -93,6 +93,8 @@ PHY synthesis takes the prior verified paragraphs, changes and authorized passag
 
 The wording stage makes at most one repair after an invalid shape, ledger mismatch or grounding failure that rejects every native candidate. It reuses the accepted ledger and ownership, does not replay the rejected model response, and validates the second reply against the same contract. External all-or-nothing callers opt into repair of a mixed accepted/rejected batch and require unique contiguous quote spans at this step; native partial acceptance and evidence validation are unchanged.
 
+Embedding compatibility probes and profile comparisons carry the effective input privacy flag identity. Archive and Memory embeddings may use distinct privacy semantics. Dispatch checks both original and transformed batch byte limits before provider admission; no redaction-expanded or originally oversized batch consumes an embedding request.
+
 ## Code map and tests
 
 - The shared audit supplies Ego topics and Observation proposals. The structured stages tests cover proposal profiles, exact slots, synthesis and receptor binding. [Shared audit](../../crates/reliquary-memory-audit/src/lib.rs) · [Ego contract](../../crates/reliquary-ego/src/lib.rs) · [Perception contract](../../crates/reliquary-perception/src/proposal.rs) · [Structured stages](../../crates/reliquary-perception/tests/structured_stages.rs)

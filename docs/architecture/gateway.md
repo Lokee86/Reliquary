@@ -135,6 +135,8 @@ Entity Extraction and Resolution run independent bounded waves with one durable 
 
 Explicit import Ego mode resumes a saved PHY refresh or starts a fresh subthreshold one. Sharing with Perception retains actual tracked bootstrap/refresh checkpoints; compatible but idle shared eligibility does not force the independent explicit import worker to wait for five changes.
 
+The configured runtime sends sanitized General and Decision payloads and tool results using system and provider policy. Request-local aliases are restored before product validation; ambiguous sensitive spans fail closed. The live diagnostic retains typed provider rejection without raw response content or credentials. Provider refusals never implicitly change route or privacy settings.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.

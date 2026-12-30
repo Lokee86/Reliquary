@@ -1,11 +1,12 @@
 use super::{ConfiguredRuntime, GatewayError, Instance, OwnerId, RetrievalSession};
 use reliquary_application::prepare_compatibility_profile;
-use reliquary_archive::redact_embedding_text;
+use reliquary_archive::redact_embedding_text_with_policy;
 use reliquary_owner_session::model::CompatibilityProfile;
 use reliquary_runtime_gateway::MemoryQueryEmbedding;
 use reliquary_switchboard::EmbeddingEndpoint;
 use reliquary_vectors::{
-    CompatibilityProfileId, SwitchboardEmbeddingEndpoint, compare_profiles, embed_batch_bounded,
+    CompatibilityProfileId, SwitchboardEmbeddingEndpoint, compare_profiles,
+    embed_archive_batch_bounded, embed_batch_bounded,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -106,9 +107,25 @@ impl Instance {
             .ok_or(GatewayError::RetrievalUnavailable(incompatible))?;
         let query = match scope {
             EmbeddingScope::Memory => query.to_owned(),
-            EmbeddingScope::Archive => redact_embedding_text(query).into_owned(),
+            EmbeddingScope::Archive => {
+                let flags = observed.archive_redaction_flags();
+                redact_embedding_text_with_policy(query, flags & 1 != 0, flags & 2 != 0)
+                    .into_owned()
+            }
         };
-        let vector = embed_query(&endpoint, query)?;
+        let vector = match scope {
+            EmbeddingScope::Memory => embed_query(&endpoint, query)?,
+            EmbeddingScope::Archive => {
+                let mut rows = embed_archive_batch_bounded(
+                    &endpoint,
+                    reliquary_vectors::EmbeddingMode::Query,
+                    &[query],
+                    8 << 20,
+                )
+                .map_err(|_| GatewayError::Retrieval("Archive query embedding failed".into()))?;
+                rows.remove(0)
+            }
+        };
         self.inner.ensure_credential_active()?;
         Ok((profile, vector))
     }

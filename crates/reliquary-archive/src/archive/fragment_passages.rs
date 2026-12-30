@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     Fragment, FragmentDefinition, FragmentId, FragmentPassage,
-    embedding_redaction::redact_embedding_range,
+    embedding_redaction::redact_embedding_range_with_policy,
 };
 use std::{collections::BTreeSet, ops::Range};
 
@@ -209,15 +209,35 @@ impl Archive {
         fragment: &Fragment,
         max_bytes: usize,
     ) -> Result<String, ArchiveError> {
+        self.fragment_embedding_text_with_policy(fragment, max_bytes, true, true)
+    }
+
+    /// Select redaction before passage clipping, while retaining original source spans.
+    pub fn fragment_embedding_text_with_policy(
+        &self,
+        fragment: &Fragment,
+        max_bytes: usize,
+        credentials: bool,
+        pii: bool,
+    ) -> Result<String, ArchiveError> {
         let turns = self.fragment_text_ranges(fragment, max_bytes)?;
         let mut output = String::new();
         for FragmentTextRange { node, text, range } in turns {
             if !output.is_empty() {
                 output.push('\n');
             }
-            output.push_str(&crate::redact_embedding_text(&node.role));
+            output.push_str(&crate::redact_embedding_text_with_policy(
+                &node.role,
+                credentials,
+                pii,
+            ));
             output.push_str(": ");
-            output.push_str(&redact_embedding_range(&text, range));
+            output.push_str(&redact_embedding_range_with_policy(
+                &text,
+                range,
+                credentials,
+                pii,
+            ));
             if output.len() > max_bytes {
                 return Err(ArchiveError::EvidenceLimitExceeded);
             }

@@ -7,12 +7,15 @@ use reliquary_owner_session::{
     MemoryVectorInput, MemoryVectorRow, OwnerSessionError, PhyWriter, RelWriter,
 };
 use reliquary_vectors::{
-    EmbeddingEndpoint, EmbeddingEndpointError, VectorNormalization, embed_batch_bounded,
-    validate_embedding_batch,
+    EmbeddingEndpoint, EmbeddingEndpointError, VectorNormalization, embed_archive_batch_bounded,
+    embed_batch_bounded, validate_embedding_batch,
 };
 
 struct Bounded<'a, E>(&'a E);
 impl<E: EmbeddingEndpoint> EmbeddingEndpoint for Bounded<'_, E> {
+    fn input_privacy_policy(&self) -> u32 {
+        self.0.input_privacy_policy()
+    }
     fn dimensions(&self) -> u32 {
         self.0.dimensions()
     }
@@ -207,7 +210,7 @@ pub fn evaluate_archive_vectors(
             .iter()
             .map(|source| source.text.clone())
             .collect::<Vec<_>>();
-        let vectors = embed_batch_bounded(
+        let vectors = embed_archive_batch_bounded(
             endpoint,
             EmbeddingMode::Document,
             &texts,
