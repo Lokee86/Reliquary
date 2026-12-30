@@ -129,9 +129,25 @@ pub(super) fn merge_turn_repair(
     Ok(())
 }
 
+/// Authority class and assistant-authority source are one semantic constraint.
+pub(super) fn authority_pair_requires_repair(clause: &Value, provisional_adoption: bool) -> bool {
+    if trimmed(clause, "disposition") != Some("retain") {
+        return false;
+    }
+    match (
+        trimmed(clause, "authority_kind"),
+        trimmed(clause, "authority_source_node_id"),
+    ) {
+        (Some("direct" | "correction"), Some(source)) => !source.is_empty(),
+        (Some("adoption"), Some(source)) => source.is_empty() && !provisional_adoption,
+        _ => false,
+    }
+}
+
 pub(super) fn missing_clause_fields(
     value: &Value,
     turns: &[ResolvedTurn],
+    provisional_adoption: bool,
 ) -> Result<Vec<MissingClauseFields>, String> {
     let object = value
         .get("turns")
@@ -176,6 +192,12 @@ pub(super) fn missing_clause_fields(
                 }
                 if trimmed(clause, "grounding_source_node_id").is_none() {
                     fields.push("grounding_source_node_id");
+                }
+                // Repair the incompatible pair together; never guess whether the
+                // model chose the wrong class or attached the wrong source.
+                if authority_pair_requires_repair(clause, provisional_adoption) {
+                    fields.push("authority_kind");
+                    fields.push("authority_source_node_id");
                 }
             }
             if !fields.is_empty() {

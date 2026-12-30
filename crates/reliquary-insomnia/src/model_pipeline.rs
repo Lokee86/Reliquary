@@ -22,6 +22,7 @@ const LEDGER_PROMPT: &str = concat!(
     "Exhaust the Episode first. ",
     "Archive evidence is supporting context, never independent user authority. ",
     "Authority and grounding sources must be at or before the user turn they support. ",
+    "Direct and correction authority MUST have an empty authority_source_node_id; only adoption or retention may cite assistant authority. Adoption requires an eligible assistant source in the final ledger; if that source is outside the Episode, request evidence and leave the initial source ID empty until the requested evidence arrives. ",
     "Use an empty attribution ID when no separate source is needed. ",
     "Return the required JSON schema exactly.",
 );
@@ -120,7 +121,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         if self.episode_input(episode, turns)? != stage.episode_payload {
             return Err("ledger stage does not match authoritative Episode".into());
         }
-        validate_ledger(&stage.initial_ledger, turns, &[])?;
+        validate_ledger(&stage.initial_ledger, turns, &[], false)?;
         if !stage.requests.is_empty() || !parse_evidence_requests(&stage.initial_ledger)?.is_empty()
         {
             return Err("ledger requires its authorized evidence round".into());
@@ -148,7 +149,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         if self.episode_input(episode, turns)? != stage.episode_payload {
             return Err("evidence round does not match authoritative Episode".into());
         }
-        validate_ledger(&stage.initial_ledger, turns, &[])?;
+        validate_ledger(&stage.initial_ledger, turns, &[], true)?;
         if stage.requests.is_empty()
             || parse_evidence_requests(&stage.initial_ledger)? != stage.requests
         {
@@ -214,7 +215,10 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
             )?;
             ledger_repair::merge_turn_repair(&mut response, repair, &missing, allow_requests)?;
         }
-        let missing_fields = ledger_repair::missing_clause_fields(&response, turns)?;
+        let provisional_adoption =
+            allow_requests && !parse_evidence_requests(&response)?.is_empty();
+        let missing_fields =
+            ledger_repair::missing_clause_fields(&response, turns, provisional_adoption)?;
         if !missing_fields.is_empty() {
             if missing_fields.len() > 64 {
                 return Err("ledger has too many incomplete clauses to repair".into());
@@ -225,7 +229,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
             }).collect::<Result<Vec<_>, String>>()?;
             let repair_payload = serde_json::to_string(&json!({"authoritative_input":payload,"repair_targets":targets,"instruction":"Replace only each target's listed missing or invalid fields. Preserve all other fields and meanings. Return one repair object per repair_id and only requested fields."})).map_err(|e| e.to_string())?;
             let prompt = format!(
-                "{LEDGER_PROMPT}\n\nCLAUSE-FIELD REPAIR MODE: Infer only the requested repair fields from authoritative input and partial clauses. Do not revise any unlisted field."
+                "{LEDGER_PROMPT}\n\nCLAUSE-FIELD REPAIR MODE: Infer only the requested repair fields from authoritative input and partial clauses. Do not revise any unlisted field. When authority_kind and authority_source_node_id are both requested, repair them as a consistent pair: direct/correction require an empty authority source, adoption requires eligible earlier assistant authority, and retention may use it only with actual user retention. Do not reclassify authority without evidence from the user turn; preserve the proposition."
             );
             let schema = ledger_repair::clause_field_schema(turns, evidence, &missing_fields);
             let repair = self.complete(
@@ -235,11 +239,13 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
                 &schema,
             )?;
             ledger_repair::merge_clause_field_repairs(&mut response, &missing_fields, repair)?;
-            if !ledger_repair::missing_clause_fields(&response, turns)?.is_empty() {
+            if !ledger_repair::missing_clause_fields(&response, turns, provisional_adoption)?
+                .is_empty()
+            {
                 return Err("ledger clause-field repair remained incomplete".into());
             }
         }
-        validate_ledger(&response, turns, evidence)?;
+        validate_ledger(&response, turns, evidence, allow_requests)?;
         Ok(response)
     }
 
@@ -357,7 +363,9 @@ fn validate_ledger(
     value: &Value,
     turns: &[ResolvedTurn],
     evidence: &[EvidenceTurn],
+    allow_requests: bool,
 ) -> Result<(), String> {
+    let provisional_adoption = allow_requests && !parse_evidence_requests(value)?.is_empty();
     let map = value
         .get("turns")
         .and_then(Value::as_object)
@@ -382,6 +390,9 @@ fn validate_ledger(
         let grounding =
             ledger_repair::eligible_attribution_ids(turns, evidence, turn.timestamp_ns, false);
         for clause in clauses.iter().filter(|c| c["disposition"] == "retain") {
+            if ledger_repair::authority_pair_requires_repair(clause, provisional_adoption) {
+                return Err("ledger authority kind and assistant provenance conflict".into());
+            }
             if !clause["authority_source_node_id"]
                 .as_str()
                 .is_some_and(|id| authority.contains(&id))
@@ -805,6 +816,91 @@ mod tests {
     }
 
     #[test]
+    fn ledger_repairs_incompatible_authority_pair_before_wording() {
+        let (mut episode, mut turns) = source();
+        turns.insert(
+            0,
+            ResolvedTurn {
+                node_id: "a0".into(),
+                role: "assistant".into(),
+                principal_id: None,
+                timestamp_ns: 0,
+                content: "Concise replies are possible.".into(),
+            },
+        );
+        episode.start_node_id = "a0".into();
+        let mut incompatible = ledger(json!([]));
+        incompatible["turns"]["u1"][0]["authority_source_node_id"] = json!("a0");
+        assert_eq!(
+            validate_ledger(&incompatible, &turns, &[], false),
+            Err("ledger authority kind and assistant provenance conflict".into())
+        );
+        let missing = ledger_repair::missing_clause_fields(&incompatible, &turns, false).unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(
+            missing[0].fields,
+            vec!["authority_kind", "authority_source_node_id"]
+        );
+
+        let repair =
+            json!({"repairs":{"r000":{"authority_kind":"direct","authority_source_node_id":""}}});
+        let extractor = InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![
+            wording(),
+            repair,
+            incompatible.clone(),
+        ])));
+        let stage = extractor.start(&episode, &turns).unwrap();
+        assert_eq!(
+            stage.initial_ledger["turns"]["u1"][0]["authority_source_node_id"],
+            json!("")
+        );
+        assert_eq!(
+            stage.initial_ledger["turns"]["u1"][0]["proposition"],
+            incompatible["turns"]["u1"][0]["proposition"]
+        );
+        let settled = extractor
+            .finish_without_evidence(&episode, &turns, stage)
+            .unwrap();
+        assert_eq!(settled.candidates.len(), 1);
+        assert!(settled.rejected.is_empty());
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+
+        let bad_repair =
+            json!({"repairs":{"r000":{"authority_kind":"direct","authority_source_node_id":"a0"}}});
+        let extractor =
+            InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![bad_repair, incompatible])));
+        assert_eq!(
+            extractor.start(&episode, &turns),
+            Err("ledger clause-field repair remained incomplete".into())
+        );
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn authority_pair_repair_does_not_reclassify_valid_or_omitted_clauses() {
+        let (_, turns) = source();
+        let mut disposition = ledger(json!([]));
+        let clause = &mut disposition["turns"]["u1"][0];
+        clause["authority_kind"] = json!("adoption");
+        assert!(ledger_repair::authority_pair_requires_repair(clause, false));
+        clause["authority_source_node_id"] = json!("a0");
+        assert!(!ledger_repair::authority_pair_requires_repair(
+            clause, false
+        ));
+        clause["authority_kind"] = json!("correction");
+        assert!(ledger_repair::authority_pair_requires_repair(clause, false));
+        clause["disposition"] = json!("omit");
+        assert!(!ledger_repair::authority_pair_requires_repair(
+            clause, false
+        ));
+        assert!(
+            ledger_repair::missing_clause_fields(&disposition, &turns, false)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn imported_single_turn_uses_the_import_text_limit() {
         let (mut episode, mut turns) = source();
         let padding = MAX_IMPORT_TURN_BYTES - turns[0].content.len();
@@ -968,7 +1064,7 @@ mod tests {
         let mut ledger = ledger(json!([]));
         ledger["turns"]["u2"] = ledger["turns"]["u1"].clone();
         ledger["turns"]["u2"][0]["grounding_source_node_id"] = Value::Null;
-        let missing = ledger_repair::missing_clause_fields(&ledger, &turns).unwrap();
+        let missing = ledger_repair::missing_clause_fields(&ledger, &turns, false).unwrap();
         let repair = ledger_repair::clause_field_schema(&turns, &evidence, &missing);
         assert_eq!(
             repair["properties"]["repairs"]["properties"]["r000"]["properties"]["grounding_source_node_id"]
@@ -984,7 +1080,7 @@ mod tests {
         ledger["turns"]["u2"] = ledger["turns"]["u1"].clone();
         ledger["turns"]["u1"][0]["grounding_source_node_id"] = json!("u1");
         ledger["turns"]["u2"][0]["grounding_source_node_id"] = json!("a1");
-        validate_ledger(&ledger, &turns, &evidence).unwrap();
+        validate_ledger(&ledger, &turns, &evidence, false).unwrap();
         let schema = candidate_schema(&retained_groups(&ledger, &turns).unwrap());
         let props = &schema["properties"]["candidates"]["items"]["properties"];
         assert_eq!(
@@ -1097,6 +1193,58 @@ mod tests {
             .finish_evidence(&episode, &turns, stage, &[result], &[fact])
             .unwrap();
         assert_eq!(extraction.candidates.len(), 1);
+    }
+
+    #[test]
+    fn provisional_adoption_resolves_after_the_authorized_evidence_round() {
+        let (episode, mut turns) = source();
+        turns[0].content = "Yes, use concise answers.".into();
+        let request = json!([{"kind":"turn","conversation_id":"c","node_id":"old","start_node_id":"","end_node_id":"","query":"proposal","limit":1}]);
+        let mut initial = ledger(request);
+        initial["turns"]["u1"][0]["authority_kind"] = json!("adoption");
+        let mut final_ledger = initial.clone();
+        final_ledger["evidence_requests"] = json!([]);
+        final_ledger["turns"]["u1"][0]["authority_source_node_id"] = json!("old");
+        let mut candidate = wording();
+        candidate["candidates"][0]["authority_kind"] = json!("adoption");
+        candidate["candidates"][0]["source_quote"] = json!("Yes, use concise answers.");
+        candidate["candidates"][0]["authority_source"] =
+            json!({"conversation_id":"c","node_id":"old","quote":"Maybe use concise answers."});
+        let extractor = InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![
+            candidate,
+            final_ledger,
+            initial.clone(),
+        ])));
+        let stage = extractor.start(&episode, &turns).unwrap();
+        assert_eq!(stage.requests.len(), 1);
+        assert!(
+            extractor
+                .finish_without_evidence(&episode, &turns, stage.clone())
+                .is_err()
+        );
+        let fact = EvidenceTurn {
+            conversation_id: "c".into(),
+            node_id: "old".into(),
+            role: "assistant".into(),
+            principal_id: None,
+            timestamp_ns: 0,
+            content: "Maybe use concise answers.".into(),
+        };
+        let result = EvidenceResult {
+            kind: "turn".into(),
+            turns: vec![fact.clone()],
+            error: None,
+            truncated: false,
+        };
+        let extraction = extractor
+            .finish_evidence(&episode, &turns, stage, &[result], &[fact])
+            .unwrap();
+        assert_eq!(extraction.candidates.len(), 1);
+        assert!(extraction.rejected.is_empty());
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+        assert!(validate_ledger(&initial, &turns, &[], false).is_err());
+        initial["evidence_requests"] = json!([]);
+        assert!(validate_ledger(&initial, &turns, &[], true).is_err());
     }
 
     #[test]
