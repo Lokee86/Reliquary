@@ -589,12 +589,21 @@ fn import_stages_exact_transcript_and_resumes_without_appending() {
     assert!(command(&["rel", "create", rel]).status.success());
     fs::write(source, br#"[{"id":"chat","title":"Project source","current_node":"answer","mapping":{
         "root":{"id":"root","parent":null,"children":["question"],"message":null},
-        "question":{"id":"question","parent":"root","children":["answer"],"message":{"id":"user-msg","author":{"role":"user"},"create_time":1000,"content":{"content_type":"text","parts":["Use convex hulls."]}}},
-        "answer":{"id":"answer","parent":"question","children":[],"message":{"id":"assistant-msg","author":{"role":"assistant"},"create_time":1001,"content":{"content_type":"text","parts":["Understood."]}}}
+        "question":{"id":"question","parent":"root","children":["summary"],"message":{"id":"user-msg","author":{"role":"user"},"create_time":1000,"content":{"content_type":"text","parts":["Use convex hulls."]}}},
+        "summary":{"id":"summary","parent":"question","children":["answer"],"message":{"id":"summary-msg","author":{"role":"assistant"},"channel":"analysis","create_time":1000.5,"content":{"content_type":"thoughts","thoughts":[{"summary":"synthetic evidence"}]}}},
+        "answer":{"id":"answer","parent":"summary","children":[],"message":{"id":"assistant-msg","author":{"role":"assistant"},"create_time":1001,"content":{"content_type":"text","parts":["Understood."]}}}
     }}]"#).unwrap();
     let args = [
         "rel", "import", rel, "--source", source, "--format", "chatgpt",
     ];
+    let before_dry_run = fs::read(rel).unwrap();
+    let mut dry_args = args.to_vec();
+    dry_args.push("--dry-run");
+    let dry_run = command(&dry_args);
+    assert!(dry_run.status.success());
+    let dry: Value = serde_json::from_slice(&dry_run.stdout).unwrap();
+    assert_eq!(dry["coverage"]["echo"]["attachable"], 1);
+    assert_eq!(fs::read(rel).unwrap(), before_dry_run);
     let first = command(&args);
     assert!(
         first.status.success(),
@@ -603,6 +612,8 @@ fn import_stages_exact_transcript_and_resumes_without_appending() {
     );
     let first: Value = serde_json::from_slice(&first.stdout).unwrap();
     assert_eq!(first["coverage"]["turns"], 2);
+    assert_eq!(first["staged"]["turns_imported"], 2);
+    assert_eq!(first["staged"]["echo_imported"], 1);
     let before = fs::read(rel).unwrap();
     let second = command(&args);
     assert!(
@@ -612,6 +623,9 @@ fn import_stages_exact_transcript_and_resumes_without_appending() {
     );
     let second: Value = serde_json::from_slice(&second.stdout).unwrap();
     assert_eq!(first["import_id"], second["import_id"]);
+    assert_eq!(second["staged"]["turns_already_present"], 2);
+    assert_eq!(second["staged"]["echo_already_present"], 1);
+    assert_eq!(second["staged"]["echo_imported"], 0);
     let archive = command(&["rel", "archive", "conversations", rel]);
     let archive: Value = serde_json::from_slice(&archive.stdout).unwrap();
     let conversation = &archive["page"]["items"][0]["value"];

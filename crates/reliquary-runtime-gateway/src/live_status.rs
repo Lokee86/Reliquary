@@ -543,7 +543,20 @@ impl LiveWork {
         self.finish(LiveState::Complete, None);
     }
 
+    pub(crate) fn deferred_with_delay(&self, detail: DiagnosticDetail, delay: Option<Duration>) {
+        self.finish_with_delay(LiveState::Retrying, Some(detail), delay);
+    }
+
     fn finish(&self, state: LiveState, detail: Option<DiagnosticDetail>) {
+        self.finish_with_delay(state, detail, None);
+    }
+
+    fn finish_with_delay(
+        &self,
+        state: LiveState,
+        detail: Option<DiagnosticDetail>,
+        delay: Option<Duration>,
+    ) {
         if let Some((mount, id)) = &self.registration
             && let Some(mount) = mount.upgrade()
         {
@@ -551,6 +564,7 @@ impl LiveWork {
             if let Some(entry) = rows.active.get_mut(id) {
                 entry.transition(state, entry.item.stage);
                 entry.item.diagnostic = detail;
+                entry.retry_at = delay.and_then(|delay| Instant::now().checked_add(delay));
                 let outcome = entry.clone();
                 rows.recent.insert(outcome.item.workflow, outcome);
             }
@@ -786,6 +800,23 @@ where
         self.endpoint.borrow().model()
     }
 
+    fn input_privacy_policy(&self) -> u32 {
+        self.endpoint.borrow().input_privacy_policy()
+    }
+    fn embed_archive_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.work
+            .borrow()
+            .call_provider(self.stage, self.route, || {
+                let endpoint = self.endpoint.borrow();
+                let rows = endpoint.embed_archive_bounded(mode, inputs, max)?;
+                self.checked_embedding_rows(endpoint, inputs.len(), rows)
+            })
+    }
     fn dimensions(&self) -> u32 {
         self.endpoint.borrow().dimensions()
     }
@@ -881,7 +912,8 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
         GatewayError::StaleRelContext | GatewayError::StaleRetrieval => DiagnosticCode::StaleCut,
         GatewayError::OwnerSession(error) if error.is_processing_race() => DiagnosticCode::StaleCut,
         GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
-        GatewayError::PerceptionInference { failure, .. } => {
+        GatewayError::PerceptionInference { failure, .. }
+        | GatewayError::EntityInference { failure } => {
             return DiagnosticDetail::inference(*failure);
         }
         _ => DiagnosticCode::HostUnavailable,

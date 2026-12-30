@@ -251,7 +251,10 @@ impl EgoWorker {
             limits().max_input_bytes,
         )?
         else {
-            return self.recapture_changed_phy(run, cut, pending);
+            if self.recapture_changed_phy(run, cut, pending)? {
+                return Ok(true);
+            }
+            return Err(EgoPollError::new(DiagnosticCode::ProcessingHeld));
         };
         if publication.replacement.as_ref().is_some_and(|text| {
             (self.routes.count_tokens)(&text.text) != u64::from(text.token_count)

@@ -78,6 +78,10 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             "receipt_digest":hex(&staged.receipt_digest),
             "already_staged":staged.already_staged,
             "already_completed":staged.already_completed,
+            "turns_imported":staged.turns_imported,
+            "turns_already_present":staged.turns_already_present,
+            "echo_imported":staged.echo_imported,
+            "echo_already_present":staged.echo_already_present,
         },
         "processing":processing
     }))

@@ -75,7 +75,7 @@ Ordinary owner mutation and verified-copy publication stay fenced until the
 deferred queue is drained. These markers do not create a Freshness settlement
 or completion.
 
-Copied Hermes imports write source-keyed Echo records under the native import epoch. Exact copied-range reads combine Archive and matching Echo from the requested cut. A terminal conversation is excluded from temporal search views and from the inputs and carried rows of a subsequent Archive vector generation.
+Copied Hermes and supported ChatGPT imports write source-keyed Echo records under the native import epoch. Recovery of an exact ChatGPT text receipt permits missing Echo only against a mapped, unremoved source node and the authorized current writer; no Archive or semantic records change. Exact copied-range reads combine Archive and matching Echo from the requested cut. A terminal conversation is excluded from temporal search views and from the inputs and carried rows of a subsequent Archive vector generation.
 
 REL and PHY writers are separate authorities. Session clones do not create independent authority to bypass the writer boundary. Runtime-level synchronization and leases serialize mutation through mounted Gateway writers; persistence is still recovered from the file's append/replay state after process restart.
 
@@ -148,6 +148,10 @@ REL dependency declarations are owner-local, REL-only metadata. The writer check
 Ordinary 2.1 owner admission replays retained publications and verifies the owning clocks and references. The offline writer uses the same native codecs and reopens its staged output through that admission. Offline comparison reads through the optional `d02-observation` feature in a separate Cargo workspace. The historical FRS07 reader and its transfer formats run in a separate checkout. REL and PHY files produced by migration follow the usual grant rules.
 
 Owner admission emits a content-free diagnostic after the actual open path resolves. Leased REL admission reports cache acceptance, rejection, or absence and the replay strategy used. Current-format PHY mounts and detached REL opens report full replay. Failures carry a coarse code and elapsed time. The host chooses whether to persist these events. [Checkpoint admission](../../crates/reliquary-owner-session/src/session/checkpoint.rs)
+
+Initial Dream settlement uses the current active duplicate-peer cut, not historical graph membership alone. Archived-only peers do not prevent a still-active source from promoting through empty settlement. REL and PHY publication exercise the same eligibility predicate; archived history is retained unchanged.
+
+Archive vector publication and copied-conversation vector preparation use the pinned profile's verified whole-turn redaction semantics. Owner publication checks compatibility rather than mixing vector rows produced by a different outbound privacy policy. This does not rewrite Archive source material.
 
 ## Code map and tests
 

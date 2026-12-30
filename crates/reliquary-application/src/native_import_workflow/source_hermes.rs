@@ -250,7 +250,7 @@ impl NativeImportPlan {
     pub fn copied_source_phy(&self) -> Option<[u8; 16]> {
         match &self.source {
             NativeSource::HermesCopy { live, .. } => live.as_ref().map(|binding| binding.phy),
-            NativeSource::File(_) => None,
+            NativeSource::File { .. } => None,
         }
     }
 
@@ -373,6 +373,9 @@ impl NativeImportPlan {
             canonical: true,
         };
         let mut plan = PlanBuilder::new(None);
+        plan.coverage.echo.found = echo.len();
+        plan.coverage.echo.attachable = echo.len();
+        plan.coverage.echo.conversations_without_records = usize::from(echo.is_empty());
         plan.register(&conversation_id, turns.len())?;
         plan.add_conversation_with_roles(
             SourceConversation {

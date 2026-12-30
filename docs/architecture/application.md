@@ -24,6 +24,8 @@ of the physical owner turn counter after other batches were staged. The next
 batch starts from the prior settled projection and excludes journal events
 already represented there. This is separate from full import completion.
 
+Publication resolves candidate source turns from the accepted Episode itself. It does not reread primary sources through the smaller supplemental turn budget. Supplemental evidence keeps its existing 128 KiB bound.
+
 A typical workflow reads a current owner snapshot, prepares bounded work, validates source identity and provenance, and then commits through an owner-session writer. For instance, native ingest binds extracted candidates to an accepted Archive episode and its turns, checks evidence bounds and identity, and routes candidates by ownership. Publication revalidates the accepted source before committing through owner-session. Retrieval returns selected evidence to the caller. Delivery or Memory mutation requires its own workflow.
 
 PHY Ego captures the accepted audit references, changed source bodies and reopened support for affected paragraphs through the mounted PHY's settled evidence reader. It sends structured draft and verification requests outside the owner lease. When the evidence exceeds the route budget, Application analyzes bounded packets and carries exact source excerpts and verified findings into the final request. A fitting draft bypasses the local tokenizer continuation. The workflow returns a revision-bound publication proposal only after the whole replacement verifies. Under the final writer lease, it checks the prior summary revision, exact source evidence and affected source standing. Unrelated Memory changes can proceed to a later cut. [PHY preparation](../../crates/reliquary-application/src/ego_phy.rs) · [Scripted workflow tests](../../crates/reliquary-application/src/ego_phy_tests.rs)
@@ -33,6 +35,14 @@ Live copied-source admission fixes the PHY in the Archive receipt and the verifi
 The service uses the copied source's existing namespace derivation to match a resumed processing request to its accepted host principal. The native worker then uses its current configured routes and the original receipt destination. [Governed copied-source processing](governance.md#copied-source-processing)
 
 Copied Hermes imports validate the ordered Archive source and the host-redacted Echo together. A nonempty Echo projection participates in the copy digest. Under the mounted writer lock, the workflow publishes Archive turns, syncs each source-keyed Echo event, and then commits the checked receipt. An interrupted epoch accepts the same snapshot and sequences on retry. Exact reads require an accepted receipt and can walk a bounded Archive ancestry range across copied suffixes. Governed search builds a bounded copied excerpt from the matched fragment's eligible Archive text after checking that each turn maps to the same copied profile and session for the caller's source principal.
+
+ChatGPT file imports likewise validate the source graph before staging separate
+Echo evidence. The source adapter attaches only structured exported summaries,
+recaps, and explicit numeric usage counters, and reports missing or unsupported
+evidence rather than fabricating it. A retry of identical source bytes uses
+the same native epoch and receipt; after a legacy text-only receipt, exact
+source and sequence validation permits missing Echo recovery without reopening
+semantic processing. Archive turns alone form Episodes and vector input. [Native import API](../public-product-api.md#native-and-copied-source-import-contracts)
 
 [Conversation moves](../public-product-api.md#conversation-moves) retain the profile, session ID and principal-derived namespace of the admitted copy. Application derives the same conversation ID at both owners. A moved head can extend only the current branch at its active destination. Return appends a new generation with the surviving prefix. Resume indicated work through the existing live stages after publishing the new binding. An interrupted import keeps its request ID and its eligible extraction checkpoint. Claims that lose supporting passages enter review before recall can use them again. A move during a Dream pass retires the source import’s pool. Rebuild unfinished comparisons against the destination’s own graph. Use the current Archive removal cut for source and Echo reads. Mounted inspection reports the header version bound by the owner session, including a 2.1 to 2.2 switch during the same mount.
 
@@ -89,6 +99,14 @@ Copied-source preparation binds explicit retention to the verified completed use
 The key invariants are: no semantic output is treated as truth without validation; source evidence must match the owner’s accepted records; mutation is explicit and owner-local; bounded inputs are rejected before expensive reads or provider work where possible; and durable publication goes through a typed owner-session method. Recovery is performed by rereading/replaying owner state and retrying the same stable workflow identity, not by rewriting store files in Application.
 
 Audit discovery and draft preparation retain a content-free provider failure through Application. Observation draft failures identify synthesis, receptor generation, embedding or verification from the relevant stage. Gateway uses these facts when the existing scheduler defers a page. Memory Context investigations enforce bounded iteration, per-step lookup, and serialized prompt-size limits; agentic traversal bounds concurrent anchor evaluation with a fixed worker pool; rewrite closure expansion runs in linear BFS/worklist order; and fixed-pool Dream slot guards recover cleanly from poisoned mutexes. [Observation draft workflow](../../crates/reliquary-application/src/observation_drafts.rs)
+
+A held PHY Ego synthesis or verification stage is represented by a null receipt. Reopening a sealed same-owner source cut retries that exact pending stage rather than replaying a permanent idle result. Accepted batches and non-null receipts remain bound to the original cut.
+
+External Memory preparation opts into bounded wording repair when any candidate is rejected, using the same previously accepted ledger. A verbatim but repeated quote triggers that same repair to obtain a unique contiguous range. The batch must still be entirely valid and each quote uniquely bound to the hydrated host evidence before a proposal can be returned.
+
+Entity evaluation may run on bounded owner-specific snapshots concurrently. Proposals are invalidated and recomputed when newly committed candidate evidence changes their source cut, and a recommendation to create a new Entity is never interpreted as proof of identity. The coordinator preserves the existing validation on every publication.
+
+Application prepares Archive vectors using the whole-turn policy bound into the accepted profile, independently from the Memory-vector dispatch transformation. A changed profile or incompatible redaction semantics is a compatibility error, not a reason to weaken publication checks or alter stored evidence.
 
 ## Code map and protecting tests
 

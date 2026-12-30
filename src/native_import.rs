@@ -14,9 +14,9 @@ pub use source::{
     HermesCopiedAuthor, HermesCopiedEcho, HermesCopiedEchoKind, HermesCopiedMessage,
     HermesCopiedRole, HermesCopiedSnapshot, HermesCopiedSource, HermesCopiedSourceTurn,
     HermesCopiedToolOutcome, HermesCopyScope, HermesCopySourceChange,
-    HermesCopySourceChangeReceipt, NativeImportCoverage, NativeImportFormat,
-    NativeImportParentMapping, NativeImportSourceError, NativeImportStageResult, NativeImportState,
-    NativeImportStatus, NativeImportWindow,
+    HermesCopySourceChangeReceipt, NativeImportCoverage, NativeImportEchoCoverage,
+    NativeImportFormat, NativeImportParentMapping, NativeImportSourceError,
+    NativeImportStageResult, NativeImportState, NativeImportStatus, NativeImportWindow,
 };
 
 impl From<NativeImportSourceError> for ProductError {

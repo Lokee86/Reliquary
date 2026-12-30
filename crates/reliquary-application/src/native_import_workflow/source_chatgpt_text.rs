@@ -85,17 +85,15 @@ impl Message {
             coverage.omitted_outside_window += 1;
             return Ok(None);
         }
+        let content: Content = serde_json::from_str(self.content.get()).map_err(json_error)?;
         let role = self.author.role;
         let mut assets = metadata.attachments.map_or(0, |items| items.len());
         let visible = matches!(role.as_str(), "user" | "assistant" | "system" | "developer")
             && matches!(self.channel.as_deref(), None | Some("final" | "commentary"))
             && matches!(self.recipient.as_deref(), None | Some("all"))
-            && matches!(
-                self.content.content_type.as_str(),
-                "text" | "multimodal_text"
-            );
+            && matches!(content.content_type.as_str(), "text" | "multimodal_text");
         let mut text = Vec::new();
-        for part in self.content.parts {
+        for part in content.parts {
             match part {
                 Part::Text(part) if visible => text.push(part),
                 Part::Unsupported => assets += 1,
@@ -119,7 +117,7 @@ impl Message {
 
 /// Convert the JSON decimal directly so binary float rounding cannot move a
 /// source turn across a selection boundary or alter its recorded timestamp.
-fn timestamp_ns(source: &str) -> Result<i64, NativeImportSourceError> {
+pub(super) fn timestamp_ns(source: &str) -> Result<i64, NativeImportSourceError> {
     let error = || invalid("invalid ChatGPT timestamp or precision beyond Unix nanoseconds");
     if source.len() > 64 {
         return Err(error());

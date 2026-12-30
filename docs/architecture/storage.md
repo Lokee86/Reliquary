@@ -18,7 +18,7 @@ The [Ellis storage benchmark](../acceptance/storage-footprint-2026-12-13.md) mea
 
 ## Responsibilities and state owners
 
-- **Archive** owns accepted conversation turns, episode boundaries, attachment/source references, and echo records. Its stable episode and turn identities ground later processing. Copied Hermes imports write typed, source-keyed Echo before publishing the Archive receipt. Reopening replays accepted Echo sequence keys and an identical retry reuses each accepted event.
+- **Archive** owns accepted conversation turns, episode boundaries, attachment/source references, and echo records. Its stable episode and turn identities ground later processing. Copied Hermes and supported ChatGPT file imports write typed, source-keyed Echo before publishing the Archive receipt. Exact legacy ChatGPT text receipts can recover missing Echo without modifying Archive or Memory. Reopening replays accepted Echo sequence keys and an identical retry reuses each accepted event.
 - **Memory core** owns memory records, payload state, and memory identity. Leased replay retains verified ranges for standalone and grouped bodies. Historical projection reads the selected body from its owner file. Detached snapshots retain their payloads in memory.
 - **Graph** owns relation and Community state and their history. Graph derives its current active duplicate membership from relation state and rebuilds it on reopen or checkpoint restore. A separate replay-local index follows relation versions at each recorded settlement cut. Neither index adds a persisted format or changes the bounds on grouped Dream records.
 - **Perception store** owns Entity descriptions, mentions, manual Relationship history and the typed Observation projection. Cross-REL discovery pages through the existing ordered map of current Entities by seeking past the last Entity ID. Historical and retired descriptions live in separate projections. The candidate keys are derived in memory, and the recording REL persists each judgment in its existing identity receipt history.
@@ -124,6 +124,8 @@ The physical layer rejects unsupported or mixed headers and identity mismatches 
 ## Configurable Archive passages
 
 [ArchiveLayout](../../crates/reliquary-archive/src/fragment.rs) selects the window and the UTF-8 passage budget. [Passage enumeration](../../crates/reliquary-archive/src/archive/fragment_passages.rs) derives deterministic spans within the existing maximum of 12,000 bytes. The existing parent and byte bounds identify a passage after reopen. Changing a layout leaves the source nodes and historical definitions readable.
+
+Archive passage preparation redacts the original whole turn before clipping, according to the authenticated embedding profile's independent Archive policy. Memory vectors use their own policy. Effective privacy flags participate in profile identity, so changed redaction semantics cannot silently reuse incompatible stored vectors; pre-existing local evidence remains unchanged.
 
 ## Related docs
 

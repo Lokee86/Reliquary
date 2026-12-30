@@ -34,6 +34,7 @@ pub(super) struct MissingClauseFields {
     pub source_node_id: String,
     pub clause_index: usize,
     source_timestamp_ns: i64,
+    classified_disposition: bool,
     pub fields: Vec<&'static str>,
 }
 
@@ -129,9 +130,25 @@ pub(super) fn merge_turn_repair(
     Ok(())
 }
 
+/// Authority class and assistant-authority source are one semantic constraint.
+pub(super) fn authority_pair_requires_repair(clause: &Value, provisional_adoption: bool) -> bool {
+    if trimmed(clause, "disposition") != Some("retain") {
+        return false;
+    }
+    match (
+        trimmed(clause, "authority_kind"),
+        trimmed(clause, "authority_source_node_id"),
+    ) {
+        (Some("direct" | "correction"), Some(source)) => !source.is_empty(),
+        (Some("adoption"), Some(source)) => source.is_empty() && !provisional_adoption,
+        _ => false,
+    }
+}
+
 pub(super) fn missing_clause_fields(
     value: &Value,
     turns: &[ResolvedTurn],
+    provisional_adoption: bool,
 ) -> Result<Vec<MissingClauseFields>, String> {
     let object = value
         .get("turns")
@@ -177,6 +194,16 @@ pub(super) fn missing_clause_fields(
                 if trimmed(clause, "grounding_source_node_id").is_none() {
                     fields.push("grounding_source_node_id");
                 }
+                // Repair the incompatible pair together; never guess whether the
+                // model chose the wrong class or attached the wrong source.
+                if authority_pair_requires_repair(clause, provisional_adoption)
+                    || (disposition == Some("retain")
+                        && (fields.contains(&"authority_kind")
+                            || fields.contains(&"authority_source_node_id")))
+                {
+                    fields.push("authority_kind");
+                    fields.push("authority_source_node_id");
+                }
             }
             if !fields.is_empty() {
                 fields.sort_unstable();
@@ -185,6 +212,7 @@ pub(super) fn missing_clause_fields(
                     source_node_id: turn.node_id.clone(),
                     clause_index,
                     source_timestamp_ns: turn.timestamp_ns,
+                    classified_disposition: matches!(disposition, Some("retain" | "superseded")),
                     fields,
                 });
             }
@@ -205,10 +233,17 @@ pub(super) fn clause_field_schema(
         required.push(Value::String(key.clone()));
         let mut properties = Map::new();
         for field in &target.fields {
-            properties.insert(
-                (*field).into(),
-                field_schema(turns, evidence, target.source_timestamp_ns, field),
-            );
+            let mut schema = field_schema(turns, evidence, target.source_timestamp_ns, field);
+            // A fixed retain/superseded disposition cannot use omitted-clause
+            // sentinel values. The repair contract must agree with validation.
+            if target.classified_disposition {
+                if let Some(values) = schema.get_mut("enum").and_then(Value::as_array_mut) {
+                    if matches!(*field, "authority_kind" | "category" | "type" | "lifecycle") {
+                        values.retain(|value| value.as_str() != Some("none"));
+                    }
+                }
+            }
+            properties.insert((*field).into(), schema);
         }
         repair_properties.insert(key, json!({"type":"object","additionalProperties":false,"properties":properties,"required":target.fields}));
     }

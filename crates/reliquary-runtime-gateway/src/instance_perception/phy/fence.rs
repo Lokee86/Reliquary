@@ -103,6 +103,21 @@ impl DecisionEndpoint for Endpoint<dyn DecisionEndpoint> {
 }
 
 impl EmbeddingEndpoint for Endpoint<dyn EmbeddingEndpoint> {
+    fn embed_archive_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.fence
+            .check()
+            .map_err(|_| EmbeddingEndpointError::Failure(STALE.into()))?;
+        let _wait = self.status.provider(self.stage, LiveRoute::Embedding);
+        self.inner.embed_archive_bounded(mode, inputs, max)
+    }
+    fn input_privacy_policy(&self) -> u32 {
+        self.inner.input_privacy_policy()
+    }
     fn model(&self) -> Option<&str> {
         self.inner.model()
     }

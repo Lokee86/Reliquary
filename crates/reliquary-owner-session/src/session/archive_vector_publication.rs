@@ -351,8 +351,12 @@ pub(super) fn archive_vector_input(
     let sources = missing
         .into_iter()
         .map(|(fragment, definition)| {
-            let text = archive
-                .fragment_embedding_text(&definition.fragment, MAX_ARCHIVE_FRAGMENT_TEXT_BYTES)?;
+            let text = archive.fragment_embedding_text_with_policy(
+                &definition.fragment,
+                MAX_ARCHIVE_FRAGMENT_TEXT_BYTES,
+                profile.archive_redaction_flags() & 1 != 0,
+                profile.archive_redaction_flags() & 2 != 0,
+            )?;
             Ok(ArchiveVectorSource {
                 fragment_id: fragment.id,
                 max_archive_version: fragment.max_archive_version,
