@@ -16,6 +16,7 @@ mod generation_stream;
 mod host_lifecycle;
 mod host_runtime;
 mod live_status;
+mod native_dream_progress;
 use conversation_queue::ArchiveCommitProof;
 pub use conversation_queue::{
     ArchiveReceipt, ConversationQueue, ConversationSubmissionId, DurableGeneration,
@@ -40,6 +41,8 @@ pub use live_status::{
     LiveCounts, LiveRoute, LiveStage, LiveState, LiveStatusItem, LiveStatusSnapshot,
     LiveWaitReason, LiveWorkflow, TurnStatus,
 };
+pub use native_dream_progress::NativeImportDreamProgress;
+pub use reliquary_application::dream_fixed_pool::{NativeDreamCounts, NativeDreamPairCounts};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt,

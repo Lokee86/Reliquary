@@ -1,7 +1,7 @@
 //! Shared Entity stages over the accepted Memory outputs of a processing job.
 mod extraction;
 use crate::{
-    GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError,
+    GatewayError, Instance, LiveCounts, LiveStage, OwnerId, OwnerSessionError,
     insomnia_worker::{SharedEndpoint, now_ns},
     instance_processing::ProcessingLive,
 };
@@ -20,6 +20,7 @@ use reliquary_owner_session::{
     },
 };
 use reliquary_switchboard::{DecisionEndpoint, GeneralEndpoint};
+use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -44,9 +45,16 @@ impl EntityStages<'_> {
         limit: usize,
         workers: usize,
     ) -> Result<(LiveStageProgress, Vec<MemoryEntityMentionKey>), GatewayError> {
-        let (mut progress, work, mut local_mentions) =
-            self.instance
-                .entity_resolution_work(self.source, targets, limit)?;
+        let (mut progress, work, mut local_mentions, mut owner_counts) = self
+            .instance
+            .entity_resolution_work(self.source, targets, limit)?;
+        // Already committed mentions remain visible after a resume, while
+        // absent extraction metadata means the mention denominator is unknown.
+        for (owner, counts) in &owner_counts {
+            self.live
+                .owner(*owner == self.source, LiveStage::EntityResolution)
+                .set_counts(LiveStage::EntityResolution, *counts);
+        }
         if work.is_empty() || self.stopped() {
             return Ok((progress, local_mentions));
         }
@@ -64,6 +72,8 @@ impl EntityStages<'_> {
             let local = owner == self.source;
             let stage = LiveStage::EntityResolution;
             let status = self.live.owner(local, stage);
+            let counts = owner_counts.get_mut(&owner).expect("owner work has counts");
+            status.set_counts(stage, *counts);
             let endpoint = SharedEndpoint(ProcessingLive::general(
                 status,
                 stage,
@@ -123,7 +133,9 @@ impl EntityStages<'_> {
                     };
                     match result {
                         Ok(true) => {
-                            status.committed(stage, None);
+                            counts.completed += 1;
+                            counts.pending = counts.pending.map(|pending| pending - 1);
+                            status.committed(stage, Some(*counts));
                             if local {
                                 local_mentions.push(*key);
                             }
@@ -486,13 +498,20 @@ impl Instance {
             LiveStageProgress,
             Vec<MentionWork>,
             Vec<MemoryEntityMentionKey>,
+            BTreeMap<OwnerId, LiveCounts>,
         ),
         GatewayError,
     > {
         let mut progress = LiveStageProgress::new(ImportStage::Entity);
         let mut work = Vec::new();
         let mut local_mentions = Vec::new();
+        let mut owner_counts = BTreeMap::new();
         for (owner, ids) in targets {
+            let mut counts = LiveCounts {
+                completed: 0,
+                pending: Some(0),
+                partial: false,
+            };
             self.with_management_read(*owner, owner != &source, |read| {
                 for &id in ids {
                     let record = match read.memory_record(id, None) {
@@ -505,6 +524,8 @@ impl Instance {
                     }
                     let Some(route) = read.memory_routing_metadata(id) else {
                         progress.pending_work(crate::hex(&id.0));
+                        counts.pending = None;
+                        counts.partial = true;
                         continue;
                     };
                     for span in &route.mentions {
@@ -522,12 +543,14 @@ impl Instance {
                         };
                         if read.mention(key).is_some() {
                             progress.completed += 1;
+                            counts.completed += 1;
                             if *owner == source {
                                 local_mentions.push(key);
                             }
                             continue;
                         }
                         progress.pending_work(mention_id(*owner, key));
+                        counts.pending = counts.pending.map(|pending| pending + 1);
                         if work.len() < limit {
                             work.push((
                                 *owner,
@@ -546,9 +569,10 @@ impl Instance {
                 }
                 Ok::<_, OwnerSessionError>(())
             })??;
+            owner_counts.insert(*owner, counts);
         }
         progress.finish_status();
-        Ok((progress, work, local_mentions))
+        Ok((progress, work, local_mentions, owner_counts))
     }
 }
 

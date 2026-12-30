@@ -33,6 +33,8 @@ enum ProcessingFault {
     RecoverableReplies,
     Backpressure,
     EntityBlocked,
+    SlowInsomnia,
+    ProbeUnavailable,
 }
 
 struct Provider {
@@ -155,7 +157,14 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
         calls.push(schema.to_owned());
         first
     };
+    if fault == ProcessingFault::SlowInsomnia
+        && schema == "insomnia_authority_disposition_ledger"
+        && first
+    {
+        thread::sleep(Duration::from_millis(2200));
+    }
     let response = match (fault, schema, first) {
+        (ProcessingFault::ProbeUnavailable, "readiness_probe", _) => "404 Not Found",
         (ProcessingFault::RecoverableReplies, "insomnia_memory_entity_mentions", true) => {
             "503 Service Unavailable"
         }
@@ -755,7 +764,7 @@ fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reem
 
 #[test]
 fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
-    let provider = Provider::start();
+    let provider = Provider::with_fault(ProcessingFault::SlowInsomnia);
     let cli = Cli::new(provider.addr.port());
     let (rel, phy, config, input, commands) = (
         "./project.rel",
@@ -857,9 +866,79 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         "--max-episodes",
         "1",
     ];
+    let status = || {
+        cli.json(&[
+            "rel", "dream", "status", rel, "--import", import_id, "--phy", phy,
+        ])
+    };
+    let before_dream = status();
+    assert_eq!(before_dream["progress"]["import_id"], import_id);
+    assert!(before_dream["progress"]["rel"].is_null());
+    assert!(before_dream["progress"]["phy"].is_null());
     let mut through_entity = process;
     through_entity[6] = "entity-resolution";
-    let entity = cli.json(&through_entity);
+    // The dispatcher uses this exact runner with stderr; direct its output
+    // through a buffered file and verify a heartbeat is readable *before*
+    // the intentionally slow provider call/process finishes.
+    let progress_file = cli.root.join("redirected-progress.jsonl");
+    let mut output = std::io::BufWriter::new(fs::File::create(&progress_file).unwrap());
+    let done = AtomicBool::new(false);
+    let entity = thread::scope(|scope| {
+        let seen = scope.spawn(|| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < deadline && !done.load(Ordering::Acquire) {
+                let lines = fs::read_to_string(&progress_file).unwrap_or_default();
+                if lines
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|value| {
+                        value["operation"] == "live_status"
+                            && value["event"] == "heartbeat"
+                            && value["status"]["items"].as_array().is_some_and(|rows| {
+                                rows.iter().any(|row| {
+                                    row["stage"] == "insomnia" && row["state"] == "waiting"
+                                })
+                            })
+                    })
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            false
+        });
+        let runtime = super::operational::runtime(config).unwrap();
+        let host = super::local_host::LocalHost::open(
+            rel,
+            Some(phy),
+            super::local_host::RelAccess::Operate,
+        )
+        .unwrap();
+        let result = super::operational::run_selected_processing_with_progress(
+            &host,
+            &runtime,
+            Some(import_id),
+            1,
+            "entity-resolution",
+            None,
+            None,
+            true,
+            &mut output,
+        );
+        done.store(true, Ordering::Release);
+        assert!(
+            seen.join().unwrap(),
+            "redirected heartbeat was not visible during slow inference"
+        );
+        result.unwrap()
+    });
+    let progress_events = fs::read_to_string(&progress_file).unwrap();
+    let events: Vec<Value> = progress_events
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["event"], "start");
+    assert_eq!(events.last().unwrap()["event"], "terminal");
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
@@ -876,6 +955,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(stages[0]["completed"], 2);
     assert_eq!(stages[2]["completed"], 2);
     assert_eq!(stages[3]["completed"], 1);
+    let after_dream = status();
+    for owner in ["rel", "phy"] {
+        assert_eq!(after_dream["progress"][owner]["source_total"], 1);
+        assert_eq!(after_dream["progress"][owner]["settled"], 1);
+        assert_eq!(after_dream["progress"][owner]["remaining"], 0);
+        assert!(after_dream["progress"][owner]["capture_pairs"].is_null());
+    }
+    let no_phy = cli.json(&["rel", "dream", "status", rel, "--import", import_id]);
+    assert!(no_phy["progress"]["phy"].is_null());
     let settled_phy = cli.json(&["phy", "memory", "list", phy]);
     assert!(matches!(
         only(&settled_phy["page"]["items"])["value"]["lifecycle_state"].as_str(),
@@ -916,6 +1004,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(report["report"]["insomnia"]["rel_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["phy_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(status()["progress"], after_dream["progress"]);
     let sealed_requests = tracked_calls();
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);
@@ -1060,38 +1149,102 @@ fn live_stage_status_and_run_use_the_root_coordinator() {
 }
 
 #[test]
+fn online_model_probe_failure_reports_preserved_model_selection() {
+    let provider = Provider::with_fault(ProcessingFault::ProbeUnavailable);
+    let cli = Cli::new(provider.addr.port());
+    let path = "unavailable-model.cfg";
+    cli.add_key(path);
+    cli.set_route(
+        path,
+        "general",
+        "unavailable-fixture-model",
+        &format!("http://{}", provider.addr),
+        &["--provider", "openai-ready"],
+    );
+    let before = fs::read(cli.root.join(path)).unwrap();
+    let error = cli
+        .execute(
+            &[
+                "config", "verify", "--online", "--route", "general", "--config", path,
+            ],
+            b"",
+        )
+        .unwrap_err();
+    let message = error.message();
+    assert!(message.contains("unavailable-fixture-model"));
+    assert!(message.contains("general provider probe failed"));
+    assert!(message.contains("config model set-general"));
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(fs::read(cli.root.join(path)).unwrap(), before);
+}
+
+#[test]
+fn existing_legacy_model_routes_are_advised_but_not_rewritten() {
+    let cli = Cli::new(1);
+    let path = "legacy.cfg";
+    cli.add_key(path);
+    cli.set_route(
+        path,
+        "general",
+        "gpt-5.6-sol",
+        "",
+        &["--provider", "openai-codex", "--reasoning", "low"],
+    );
+    cli.json(&[
+        "config",
+        "model",
+        "clear-entity-resolution-decision",
+        "--config",
+        path,
+    ]);
+    let bytes = fs::read(cli.root.join(path)).unwrap();
+    let show = cli.json(&["config", "show", "--config", path]);
+    assert_eq!(show["routes"]["models.general"]["model"], "gpt-5.6-sol");
+    assert!(show["routes"]["models.entity_resolution_decision"].is_null());
+    assert_eq!(
+        show["model_advisories"],
+        json!([{
+            "route":"models.general", "model":"gpt-5.6-sol", "suggested_model":"gpt-6.2-sol",
+            "reason":"legacy_default", "update_command":"config model set-general"
+        }])
+    );
+    assert_eq!(fs::read(cli.root.join(path)).unwrap(), bytes);
+}
+
+#[test]
 fn config_commands_default_to_binary_config_and_reject_invalid_mutations() {
     let cli = Cli::new(1);
     let path = "reliquary.cfg";
     let config_path = cli.root.join(path);
     let key_path = cli.root.join("reliquary.master-key.json");
     let defaults = cli.json(&["config", "show"]);
+    assert_eq!(defaults["routes"]["models.general"]["model"], "gpt-6-luna");
     assert_eq!(
-        defaults["routes"]["models.general"]["model"],
-        "gpt-5.6-luna"
+        defaults["routes"]["models.insomnia"]["model"],
+        "gpt-6.2-sol"
     );
-    assert_eq!(defaults["routes"]["models.insomnia"]["model"], "gpt-6-sol");
     assert_eq!(
         defaults["routes"]["models.insomnia_metadata"]["model"],
         "gpt-6-luna"
     );
     assert_eq!(
         defaults["routes"]["models.entity_extraction"]["model"],
-        "gpt-5.6-sol"
+        "gpt-6.2-sol"
     );
     assert_eq!(
         defaults["routes"]["models.entity_resolution"]["model"],
-        "gpt-5.6-sol"
+        "gpt-6.2-sol"
     );
-    assert_eq!(defaults["routes"]["models.dream"]["model"], "gpt-5.6-luna");
+    assert_eq!(defaults["routes"]["models.dream"]["model"], "gpt-6-luna");
     assert_eq!(
         defaults["routes"]["models.entity_resolution_decision"]["model"],
-        "typesafe/jev-1.13"
+        "typesafe/jev-1.16"
     );
     assert_eq!(
         defaults["routes"]["models.embedding"]["model"],
         "qwen/qwen3-embedding-8b"
     );
+    assert_eq!(defaults["model_advisories"], json!([]));
     assert!(defaults["routes"]["models.general_decision"].is_null());
     assert!(defaults["routes"]["models.memory_retrieval_decision"].is_null());
     assert_eq!(defaults["credentials"], json!([]));

@@ -1,6 +1,6 @@
 //! Execute Application-declared stages against authenticated mounted owners.
 use crate::{
-    GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError, ProcessingState,
+    GatewayError, Instance, LiveCounts, LiveStage, OwnerId, OwnerSessionError, ProcessingState,
     entity_processing::EntityStages,
     fixed_dream::DreamAccess,
     insomnia_worker::{SharedEndpoint, now_ns},
@@ -99,6 +99,16 @@ pub(crate) fn run_import_stages(
             LiveStage::Dream,
             endpoint.clone(),
         ));
+        let observe = || {
+            status.native_dream_progress(instance.import_dream_counts_for(
+                owner,
+                destination,
+                import_id,
+                &routed,
+            )?);
+            Ok::<_, GatewayError>(())
+        };
+        observe()?;
         let mut count = 0;
         let run = FixedDreamRun {
             scope: FixedDreamRun::live_scope(
@@ -126,12 +136,13 @@ pub(crate) fn run_import_stages(
                     stopped,
                     || Ok(()),
                     now_ns,
+                    observe,
                 )?
             {
                 break;
             }
             count += page.len();
-            status.committed(LiveStage::Dream, None);
+            observe()?;
         }
         Ok(count)
     };
@@ -183,6 +194,19 @@ pub(crate) fn run_import_stages(
             } else {
                 ProcessingState::Incomplete
             });
+        }
+        live.rel.running(LiveStage::Dream);
+        live.rel
+            .native_dream_progress(instance.import_dream_counts_for(
+                owner,
+                owner,
+                import_id,
+                &targets[0].1,
+            )?);
+        if let Some(destination) = phy {
+            live.owner(false, LiveStage::Dream).native_dream_progress(
+                instance.import_dream_counts_for(owner, destination, import_id, &routed)?,
+            );
         }
         if let Some(destination) = routed_phy {
             let settled = instance.with_entity_phy_writer(destination, |writer| {
@@ -302,6 +326,23 @@ pub(crate) fn run_import_stages(
                     )?;
                     let missing =
                         instance.native_import_missing_memory_vectors(owner, import_id, id)?;
+                    let vector_counts = |owner: OwnerId,
+                                         routed: bool,
+                                         profile: CompatibilityProfileId,
+                                         ids: &[MemoryId]| {
+                        instance
+                            .with_management_read(owner, routed, |read| {
+                                read.memory_vector_mapping_counts(profile, ids)
+                            })?
+                            .map(|(eligible, covered)| LiveCounts {
+                                completed: covered,
+                                pending: Some(eligible - covered),
+                                partial: false,
+                            })
+                            .map_err(GatewayError::from)
+                    };
+                    let mut rel_counts = vector_counts(owner, false, id, &targets[0].1[..])?;
+                    live.rel.set_counts(LiveStage::Vectors, rel_counts);
                     for ids in missing.chunks(VECTOR_BATCH) {
                         if stopped() {
                             break;
@@ -313,9 +354,23 @@ pub(crate) fn run_import_stages(
                             ids,
                             &rel_embedding,
                         )?;
-                        live.rel.committed(LiveStage::Vectors, None);
+                        let updated = vector_counts(owner, false, id, &targets[0].1)?;
+                        if updated.completed > rel_counts.completed {
+                            live.rel.committed(LiveStage::Vectors, Some(updated));
+                        } else {
+                            live.rel.set_counts(LiveStage::Vectors, updated);
+                        }
+                        rel_counts = updated;
                     }
                     if publish_archive && routes.archive_enabled && !stopped() {
+                        live.rel.set_counts(
+                            LiveStage::Vectors,
+                            LiveCounts {
+                                completed: rel_counts.completed,
+                                pending: None,
+                                partial: true,
+                            },
+                        );
                         instance.publish_archive_vectors_for_scope(
                             owner,
                             Some(import_id),
@@ -323,7 +378,7 @@ pub(crate) fn run_import_stages(
                             &rel_embedding,
                             routes.archive_layout,
                         )?;
-                        live.rel.committed(LiveStage::Vectors, None);
+                        live.rel.committed(LiveStage::Vectors, Some(rel_counts));
                     }
                     profile = Some(id);
                     plan.memory_vector_profiles.push(id);
@@ -346,6 +401,8 @@ pub(crate) fn run_import_stages(
                         let active = instance.with_entity_phy_writer(phy, |writer| {
                             active_routed_vector_ids(writer, &routed)
                         })??;
+                        let mut phy_counts = vector_counts(phy, true, phy_profile, &active)?;
+                        status.set_counts(LiveStage::Vectors, phy_counts);
                         for ids in active.chunks(VECTOR_BATCH) {
                             if stopped() {
                                 break;
@@ -357,7 +414,13 @@ pub(crate) fn run_import_stages(
                                 &phy_embedding,
                             )?;
                             instance.publish_owner_memory_vectors(&prepared)?;
-                            status.committed(LiveStage::Vectors, None);
+                            let updated = vector_counts(phy, true, phy_profile, &active)?;
+                            if updated.completed > phy_counts.completed {
+                                status.committed(LiveStage::Vectors, Some(updated));
+                            } else {
+                                status.set_counts(LiveStage::Vectors, updated);
+                            }
+                            phy_counts = updated;
                         }
                     }
                     Ok(missing.len() + routed.len())
@@ -369,6 +432,24 @@ pub(crate) fn run_import_stages(
                         )
                     })?;
                     let memories = &targets[0].1;
+                    live.rel.running(LiveStage::Dream);
+                    let observe = || {
+                        live.rel.native_dream_progress(
+                            instance.import_dream_counts_for(owner, owner, import_id, memories)?,
+                        );
+                        Ok::<_, GatewayError>(())
+                    };
+                    observe()?;
+                    if let Some(destination) = phy {
+                        live.owner(false, LiveStage::Dream).native_dream_progress(
+                            instance.import_dream_counts_for(
+                                owner,
+                                destination,
+                                import_id,
+                                &routed,
+                            )?,
+                        );
+                    }
                     if memories.is_empty() && routed_phy.is_none() {
                         return Ok(0);
                     }
@@ -403,11 +484,12 @@ pub(crate) fn run_import_stages(
                             stopped,
                             || Ok(()),
                             now_ns,
+                            observe,
                         )?;
                         if !complete {
                             return Err(GatewayError::HostStatusUnknown);
                         }
-                        live.rel.committed(LiveStage::Dream, None);
+                        observe()?;
                         count += page.len();
                     }
                     Ok(count + settle_phy(profile, endpoint)?)

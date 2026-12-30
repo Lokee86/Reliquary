@@ -90,7 +90,7 @@ impl Instance {
         }
     }
 
-    fn fixed_dream_withdrawn(
+    pub(crate) fn fixed_dream_withdrawn(
         &self,
         phy: Option<OwnerId>,
         ids: &[MemoryId],
@@ -116,6 +116,7 @@ impl Instance {
         stopped: impl Fn() -> bool + Sync,
         guard: impl Fn() -> Result<G, GatewayError>,
         clock: impl Fn() -> i64,
+        progress: impl Fn() -> Result<(), GatewayError>,
     ) -> Result<bool, GatewayError> {
         let mut excluded = self.fixed_dream_withdrawn(access.phy(), sources)?;
         let classifier = DreamClassifier::new(endpoint.clone());
@@ -137,6 +138,7 @@ impl Instance {
                     )
                 })?
             };
+            progress()?;
             let endpoints = match &step {
                 FixedDreamNext::Complete => return Ok(true),
                 FixedDreamNext::Legacy(source) => {
@@ -184,6 +186,7 @@ impl Instance {
                             return Err(GatewayError::HostStatusUnknown);
                         }
                     };
+                    progress()?;
                     if !complete {
                         return Ok(false);
                     }
@@ -208,7 +211,8 @@ impl Instance {
                             let _route = guard()?;
                             self.with_dream_writer(access, |writer| {
                                 save_fixed_dream(writer, id, rows)
-                            })
+                            })?;
+                            progress()
                         },
                     )?
                     .map_err(dream_error)?;
@@ -222,6 +226,7 @@ impl Instance {
                         settle_fixed_dream(writer, capture, clock())?;
                         Ok(true)
                     })?;
+                    progress()?;
                     if published && matches!(access, DreamAccess::Maintenance { .. }) {
                         return Ok(true);
                     }
