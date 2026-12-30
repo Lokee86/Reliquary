@@ -469,6 +469,43 @@ mod tests {
     };
 
     #[test]
+    fn held_phy_stage_can_retry_without_discarding_accepted_work() {
+        let mut pending = EgoPendingWork::open(Path::new(":memory:")).unwrap();
+        let run = EgoRun {
+            phy: [1; 16],
+            source: OwnerCut {
+                owner_id: [1; 16],
+                history_generation: [3; 32],
+                frontier: 14,
+            },
+            kind: EgoRunKind::PhyRefresh,
+            memory_version: 31,
+            route: [4; 32],
+            contract: 3,
+        };
+        let batch = EgoBatchKey {
+            capture: [5; 32],
+            ordinal: 0,
+        };
+        pending.accept_batch(run, batch, &[]).unwrap();
+        pending.seal(run).unwrap();
+        let key = [6; 32];
+        let other = [7; 32];
+        let valid = serde_json::json!({"replacement": "synthetic"});
+        pending
+            .accept_stage(run, key, &serde_json::Value::Null)
+            .unwrap();
+        pending.accept_stage(run, other, &valid).unwrap();
+        assert!(pending.retry_held_phy_stage(run, key).unwrap());
+        assert!(pending.stage(run, key).unwrap().is_none());
+        assert!(pending.accepted_batch(run, batch).unwrap().is_some());
+        assert!(!pending.retry_held_phy_stage(run, other).unwrap());
+        assert_eq!(pending.stage(run, other).unwrap(), Some(valid.clone()));
+        pending.accept_stage(run, key, &valid).unwrap();
+        assert!(!pending.retry_held_phy_stage(run, key).unwrap());
+        assert_eq!(pending.stage(run, key).unwrap(), Some(valid));
+    }
+    #[test]
     fn accepted_empty_batch_replays_and_is_cleared_after_completion() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
         fs::create_dir_all(&directory).unwrap();

@@ -97,6 +97,38 @@ impl EgoPendingWork {
         Ok(())
     }
 
+    /// Retry only an exact, previously persisted PHY verification hold.
+    /// Non-null accepted replies and the sealed discovery batches are retained.
+    pub(crate) fn retry_held_phy_stage(
+        &mut self,
+        run: EgoRun,
+        key: [u8; 32],
+    ) -> Result<bool, EgoPendingError> {
+        if run.phy != run.source.owner_id
+            || !matches!(
+                run.kind,
+                EgoRunKind::PhyBootstrap
+                    | EgoRunKind::PhyRefresh
+                    | EgoRunKind::PhySharedBootstrap
+                    | EgoRunKind::PhySharedRefresh
+            )
+        {
+            return Err(EgoPendingError::InvalidBinding);
+        }
+        self.ensure_rel_stage_table()?;
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if !ensure_run(&tx, run)? {
+            return Err(EgoPendingError::InvalidBinding);
+        }
+        let removed = tx.execute(
+            "DELETE FROM ego_rel_stage WHERE run_id = ?1 AND fingerprint = ?2 AND reply = ?3",
+            params![run.id().as_slice(), key.as_slice(), b"null".as_slice()],
+        )?;
+        tx.commit()?;
+        Ok(removed == 1)
+    }
     fn ensure_rel_stage_table(&self) -> Result<(), EgoPendingError> {
         self.connection.execute_batch(
             "CREATE TABLE IF NOT EXISTS ego_rel_stage (

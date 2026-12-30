@@ -125,6 +125,8 @@ Live and native owner processing retry a failed transient inference request twic
 
 Native import vector preparation and seal verification inspect the authenticated current owner record for each routed PHY Memory. Exclude records that are already archived from the vector coverage requirement; a missing routed ID remains an error, and Dream coverage still applies to every copied routed ID.
 
+A fresh hold during PHY Ego stage publication is deferred under the existing worker backoff. Polling retries only the recorded null synthesis or verification receipt; it never clears a valid receipt or bypasses the final publication check.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.
