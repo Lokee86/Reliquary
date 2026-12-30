@@ -271,6 +271,30 @@ fn run_selected_processing(
     retry_episode: Option<reliquary_memory::EpisodeId>,
     live_status: bool,
 ) -> Result<Value, ProductError> {
+    run_selected_processing_with_progress(
+        host,
+        configured,
+        import_id,
+        max_episodes,
+        target,
+        selection,
+        retry_episode,
+        live_status,
+        &mut std::io::stderr(),
+    )
+}
+
+pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
+    host: &LocalHost,
+    configured: &ConfiguredRuntime,
+    import_id: Option<&str>,
+    max_episodes: usize,
+    target: &str,
+    selection: Option<LiveProcessingSelection>,
+    retry_episode: Option<reliquary_memory::EpisodeId>,
+    live_status: bool,
+    progress_output: &mut W,
+) -> Result<Value, ProductError> {
     use std::time::{Duration, Instant};
     let interrupt = crate::interruption::InterruptGuard::install()?;
     let options = ProcessOptions {
@@ -301,12 +325,12 @@ fn run_selected_processing(
             ));
         }
     };
-    let emit_live_status = |event| -> Result<(), ProductError> {
+    let emit_live_status = |event, output: &mut W| -> Result<(), ProductError> {
         if live_status {
             let status = job.live_status()?;
             let destination_status = job.live_destination_status()?;
             write_progress_line(
-                &mut std::io::stderr().lock(),
+                output,
                 &json!({
                     "operation":"live_status", "event":event, "status":status,
                     "destination_status":destination_status,
@@ -315,7 +339,7 @@ fn run_selected_processing(
         }
         Ok(())
     };
-    emit_live_status("start")?;
+    emit_live_status("start", progress_output)?;
     let mut last_report = None;
     let mut next_report = Instant::now();
     while !job.is_finished() {
@@ -323,17 +347,17 @@ fn run_selected_processing(
             job.request_stop();
         }
         if Instant::now() >= next_report {
-            emit_live_status("heartbeat")?;
+            emit_live_status("heartbeat", progress_output)?;
             let progress = json!({"operation":"processing_progress","report":job.poll()?});
             if live_status || last_report.as_ref() != Some(&progress) {
-                write_progress_line(&mut std::io::stderr().lock(), &progress)?;
+                write_progress_line(progress_output, &progress)?;
                 last_report = Some(progress);
             }
             next_report = Instant::now() + Duration::from_secs(1);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    emit_live_status("terminal")?;
+    emit_live_status("terminal", progress_output)?;
     let report = job.join()?;
     let entity_complete = target == "entity-resolution"
         && report.state == ProcessingState::Incomplete
@@ -349,7 +373,8 @@ fn run_selected_processing(
 
 /// Write one complete JSON record and immediately flush redirected stderr.
 fn write_progress_line(out: &mut impl std::io::Write, value: &Value) -> Result<(), ProductError> {
-    writeln!(out, "{value}")
+    let line = format!("{value}\n");
+    out.write_all(line.as_bytes())
         .and_then(|_| out.flush())
         .map_err(|error| {
             ProductError::new(
