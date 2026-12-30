@@ -685,7 +685,9 @@ impl ConfiguredGeneralEndpoint {
         if !status.is_success() {
             return Err(GeneralEndpointError::HttpStatus(status.as_u16()));
         }
-        if self.completion_limited {
+        // Codex SSE wire frames include reasoning, deltas and repeated snapshots.
+        // Bound the full stream independently of ordinary JSON responses.
+        if self.completion_limited && !codex {
             response_bytes(response).map_err(GeneralEndpointError::Failure)
         } else {
             let bytes = read_response_bytes(response, MAX_UNLIMITED_RESPONSE_BYTES)
