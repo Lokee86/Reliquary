@@ -877,6 +877,41 @@ mod tests {
     }
 
     #[test]
+    fn invalid_authority_kind_can_repair_the_constraining_source_together() {
+        let (mut episode, mut turns) = source();
+        turns.insert(
+            0,
+            ResolvedTurn {
+                node_id: "a0".into(),
+                role: "assistant".into(),
+                principal_id: None,
+                timestamp_ns: 0,
+                content: "Concise replies are possible.".into(),
+            },
+        );
+        episode.start_node_id = "a0".into();
+        let mut invalid = ledger(json!([]));
+        invalid["turns"]["u1"][0]["authority_kind"] = json!("none");
+        invalid["turns"]["u1"][0]["authority_source_node_id"] = json!("a0");
+        let missing = ledger_repair::missing_clause_fields(&invalid, &turns, false).unwrap();
+        assert_eq!(
+            missing[0].fields,
+            vec!["authority_kind", "authority_source_node_id"]
+        );
+        let repair =
+            json!({"repairs":{"r000":{"authority_kind":"direct","authority_source_node_id":""}}});
+        let extractor =
+            InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![wording(), repair, invalid])));
+        let stage = extractor.start(&episode, &turns).unwrap();
+        let result = extractor
+            .finish_without_evidence(&episode, &turns, stage)
+            .unwrap();
+        assert_eq!(result.candidates.len(), 1);
+        assert!(result.rejected.is_empty());
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn authority_pair_repair_does_not_reclassify_valid_or_omitted_clauses() {
         let (_, turns) = source();
         let mut disposition = ledger(json!([]));
