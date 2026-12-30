@@ -985,3 +985,6 @@ mod entity_pool_diagnostics_tests {
         assert!(!diagnostic.is_processing_retry());
     }
 }
+#[cfg(test)]
+#[path = "entity_resolution_parallel_tests.rs"]
+mod entity_resolution_parallel_tests;
