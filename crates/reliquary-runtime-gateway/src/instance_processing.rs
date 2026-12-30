@@ -747,19 +747,20 @@ impl Gateway {
                         let ownership = ownership.map(observe);
                         let update_progress = |progress: InsomniaProgress| {
                             if let Ok(mut report) = thread_report.lock() {
+                                let counts = LiveCounts {
+                                    completed: progress.complete,
+                                    pending: Some(progress.unfinished()),
+                                    partial: true,
+                                };
                                 if progress.complete > report.insomnia.complete {
-                                    thread_live.rel.committed(
-                                        LiveStage::Insomnia,
-                                        Some(LiveCounts {
-                                            completed: progress.complete,
-                                            pending: Some(progress.unfinished()),
-                                            partial: true,
-                                        }),
-                                    );
+                                    thread_live.rel.committed(LiveStage::Insomnia, Some(counts));
+                                } else {
+                                    thread_live.rel.set_counts(LiveStage::Insomnia, counts);
                                 }
                                 report.insomnia = progress;
                             }
                         };
+                        update_progress(initial.clone());
                         loop {
                             let result = instance.drain_insomnia_selected(
                                 owner,
@@ -843,15 +844,15 @@ impl Gateway {
                         .map_err(|_| GatewayError::RegistryPoisoned)?;
                     match result {
                         Ok((progress, stop_reason)) => {
-                            if progress.complete > initial.complete {
-                                thread_live.rel.committed(
-                                    LiveStage::Insomnia,
-                                    Some(LiveCounts {
-                                        completed: progress.complete,
-                                        pending: Some(progress.pending),
-                                        partial: false,
-                                    }),
-                                );
+                            let counts = LiveCounts {
+                                completed: progress.complete,
+                                pending: Some(progress.unfinished()),
+                                partial: false,
+                            };
+                            if progress.complete > report.insomnia.complete {
+                                thread_live.rel.committed(LiveStage::Insomnia, Some(counts));
+                            } else {
+                                thread_live.rel.set_counts(LiveStage::Insomnia, counts);
                             }
                             // A successful in-flight call can clear the live provider diagnostic.
                             // Use the diagnostic that actually stopped the drain first.

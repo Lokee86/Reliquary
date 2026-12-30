@@ -316,6 +316,7 @@ fn run_selected_processing(
         selection,
         retry_episode,
         live_status,
+        unattended,
         &mut std::io::stderr(),
     )
 }
@@ -329,6 +330,7 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
     selection: Option<LiveProcessingSelection>,
     retry_episode: Option<reliquary_memory::EpisodeId>,
     live_status: bool,
+    unattended: bool,
     progress_output: &mut W,
 ) -> Result<Value, ProductError> {
     use std::time::{Duration, Instant};

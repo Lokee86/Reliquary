@@ -923,6 +923,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
             None,
             None,
             true,
+            false,
             &mut output,
         );
         done.store(true, Ordering::Release);
