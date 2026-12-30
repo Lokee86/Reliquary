@@ -548,6 +548,8 @@ fn redaction_provider_overrides_and_router_union_preserve_stage_precedence() {
         (Some("other.example.test"), false, true),
         (Some("excluded.example.test"), false, false),
         (Some("openrouter.ai"), true, true),
+        (Some("openrouter.ai."), true, true),
+        (Some("remote.example.test."), true, false),
         (None, true, true),
     ] {
         let target = recorder(host);
@@ -573,4 +575,19 @@ fn redaction_provider_overrides_and_router_union_preserve_stage_precedence() {
         report["systems"]["dream"]["redaction_origin"],
         "all_systems"
     );
+}
+
+#[test]
+fn redaction_expanded_embedding_bytes_are_capped_before_provider_admission() {
+    let r = runtime(parse(
+        json!({"format_version":1,"systems":{"vectors":{"redaction":{"pii":true}}},
+        "operations":{"embedding.query":{"max_input_bytes":6}}}),
+    ));
+    let target = recorder(Some("api.example.test"));
+    let endpoint = r.embeddings(target.clone());
+    let inputs = ["a@b.co".to_owned()];
+    assert!(endpoint.embed(Mode::Query, &inputs).is_err());
+    assert!(endpoint.embed_bounded(Mode::Query, &inputs, 100).is_err());
+    assert!(target.seen.lock().unwrap().is_empty());
+    assert_eq!(r.inference_status()["usage"]["requests"], 0);
 }

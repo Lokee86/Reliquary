@@ -101,6 +101,7 @@ impl RedactionSettings {
     fn validate(&self) -> Result<(), Error> {
         let valid = |name: &str| {
             !name.is_empty()
+                && !name.ends_with('.')
                 && name.len() <= 253
                 && name.bytes().all(|c| {
                     c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-' | b':')
@@ -140,7 +141,12 @@ impl RedactionSettings {
     /// unattributed host or a known aggregator, take the union over possible
     /// recipients. An absent provider identity can never select an exemption.
     pub(crate) fn effective(&self, host: Option<&str>) -> Option<Self> {
-        let host = host.map(|h| h.trim_matches(['[', ']']));
+        let normalized = host.map(|h| {
+            h.trim_matches(['[', ']'])
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        });
+        let host = normalized.as_deref().filter(|h| !h.is_empty());
         let (credentials, pii) = match host {
             Some(host) if !matches!(host, "openrouter.ai" | "api.openrouter.ai") => {
                 self.direct(host)

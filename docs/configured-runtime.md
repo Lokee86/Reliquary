@@ -245,16 +245,18 @@ Example policy (merge into the existing preset; do not replace unrelated route s
   },
   "systems": {
     "vectors": {
-      "credentials": true,
-      "pii": true,
-      "include_providers": ["api.example.test"],
-      "exclude_providers": []
+      "redaction": {
+        "credentials": true,
+        "pii": false,
+        "include_providers": ["api.example.test"],
+        "exclude_providers": []
+      }
     }
   }
 }
 ```
 
-The filter names are exact lowercase recipient hostnames, not model names or credential IDs. An empty include list includes all providers; for known direct recipients, exclusion wins. A `provider_overrides` object maps exact hostnames to optional `credentials` and `pii` flags, inheriting missing flags from the enclosing policy. Provider overrides apply after the include/exclude filters, including within each system. Unknown recipients use the union of all potentially applicable protection categories. Unknown hosted recipients are treated conservatively. OpenRouter can select an unknown downstream recipient and receives the input first; enabled protection therefore applies before handing the request to it. A provider rejection is not a trigger to change provider, relax policy, or disguise the request.
+The filter names are canonical lowercase recipient hostnames without a trailing DNS root dot, not model names or credential IDs. An empty include list includes all providers; for known direct recipients, exclusion wins. A `provider_overrides` object maps exact hostnames to optional `credentials` and `pii` flags, inheriting missing flags from the enclosing policy. Provider overrides apply after the include/exclude filters, including within each system. Unknown recipients use the union of all potentially applicable protection categories. Unknown hosted recipients are treated conservatively. OpenRouter can select an unknown downstream recipient and receives the input first; enabled protection therefore applies before handing the request to it. A provider rejection is not a trigger to change provider, relax policy, or disguise the request.
 
 The detectors reuse Archive's credential and PII heuristics. General and Decision calls sanitize nested JSON, exact repeated values, and tool results. Request-local opaque aliases preserve original UTF-8 byte offsets; local restoration of exact aliases happens before evidence validation. Original source text, REL/PHY records, citations, candidate IDs and credential headers are not changed. Ambiguous very short private values and typed numeric private fields fail closed instead of being transmitted or silently changing their type. Detection is heuristic, not a guarantee that all personal information has been found.
 

@@ -1072,9 +1072,10 @@ impl DecisionEndpoint for Decision {
             | DecisionConsumer::ObservationVerification => "perception",
             DecisionConsumer::MemoryRetrieval | DecisionConsumer::Chronos => "retrieval",
         };
+        let recipient = self.inner.recipient_host_for(s, q).map(str::to_owned);
         let mut privacy = Redaction::new(
             self.scope.settings().redaction(system),
-            self.inner.recipient_host(),
+            recipient.as_deref(),
         );
         privacy
             .prime(s)
@@ -1088,6 +1089,12 @@ impl DecisionEndpoint for Decision {
         let q = privacy
             .value(q)
             .map_err(DecisionEndpointError::InvalidConfiguration)?;
+        // Never let privacy substitution change a composite adapter's selected recipient.
+        if self.inner.recipient_host_for(&s, &q) != recipient.as_deref() {
+            return Err(DecisionEndpointError::InvalidConfiguration(
+                "privacy transformation changed Decision recipient",
+            ));
+        }
         let answer = if max == usize::MAX {
             self.inner.evaluate(&s, &q)
         } else {
@@ -1129,7 +1136,11 @@ impl Embeddings {
             None => inputs.to_vec(),
         }
     }
-    fn admit(&self, mode: Mode, inputs: &[String]) -> Result<Permit<'_>, EmbeddingEndpointError> {
+    fn check_input_limit(
+        &self,
+        mode: Mode,
+        inputs: &[String],
+    ) -> Result<(), EmbeddingEndpointError> {
         let op = if mode == Mode::Document {
             "embedding.document"
         } else {
@@ -1147,6 +1158,10 @@ impl Embeddings {
                 "embedding input exceeds limit",
             ));
         }
+        Ok(())
+    }
+    fn admit(&self, mode: Mode, inputs: &[String]) -> Result<Permit<'_>, EmbeddingEndpointError> {
+        self.check_input_limit(mode, inputs)?;
         self.scope
             .admit(self.model().unwrap_or("embedding"), mode == Mode::Document)
             .map_err(EmbeddingEndpointError::InvalidConfiguration)
@@ -1188,8 +1203,10 @@ impl EmbeddingEndpoint for Embeddings {
         mode: Mode,
         inputs: &[String],
     ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        let redacted = self.redact(inputs);
+        self.check_input_limit(mode, &redacted)?;
         let _permit = self.admit(mode, inputs)?;
-        let answer = self.inner.embed(mode, &self.redact(inputs))?;
+        let answer = self.inner.embed(mode, &redacted)?;
         self.scope
             .current()
             .map_err(EmbeddingEndpointError::InvalidConfiguration)?;
@@ -1201,8 +1218,10 @@ impl EmbeddingEndpoint for Embeddings {
         inputs: &[String],
         max: usize,
     ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        let redacted = self.redact(inputs);
+        self.check_input_limit(mode, &redacted)?;
         let _permit = self.admit(mode, inputs)?;
-        let answer = self.inner.embed_bounded(mode, &self.redact(inputs), max)?;
+        let answer = self.inner.embed_bounded(mode, &redacted, max)?;
         self.scope
             .current()
             .map_err(EmbeddingEndpointError::InvalidConfiguration)?;

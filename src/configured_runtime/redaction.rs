@@ -30,6 +30,9 @@ impl Redaction {
         // A request-local random alias is not a stable fingerprint of the private value.
         // Very short secrets cannot be reliably substituted and restored without
         // confusing unrelated model output. Fail closed, never send them verbatim.
+        if value.is_empty() {
+            return Ok(String::new());
+        }
         if value.len() < 4 {
             return Err("sensitive span too short for reversible redaction");
         }
@@ -310,7 +313,7 @@ pub(super) fn embedding_text(settings: &RedactionSettings, input: &str) -> Strin
         settings.credentials,
         settings.pii,
     ) {
-        if span.end <= cursor {
+        if span.start == span.end || span.end <= cursor {
             continue;
         }
         if span.start >= cursor {
@@ -420,5 +423,45 @@ mod unicode_span_tests {
             sanitized["candidates"][0]["name"].as_str().unwrap()
         );
         assert_eq!(redactor.restore(sanitized).unwrap(), value);
+    }
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn redaction_empty_quoted_assignment_is_not_a_secret() {
+        let policy = RedactionSettings {
+            credentials: true,
+            ..Default::default()
+        };
+        let mut redactor = Redaction::new(Some(&policy), Some("api.example.test"));
+        let sample = json!({"turns":[{"content":"sample: password=\"\" and token=''" }]});
+        assert_eq!(redactor.value(&sample).unwrap(), sample);
+        assert_eq!(redactor.replacements.len(), 0);
+        assert!(redactor.text("password=x").is_err());
+    }
+    #[test]
+    fn redaction_documented_example_is_parseable_and_overrides_the_global_policy() {
+        let guide = include_str!("../../docs/configured-runtime.md");
+        let section = guide
+            .split("### Outbound inference redaction")
+            .nth(1)
+            .unwrap();
+        let sample = section
+            .split("```json")
+            .nth(1)
+            .unwrap()
+            .split("```")
+            .next()
+            .unwrap();
+        let policy = crate::RuntimePolicy::parse(sample.as_bytes()).unwrap();
+        let resolved = policy
+            .effective(None, crate::RetrievalConfig::default())
+            .unwrap();
+        assert_eq!(resolved["systems"]["vectors"]["redaction"]["pii"], false);
+        assert_eq!(resolved["systems"]["dream"]["redaction"]["pii"], true);
+        assert_eq!(resolved["systems"]["vectors"]["redaction_origin"], "system");
     }
 }

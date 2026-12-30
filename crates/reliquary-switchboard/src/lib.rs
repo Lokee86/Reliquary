@@ -675,6 +675,11 @@ impl fmt::Display for DecisionEndpointError {
 impl std::error::Error for DecisionEndpointError {}
 
 pub trait DecisionEndpoint: Send + Sync {
+    /// Selected recipient for the exact Decision request; composite adapters can
+    /// refine this metadata using the same dispatch rule they execute.
+    fn recipient_host_for(&self, _state: &Value, _questions: &Value) -> Option<&str> {
+        self.recipient_host()
+    }
     /// Actual first-hop provider hostname; absent metadata must be treated as unknown.
     fn recipient_host(&self) -> Option<&str> {
         None
