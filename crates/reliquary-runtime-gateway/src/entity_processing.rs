@@ -1,24 +1,25 @@
 //! Shared Entity stages over the accepted Memory outputs of a processing job.
+mod extraction;
 use crate::{
     GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError,
     insomnia_worker::{SharedEndpoint, now_ns},
     instance_processing::ProcessingLive,
 };
 use reliquary_application::{
-    EntityExtractionInput, EntityMemoryMention, EntityOwnerSession, MAX_ENTITY_EXTRACTION_BATCH,
-    TextField, extract_memory_mentions,
+    EntityMemoryMention, EntityOwnerSession, EntityResolutionProposal, EntityWorkflowError,
+    PreparedEntityMention, TextField,
     live_processing::LiveStageProgress,
     prepare_memory_mention, prepare_phy_writer_mention,
     processing_plan::{ImportStage, StageState},
 };
 use reliquary_owner_session::{
-    EntityMentionCommit, PhyWriter, RelWriter,
+    EntityMentionCommit, ManagementRead, PhyWriter, RelWriter,
     model::{
         EntityResolutionReason, MemoryEntityMentionKey, MemoryEntityResolutionStatus, MemoryError,
         MemoryId, MemoryRoutingField, MemoryTextField,
     },
 };
-use reliquary_switchboard::GeneralEndpoint;
+use reliquary_switchboard::{DecisionEndpoint, GeneralEndpoint};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -35,114 +36,13 @@ pub(crate) struct EntityStages<'a> {
 }
 
 impl EntityStages<'_> {
-    pub fn extract(
-        &self,
-        targets: &EntityTargets,
-        endpoint: Option<&Arc<dyn GeneralEndpoint>>,
-        mut limit: usize,
-    ) -> Result<LiveStageProgress, GatewayError> {
-        let mut progress = LiveStageProgress::new(ImportStage::EntityExtraction);
-        let mut needs_retry = false;
-        for (owner, ids) in targets {
-            let pending =
-                self.instance
-                    .with_management_read(*owner, owner != &self.source, |read| {
-                        let mut pending = Vec::new();
-                        for &id in ids {
-                            let record = match read.memory_record(id, None) {
-                                Ok(record) => record,
-                                Err(MemoryError::TerminalTombstone) => continue,
-                                Err(error) => return Err(error.into()),
-                            };
-                            if record.archived || !read.memory_is_readable(id) {
-                                continue;
-                            }
-                            if read.memory_routing_metadata(id).is_some() {
-                                progress.completed += 1;
-                            } else {
-                                progress.pending_work(crate::hex(&id.0));
-                                pending.push(id);
-                            }
-                        }
-                        Ok::<_, OwnerSessionError>(pending)
-                    })??;
-            if pending.is_empty() || limit == 0 || self.stopped() {
-                continue;
-            }
-            let Some(endpoint) = endpoint else {
-                progress.state = StageState::NotConfigured;
-                return Ok(progress);
-            };
-            let status = self
-                .live
-                .owner(*owner == self.source, LiveStage::EntityExtraction);
-            let endpoint =
-                ProcessingLive::general(status, LiveStage::EntityExtraction, endpoint.clone());
-            for batch in pending[..pending.len().min(limit)].chunks(MAX_ENTITY_EXTRACTION_BATCH) {
-                if self.stopped() {
-                    break;
-                }
-                let input = self.instance.with_management_read(
-                    *owner,
-                    owner != &self.source,
-                    |read| {
-                        batch
-                            .iter()
-                            .map(|&memory_id| {
-                                let (record, body) = read.memory_projection(memory_id, None)?;
-                                if record.archived {
-                                    return Err(OwnerSessionError::ManagementStale);
-                                }
-                                Ok(EntityExtractionInput {
-                                    memory_id,
-                                    body_id: record.body_id,
-                                    body: body
-                                        .ok_or(OwnerSessionError::ManagementStale)?
-                                        .into_owned(),
-                                })
-                            })
-                            .collect::<Result<Vec<_>, OwnerSessionError>>()
-                    },
-                )??;
-                let extracted = extract_memory_mentions(endpoint.as_ref(), &input)
-                    .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
-                needs_retry |= extracted.len() < input.len();
-                if self.stopped() {
-                    break;
-                }
-                for route in extracted {
-                    let work_id = crate::hex(&route.memory_id.0);
-                    self.with_owner_writer(
-                        *owner,
-                        |writer| {
-                            if let Some(id) = self.open_import {
-                                writer.publish_native_import_memory_routing(id, route.clone())
-                            } else {
-                                writer.publish_memory_routing(route.clone())
-                            }
-                        },
-                        |writer| writer.publish_memory_routing(route.clone()),
-                    )?;
-                    progress.pending -= 1;
-                    progress.completed += 1;
-                    progress.work_ids.retain(|id| id != &work_id);
-                    limit -= 1;
-                    status.committed(LiveStage::EntityExtraction, None);
-                }
-            }
-        }
-        progress.finish_status();
-        if needs_retry {
-            progress.state = StageState::Deferred;
-        }
-        Ok(progress)
-    }
-
     pub fn resolve(
         &self,
         targets: &EntityTargets,
         endpoint: Option<&Arc<dyn GeneralEndpoint>>,
+        decision: Option<&Arc<dyn DecisionEndpoint>>,
         limit: usize,
+        workers: usize,
     ) -> Result<(LiveStageProgress, Vec<MemoryEntityMentionKey>), GatewayError> {
         let (mut progress, work, mut local_mentions) =
             self.instance
@@ -154,87 +54,201 @@ impl EntityStages<'_> {
             progress.state = StageState::NotConfigured;
             return Ok((progress, local_mentions));
         };
-        for (owner, key, mention) in work {
+        // Owners are intentionally processed in order. Model calls never cross
+        // the candidate evidence boundary, and publication is always serial.
+        for group in work.chunk_by(|left, right| left.0 == right.0) {
             if self.stopped() {
                 break;
             }
+            let owner = group[0].0;
             let local = owner == self.source;
-            let status = self.live.owner(local, LiveStage::EntityResolution);
+            let stage = LiveStage::EntityResolution;
+            let status = self.live.owner(local, stage);
             let endpoint = SharedEndpoint(ProcessingLive::general(
                 status,
-                LiveStage::EntityResolution,
-                endpoint.clone(),
+                stage,
+                endpoint
+                    .for_owner(owner.as_bytes())
+                    .unwrap_or_else(|| endpoint.clone()),
             ));
-            let prepared = if local {
-                self.instance.with_writable_reliquary(owner, |rel| {
-                    prepare_memory_mention(EntityOwnerSession::Rel(rel), mention)
-                })?
-            } else {
-                self.instance.authorize_routed_owners(self.source, owner)?;
-                self.instance.with_entity_phy_writer(owner, |writer| {
-                    prepare_phy_writer_mention(writer, mention)
-                })?
-            }
-            .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
-            if prepared.existing_resolution().is_none() {
-                let proposal = prepared
-                    .evaluate_for_processing(endpoint)
-                    .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
+            let decision = decision.map(|endpoint| {
+                ProcessingLive::decision(
+                    status,
+                    stage,
+                    endpoint
+                        .for_owner(owner.as_bytes())
+                        .unwrap_or_else(|| endpoint.clone()),
+                )
+            });
+            let evaluate = |input: PreparedEntityMention| {
+                input
+                    .evaluate_with_processing_routes(endpoint.clone(), decision.clone())
+                    .map_err(entity_inference_error)
+            };
+            for wave in group.chunks(workers.clamp(1, 16)) {
                 if self.stopped() {
                     break;
                 }
-                let mut command = proposal
-                    .into_mention_commit(now_ns())
-                    .map_err(|error| OwnerSessionError::Record(error.to_string()))?;
-                match self.commit_mention(owner, &command) {
-                    Err(GatewayError::OwnerSession(OwnerSessionError::ManagementConflict))
-                        if command.new_entity.is_some() =>
-                    {
-                        // A matching surface prevents duplicate creation but supplies no identity proof.
-                        command.new_entity = None;
-                        command.status = MemoryEntityResolutionStatus::Unresolved {
-                            reason: EntityResolutionReason::InsufficientEvidence,
-                        };
-                        self.commit_mention(owner, &command)?;
+                let ready = wave
+                    .iter()
+                    .map(|(_, key, mention)| self.capture_mention(owner, *key, mention))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let replies = evaluate_ordered(ready, &evaluate);
+                let mut failure = None;
+                // A later mention may depend on an earlier publication even if
+                // its present candidate cut looks fresh. Drain all model calls,
+                // but publish only a contiguous settled prefix. Retain errors
+                // from the entire wave, including those after the first gap.
+                let mut prefix_open = true;
+                let provider_stopped = replies
+                    .iter()
+                    .any(|reply| matches!(reply, Err(GatewayError::EntityInference { .. })));
+                for ((_, key, mention), reply) in wave.iter().zip(replies) {
+                    if self.stopped() {
+                        break;
                     }
-                    result => {
-                        result?;
+                    let result = match reply {
+                        Err(error) => Err(error),
+                        Ok(_) if !prefix_open => continue,
+                        Ok(Some((proposal, cut))) => self.settle_mention(
+                            owner,
+                            *key,
+                            mention,
+                            proposal,
+                            cut,
+                            &evaluate,
+                            !provider_stopped && failure.is_none(),
+                        ),
+                        Ok(None) => Ok(true),
+                    };
+                    match result {
+                        Ok(true) => {
+                            status.committed(stage, None);
+                            if local {
+                                local_mentions.push(*key);
+                            }
+                            progress.pending -= 1;
+                            progress.completed += 1;
+                            progress
+                                .work_ids
+                                .retain(|id| id != &mention_id(owner, *key));
+                        }
+                        Ok(false) => prefix_open = false,
+                        Err(error) => {
+                            prefix_open = false;
+                            retain_entity_failure(&mut failure, error);
+                        }
                     }
                 }
-                status.committed(LiveStage::EntityResolution, None);
+                if let Some(failure) = failure {
+                    return Err(failure);
+                }
+                if !prefix_open {
+                    progress.finish_status();
+                    return Ok((progress, local_mentions));
+                }
             }
-            if local {
-                local_mentions.push(key);
-            }
-            progress.pending -= 1;
-            progress.completed += 1;
-            progress.work_ids.retain(|id| id != &mention_id(owner, key));
         }
         progress.finish_status();
         Ok((progress, local_mentions))
     }
 
-    fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
-    }
-
-    fn commit_mention(
+    fn capture_mention(
         &self,
         owner: OwnerId,
-        command: &EntityMentionCommit,
-    ) -> Result<(), GatewayError> {
-        self.with_owner_writer(
-            owner,
-            |writer| {
-                if let Some(id) = self.open_import {
-                    writer.commit_native_import_entity_mention(id, command.clone())
-                } else {
-                    writer.commit_entity_mention(command.clone())
+        key: MemoryEntityMentionKey,
+        mention: &EntityMemoryMention,
+    ) -> Result<Option<(PreparedEntityMention, EvidenceCut)>, GatewayError> {
+        if owner == self.source {
+            self.instance.with_writable_reliquary(owner, |rel| {
+                prepare_at_cut(rel.management_read(), key, || {
+                    prepare_memory_mention(EntityOwnerSession::Rel(rel), mention.clone())
+                })
+            })?
+        } else {
+            self.instance.authorize_routed_owners(self.source, owner)?;
+            self.instance.with_entity_phy_writer(owner, |phy| {
+                prepare_at_cut(phy.management_read()?, key, || {
+                    prepare_phy_writer_mention(phy, mention.clone())
+                })
+            })?
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn settle_mention(
+        &self,
+        owner: OwnerId,
+        key: MemoryEntityMentionKey,
+        mention: &EntityMemoryMention,
+        mut proposal: EntityResolutionProposal,
+        mut cut: EvidenceCut,
+        evaluate: &impl Fn(PreparedEntityMention) -> Result<EntityResolutionProposal, GatewayError>,
+        allow_reevaluation: bool,
+    ) -> Result<bool, GatewayError> {
+        const MAX_REEVALUATIONS: usize = 2;
+        for attempt in 0..=MAX_REEVALUATIONS {
+            if self.stopped() {
+                return Ok(false);
+            }
+            let command = proposal
+                .clone()
+                .into_mention_commit(now_ns())
+                .map_err(entity_inference_error)?;
+            // Refresh and compare inside the same writer fence as publication:
+            // no competing publisher can slip between the check and write.
+            let outcome = self.with_owner_writer(
+                owner,
+                |writer| {
+                    let read = writer.read_session().management_read();
+                    if let Some(outcome) = check_cut(read, key, cut, &proposal, || {
+                        prepare_memory_mention(
+                            EntityOwnerSession::Rel(writer.read_session()),
+                            mention.clone(),
+                        )
+                    })? {
+                        return Ok(outcome);
+                    }
+                    commit_fresh(command.clone(), |command| {
+                        if let Some(id) = self.open_import {
+                            writer.commit_native_import_entity_mention(id, command)
+                        } else {
+                            writer.commit_entity_mention(command)
+                        }
+                    })?;
+                    Ok(Publication::Settled)
+                },
+                |writer| {
+                    if let Some(outcome) =
+                        check_cut(writer.management_read()?, key, cut, &proposal, || {
+                            prepare_phy_writer_mention(writer, mention.clone())
+                        })?
+                    {
+                        return Ok(outcome);
+                    }
+                    commit_fresh(command.clone(), |command| {
+                        writer.commit_entity_mention(command)
+                    })?;
+                    Ok(Publication::Settled)
+                },
+            )?;
+            match outcome {
+                Publication::Settled => return Ok(true),
+                Publication::Changed(_, _) if !allow_reevaluation => return Ok(false),
+                Publication::Changed(_, _) if attempt == MAX_REEVALUATIONS => {
+                    return Err(OwnerSessionError::ManagementStale.into());
                 }
-            },
-            |writer| writer.commit_entity_mention(command.clone()),
-        )
-        .map(|_| ())
+                Publication::Changed(input, fresh_cut) => {
+                    proposal = evaluate(*input)?;
+                    cut = fresh_cut;
+                }
+            }
+        }
+        unreachable!("bounded Entity reevaluation must settle, defer, or fail")
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
     }
 
     fn with_owner_writer<T>(
@@ -262,6 +276,181 @@ impl EntityStages<'_> {
                 .with_entity_phy_writer_in_fence(target, phy)??)
         })?
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct EvidenceCut {
+    history: [u8; 32],
+    file: (u64, u64),
+    versions: (u64, u64, u64, u64),
+    source_removals: u64,
+}
+
+impl From<&ManagementRead<'_>> for EvidenceCut {
+    fn from(read: &ManagementRead<'_>) -> Self {
+        Self {
+            history: read.history_generation,
+            file: read.file_identity,
+            versions: read.versions(),
+            source_removals: read
+                .rel
+                .map_or(0, |rel| rel.archive_source_removal_version()),
+        }
+    }
+}
+
+enum Publication {
+    Settled,
+    Changed(Box<PreparedEntityMention>, EvidenceCut),
+}
+
+fn prepare_at_cut(
+    read: ManagementRead<'_>,
+    key: MemoryEntityMentionKey,
+    prepare: impl FnOnce() -> Result<PreparedEntityMention, EntityWorkflowError>,
+) -> Result<Option<(PreparedEntityMention, EvidenceCut)>, GatewayError> {
+    if read.mention(key).is_some() {
+        return Ok(None);
+    }
+    validate_active_mention(&read, key)?;
+    Ok(Some((
+        prepare().map_err(entity_inference_error)?,
+        (&read).into(),
+    )))
+}
+
+fn validate_active_mention(
+    read: &ManagementRead<'_>,
+    key: MemoryEntityMentionKey,
+) -> Result<(), OwnerSessionError> {
+    let id = MemoryId(key.memory_id);
+    if !read.memory_is_readable(id) || read.memory_record(id, None)?.archived {
+        return Err(OwnerSessionError::ManagementStale);
+    }
+    Ok(())
+}
+
+/// None means the proposal's evidence is still current under this writer fence.
+fn check_cut(
+    read: ManagementRead<'_>,
+    key: MemoryEntityMentionKey,
+    cut: EvidenceCut,
+    proposal: &EntityResolutionProposal,
+    prepare: impl FnOnce() -> Result<PreparedEntityMention, EntityWorkflowError>,
+) -> Result<Option<Publication>, OwnerSessionError> {
+    if read.mention(key).is_some() {
+        return Ok(Some(Publication::Settled));
+    }
+    validate_active_mention(&read, key)?;
+    let current = (&read).into();
+    if cut == current {
+        return Ok(None);
+    }
+    let input = prepare().map_err(|error| match error {
+        EntityWorkflowError::InvalidMention(_)
+        | EntityWorkflowError::MemoryUnavailable
+        | EntityWorkflowError::MemoryTombstoned
+        | EntityWorkflowError::MemoryBodyUnavailable => OwnerSessionError::ManagementStale,
+        error => OwnerSessionError::Record(error.to_string()),
+    })?;
+    Ok(
+        (!proposal.matches_prepared(&input))
+            .then(|| Publication::Changed(Box::new(input), current)),
+    )
+}
+
+fn commit_fresh<T>(
+    mut command: EntityMentionCommit,
+    mut commit: impl FnMut(EntityMentionCommit) -> Result<T, OwnerSessionError>,
+) -> Result<(), OwnerSessionError> {
+    match commit(command.clone()) {
+        Err(OwnerSessionError::ManagementConflict) if command.new_entity.is_some() => {
+            // The fresh evaluation wanted distinct creation, but this store
+            // disallows a duplicate normalized canonical/alias surface. An
+            // unresolved mention is not an assertion of shared identity.
+            command.new_entity = None;
+            command.status = MemoryEntityResolutionStatus::Unresolved {
+                reason: EntityResolutionReason::InsufficientEvidence,
+            };
+            commit(command).map(|_| ())
+        }
+        result => result.map(|_| ()),
+    }
+}
+
+fn entity_inference_error(error: EntityWorkflowError) -> GatewayError {
+    match error {
+        EntityWorkflowError::Endpoint(failure) => GatewayError::EntityInference { failure },
+        EntityWorkflowError::InvalidMention(_)
+        | EntityWorkflowError::MemoryUnavailable
+        | EntityWorkflowError::MemoryTombstoned
+        | EntityWorkflowError::MemoryBodyUnavailable => OwnerSessionError::ManagementStale.into(),
+        error => OwnerSessionError::Record(error.to_string()).into(),
+    }
+}
+
+fn retain_entity_failure(saved: &mut Option<GatewayError>, error: GatewayError) {
+    let priority = |error: &GatewayError| match error {
+        GatewayError::CredentialRevoked
+        | GatewayError::UnauthorizedRel { .. }
+        | GatewayError::UnauthorizedPhy { .. }
+        | GatewayError::InvalidCredential
+        | GatewayError::NativeImportConflict
+        | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => (7, None),
+        GatewayError::EntityInference { failure } => {
+            let detail = crate::diagnostics::DiagnosticDetail::inference(*failure);
+            let rank = if detail.blocks_provider() {
+                6
+            } else if !detail.is_processing_retry() {
+                5
+            } else if detail.pauses_provider() {
+                4
+            } else if matches!(
+                failure,
+                reliquary_switchboard::RuntimeEndpointFailure::LocalCapacityTimeout
+            ) {
+                2
+            } else {
+                3
+            };
+            (rank, detail.retry_delay())
+        }
+        _ => (1, None),
+    };
+    if saved
+        .as_ref()
+        .is_none_or(|prior| priority(&error) > priority(prior))
+    {
+        *saved = Some(error);
+    }
+}
+
+type EvaluatedMention = Result<Option<(EntityResolutionProposal, EvidenceCut)>, GatewayError>;
+
+fn evaluate_ordered(
+    inputs: Vec<Option<(PreparedEntityMention, EvidenceCut)>>,
+    evaluate: &(impl Fn(PreparedEntityMention) -> Result<EntityResolutionProposal, GatewayError> + Sync),
+) -> Vec<EvaluatedMention> {
+    std::thread::scope(|scope| {
+        inputs
+            .into_iter()
+            .map(|input| {
+                input.map(|(input, cut)| {
+                    scope.spawn(move || evaluate(input).map(|proposal| Some((proposal, cut))))
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|task| match task {
+                Some(task) => task.join().unwrap_or_else(|_| {
+                    Err(GatewayError::HostAdapter(
+                        "Entity resolution worker panicked".into(),
+                    ))
+                }),
+                None => Ok(None),
+            })
+            .collect()
+    })
 }
 
 type MentionWork = (OwnerId, MemoryEntityMentionKey, EntityMemoryMention);

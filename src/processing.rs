@@ -302,7 +302,20 @@ impl Instance {
         };
         let endpoint = runtime.insomnia_endpoint();
         let route_identity = runtime.processing_route_identity();
-        let job = self.gateway.inner.start_processing(
+        let entity_workers = |system| {
+            let source = runtime.entity_stage_workers(system);
+            options.destination.map_or(source, |destination| {
+                source.min(runtime.scoped(destination).entity_stage_workers(system))
+            })
+        };
+        let entity_options = runtime::EntityProcessingOptions {
+            decision: allowed("entity_resolution")
+                .then(|| runtime.entity_fast_decision_endpoint())
+                .flatten(),
+            extraction_workers: entity_workers("entity_extraction"),
+            resolution_workers: entity_workers("entity_resolution"),
+        };
+        let job = self.gateway.inner.start_processing_with_entities(
             Arc::clone(&self.inner),
             owner.into(),
             endpoint,
@@ -329,6 +342,7 @@ impl Instance {
             },
             runtime.archive_layout(),
             runtime.permits("archive"),
+            entity_options,
         )?;
         Ok(OwnerProcessingJob {
             instance: self.clone(),

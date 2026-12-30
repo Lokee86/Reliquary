@@ -15,7 +15,9 @@ impl RuntimePolicy {
             .collect::<Vec<_>>();
         let reference = |name: &str| json!({"$ref":format!("#/$defs/{name}")});
         let layer = json!({
-            "systems":{"type":"object","propertyNames":{"enum":SYSTEMS},"additionalProperties":reference("system")},
+            "systems":{"type":"object","propertyNames":{"enum":SYSTEMS},
+                "properties":{"entity_extraction":reference("entity_system"),"entity_resolution":reference("entity_system")},
+                "additionalProperties":reference("system")},
             "operations":{"type":"object","propertyNames":{"enum":ops},"additionalProperties":reference("operation")},
             "archive":object(json!({"turns":integer(1,1024),"overlap":integer(0,1023),"passage_bytes":integer(256,12000)})),
             "retrieval":object(json!({"candidate_limit":integer(1,u64::MAX),"result_limit":integer(1,u64::MAX),"lexical_weight":number,"semantic_weight":number}))
@@ -35,6 +37,8 @@ impl RuntimePolicy {
             "pool_size":integer(1,128),"candidates_per_source":integer(1,12),
             "maintenance_interval_ms":integer(250,86400000),"max_episodes":integer(1,1024),"lease_duration_ms":integer(1000,86400000)
         }));
+        let mut entity_system = system.clone();
+        entity_system["properties"]["workers"] = integer(1, 16);
         let operation = object(json!({
             "route":nullable,"contract":nullable,"max_input_bytes":integer(1,16777216),"max_output_bytes":integer(1,16777216),
             "max_output_tokens":integer(1,1000000),"timeout_ms":integer(1,3600000),"temperature":{"type":["number","null"],"minimum":0,"maximum":2}
@@ -50,7 +54,7 @@ impl RuntimePolicy {
         schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
         schema["title"] = json!("Reliquary runtime policy v1");
         schema["required"] = json!(["format_version"]);
-        schema["$defs"] = json!({"system":system,"operation":operation,"contract":contract});
+        schema["$defs"] = json!({"system":system,"entity_system":entity_system,"operation":operation,"contract":contract});
         schema
     }
 }

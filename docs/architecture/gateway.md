@@ -131,6 +131,8 @@ A concurrent Insomnia drain retains the provider diagnostic that actually stoppe
 
 Insomnia extraction errors and all-rejected candidate batches emit allowlisted, content-free validation reason codes, never raw provider replies or source text. The existing retry and hold dispositions remain distinct.
 
+Entity Extraction and Resolution run independent bounded waves with one durable owner writer. Extraction retains successfully validated siblings; Resolution publishes only the settled prefix before a gap, and rechecks candidate evidence before committing. Concurrent failures prioritize authorization and provider blocks, then nonretryable provider rejections and provider pauses above local capacity waits. A provider 429 or rejection without a hint cannot be masked by a local permit timeout.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.
