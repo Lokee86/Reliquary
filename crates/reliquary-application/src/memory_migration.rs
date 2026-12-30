@@ -155,8 +155,9 @@ pub fn prepare_mem0_migration(
     {
         return Err(invalid("invalid Mem0 mapping identity"));
     }
-    let source: Value =
+    let mut source: Value =
         serde_json::from_slice(source_bytes).map_err(|_| invalid("invalid Mem0 export JSON"))?;
+    source.sort_all_objects();
     let (rows, envelope_unmapped_fields) = match &source {
         Value::Array(rows) => (rows, Vec::new()),
         Value::Object(envelope) => (
@@ -227,6 +228,11 @@ pub fn prepare_mem0_migration(
                             | "agent_id"
                             | "app_id"
                             | "run_id"
+                            | "session_id"
+                            | "actor_id"
+                            | "role"
+                            | "attributed_to"
+                            | "linked_memory_ids"
                             | "created_at"
                             | "updated_at"
                             | "metadata"
@@ -295,7 +301,7 @@ fn candidate(
         .map_err(unsupported)?
         .ok_or_else(|| unsupported("missing Mem0 ID"))?;
     let user = optional_id(row, "user_id").map_err(unsupported)?;
-    for key in ["agent_id", "app_id", "run_id"] {
+    for key in ["agent_id", "app_id", "run_id", "session_id", "actor_id"] {
         optional_id(row, key).map_err(unsupported)?;
     }
     // User-bound records can NEVER enter a shared REL, even if explicitly
@@ -334,7 +340,22 @@ fn candidate(
             .get("private")
             .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false))
     };
-    let private_marked = private_or_unclear(row) || metadata.is_some_and(private_or_unclear);
+    // Mem0 v3 promotes actor/role/attributed_to in OSS results.
+    // A user-attributed or ambiguously attributed result cannot be sent
+    // to the shared owner simply because the user_id was omitted.
+    let user_attribution = |fields: &Map<String, Value>| {
+        ["role", "attributed_to"].iter().any(|key| {
+            fields
+                .get(*key)
+                .is_some_and(|v| !v.is_null() && v.as_str() != Some("assistant"))
+        }) || (fields.get("actor_id").is_some_and(|v| !v.is_null())
+            && fields.get("role").and_then(Value::as_str) != Some("assistant")
+            && fields.get("attributed_to").and_then(Value::as_str) != Some("assistant"))
+    };
+    let private_marked = private_or_unclear(row)
+        || metadata.is_some_and(private_or_unclear)
+        || user_attribution(row)
+        || metadata.is_some_and(user_attribution);
 
     let destination = if let Some(user) = user {
         if mapping.private_user_id.as_deref() != Some(user.as_str()) || !has_phy {
@@ -371,6 +392,19 @@ fn candidate(
     }) {
         return Err(unsupported("expiration policy cannot be safely migrated"));
     }
+    if row.get("lifecycle_state").is_some_and(|v| {
+        !v.is_null()
+            && !v
+                .as_str()
+                .is_some_and(|s| matches!(s, "active" | "current"))
+    }) || ["is_deleted", "deleted", "archived"].iter().any(|key| {
+        row.get(*key)
+            .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false))
+    }) {
+        return Err(unsupported(
+            "source lifecycle state cannot be safely adopted",
+        ));
+    }
     let created_at_ns = timestamp(row, "created_at")
         .ok_or_else(|| unsupported("missing or invalid source created_at"))?;
     let updated_at_ns = if row.get("updated_at").is_none_or(Value::is_null) {
@@ -402,6 +436,11 @@ fn candidate(
         "agent_id",
         "app_id",
         "run_id",
+        "session_id",
+        "actor_id",
+        "role",
+        "attributed_to",
+        "linked_memory_ids",
         "created_at",
         "updated_at",
         "metadata",
@@ -414,6 +453,8 @@ fn candidate(
             origin.insert(key.into(), value.clone());
         }
     }
+    let mut origin = Value::Object(origin);
+    origin.sort_all_objects();
     let origin_json =
         serde_json::to_string(&origin).map_err(|_| unsupported("invalid provenance"))?;
     if origin_json.len() + 256 > MAX_PROVENANCE_BYTES {

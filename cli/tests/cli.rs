@@ -928,7 +928,7 @@ fn mem0_migration_preview_apply_reopen_and_private_routing() {
     Phylactery::create(&phy).unwrap();
     let original = serde_json::json!({"results":[
         {"id":"shared-1","memory":"The workshop has a blue door.",
-         "agent_id":"workshop","user_id":null,"run_id":"session-test",
+         "agent_id":"workshop","user_id":null,"run_id":"session-test","role":"assistant","attributed_to":"assistant",
          "created_at":"2025-02-01T12:00:00Z","updated_at":"2025-02-02T12:00:00Z",
          "categories":["project"],"metadata":{"source_message_id":"msg-1"},
          "embedding":[1.0,2.0]},
@@ -938,7 +938,8 @@ fn mem0_migration_preview_apply_reopen_and_private_routing() {
         {"id":"wrong-user","memory":"Another user's private details.",
          "user_id":"other-user","created_at":"2025-02-03T00:00:00Z"},
         {"id":"unknown","memory":"An unmapped record.","created_at":"2025-02-03T00:00:00Z"},
-        {"id":"bad-time","memory":"Cannot infer a timestamp.","user_id":"selected-user"}
+        {"id":"bad-time","memory":"Cannot infer a timestamp.","user_id":"selected-user"},
+        {"id":"actor-private","memory":"User-attributed data.","attributed_to":"user","created_at":"2025-02-03T00:00:00Z"}
     ]});
     let source_bytes = serde_json::to_vec(&original).unwrap();
     fs::write(&source, &source_bytes).unwrap();
@@ -947,7 +948,7 @@ fn mem0_migration_preview_apply_reopen_and_private_routing() {
         serde_json::to_vec(&serde_json::json!({
             "source_namespace":"fixture-mem0",
             "private_user_id":"selected-user",
-            "project_memory_ids":["shared-1","personal-1","wrong-user"]
+            "project_memory_ids":["shared-1","personal-1","wrong-user","actor-private"]
         }))
         .unwrap(),
     )
@@ -1007,9 +1008,9 @@ fn mem0_migration_preview_apply_reopen_and_private_routing() {
     }
     let preview = run(&arguments);
     let report = &preview["result"];
-    assert_eq!(report["source_count"], 5);
+    assert_eq!(report["source_count"], 6);
     assert_eq!(report["ready"], 2);
-    assert_eq!(report["unmapped"], 2);
+    assert_eq!(report["unmapped"], 3);
     assert_eq!(report["unsupported"], 1);
     assert_eq!(report["omitted_vectors"], 1);
     assert_eq!(report["records"][0]["destination"], "rel");
