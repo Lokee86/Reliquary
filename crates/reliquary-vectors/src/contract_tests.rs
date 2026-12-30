@@ -164,3 +164,18 @@ fn switchboard_provider_adapter_preserves_mode_bounds_and_errors() {
         ))
     ));
 }
+
+#[test]
+fn scoped_privacy_profiles_ignore_only_the_other_scope() {
+    let plain = profile_from_endpoint(&Stub { bad: false }).unwrap();
+    let mut archive = plain.clone();
+    archive.compatibility_policy_version += 4;
+    assert!(compare_memory_profiles(&plain, &archive).compatible);
+    assert!(!compare_archive_profiles(&plain, &archive).compatible);
+    let mut memory = plain.clone();
+    memory.compatibility_policy_version += 1;
+    assert!(compare_archive_profiles(&plain, &memory).compatible);
+    assert!(!compare_memory_profiles(&plain, &memory).compatible);
+    memory.dimensions += 1;
+    assert!(!compare_archive_profiles(&plain, &memory).compatible);
+}

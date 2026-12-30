@@ -5,11 +5,12 @@ use reliquary_owner_session::model::CompatibilityProfile;
 use reliquary_runtime_gateway::MemoryQueryEmbedding;
 use reliquary_switchboard::EmbeddingEndpoint;
 use reliquary_vectors::{
-    CompatibilityProfileId, SwitchboardEmbeddingEndpoint, compare_profiles,
-    embed_archive_batch_bounded, embed_batch_bounded,
+    CompatibilityProfileId, SwitchboardEmbeddingEndpoint, compare_archive_profiles,
+    compare_memory_profiles, embed_archive_batch_bounded, embed_batch_bounded,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
+#[derive(Clone, Copy)]
 pub(super) enum EmbeddingScope {
     Memory,
     Archive,
@@ -54,11 +55,15 @@ impl Instance {
         let endpoint = SwitchboardEmbeddingEndpoint::new(endpoint);
         let observed = observed_profile(&endpoint)?;
         let ambiguous = "embedding route matches multiple active Memory profiles in one owner";
-        let rel_profile = matching_profile(&rel_profiles, &observed, ambiguous)?;
-        let phy_profile = matching_profile(&phy_profiles, &observed, ambiguous)?;
+        let rel_profile =
+            matching_profile(&rel_profiles, &observed, ambiguous, EmbeddingScope::Memory)?;
+        let phy_profile =
+            matching_profile(&phy_profiles, &observed, ambiguous, EmbeddingScope::Memory)?;
         let mut dependencies = BTreeMap::new();
         for (id, profiles) in dependency_profiles {
-            if let Some(profile) = matching_profile(&profiles, &observed, ambiguous)? {
+            if let Some(profile) =
+                matching_profile(&profiles, &observed, ambiguous, EmbeddingScope::Memory)?
+            {
                 dependencies.insert(id, profile);
             }
         }
@@ -103,7 +108,7 @@ impl Instance {
         let endpoint = SwitchboardEmbeddingEndpoint::new(endpoint);
         let observed = observed_profile(&endpoint)?;
         self.inner.ensure_credential_active()?;
-        let profile = matching_profile(&profiles, &observed, ambiguous)?
+        let profile = matching_profile(&profiles, &observed, ambiguous, scope)?
             .ok_or(GatewayError::RetrievalUnavailable(incompatible))?;
         let query = match scope {
             EmbeddingScope::Memory => query.to_owned(),
@@ -142,13 +147,15 @@ fn matching_profile(
     profiles: &[CompatibilityProfile],
     observed: &CompatibilityProfile,
     ambiguous: &'static str,
+    scope: EmbeddingScope,
 ) -> Result<Option<CompatibilityProfileId>, GatewayError> {
     if profiles.iter().any(|profile| profile.id == observed.id) {
         return Ok(Some(observed.id));
     }
-    let mut compatible = profiles
-        .iter()
-        .filter(|profile| compare_profiles(profile, observed).compatible);
+    let mut compatible = profiles.iter().filter(|profile| match scope {
+        EmbeddingScope::Memory => compare_memory_profiles(profile, observed).compatible,
+        EmbeddingScope::Archive => compare_archive_profiles(profile, observed).compatible,
+    });
     let profile = compatible.next().map(|profile| profile.id);
     if compatible.next().is_some() {
         return Err(GatewayError::RetrievalUnavailable(ambiguous));

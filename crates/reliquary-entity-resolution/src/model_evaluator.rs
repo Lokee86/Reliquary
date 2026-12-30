@@ -685,6 +685,31 @@ mod tests {
     }
 
     #[test]
+    fn decision_fast_path_falls_back_on_local_size_limit() {
+        struct Oversize;
+        impl DecisionEndpoint for Oversize {
+            fn model(&self) -> &str {
+                "small-decision-test"
+            }
+            fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+                Err(DecisionEndpointError::InvalidConfiguration(
+                    "decision input exceeds limit",
+                ))
+            }
+        }
+        let fallback = json!({"decision":"unresolved","reason":"ambiguous","target_candidate_index":0,"identity_relation":"uncertain","mention_kind":"unknown"});
+        let evaluator = EntityModelEvaluator::new(Stub(Mutex::new(vec![fallback])))
+            .with_decision_endpoint(Some(Arc::new(Oversize)));
+        assert_eq!(
+            evaluator
+                .resolve(&body(), &mention(), &[candidate()])
+                .unwrap()
+                .decision,
+            ResolutionDecision::Unresolved
+        );
+    }
+
+    #[test]
     fn decision_fast_path_does_not_switch_providers_after_429_or_refusal() {
         struct Blocked(u16);
         impl DecisionEndpoint for Blocked {

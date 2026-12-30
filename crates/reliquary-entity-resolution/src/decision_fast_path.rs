@@ -38,7 +38,10 @@ pub(crate) fn try_fast_path(
     let questions = json!({"resolution":{"type":"choice","instructions":"Resolve only the supplied mention; surface similarity alone does not prove identity.","criteria":criteria}});
     let response = match endpoint.evaluate(state, &questions) {
         Ok(response) => response,
-        Err(DecisionEndpointError::InvalidResponse(_)) => return Ok(None),
+        Err(
+            DecisionEndpointError::InvalidResponse(_)
+            | DecisionEndpointError::InvalidConfiguration("decision input exceeds limit"),
+        ) => return Ok(None),
         Err(error) => return Err(error),
     };
     Ok(parse_answer(&response, candidates))
