@@ -15,7 +15,7 @@ use reliquary_switchboard::{
 use std::sync::mpsc;
 use std::time::Duration;
 
-struct LocalScript(mpsc::SyncSender<()>);
+struct LocalScript(mpsc::SyncSender<()>, Arc<std::sync::atomic::AtomicUsize>);
 
 impl GeneralEndpoint for LocalScript {
     fn model(&self) -> &str {
@@ -35,6 +35,12 @@ impl GeneralEndpoint for LocalScript {
             )));
         }
         let _ = self.0.try_send(());
+        if self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            return Err(GeneralEndpointError::Backpressure {
+                message: "synthetic governed route pause".into(),
+                retry_after: Some(Duration::from_millis(10)),
+            });
+        }
         let mut turns = serde_json::Map::new();
         for id in schema["properties"]["turns"]["required"]
             .as_array()
@@ -243,8 +249,9 @@ fn resumes_the_exact_encrypted_capture_after_service_reopen() {
     drop(service);
 
     let (called, worker) = mpsc::sync_channel(1);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let runtime = ConfiguredRuntime::hosted(
-        Arc::new(LocalScript(called)),
+        Arc::new(LocalScript(called, calls.clone())),
         Arc::new(LocalEmbedding),
         HostedInferenceIdentity::new(
             "fixture",
@@ -300,6 +307,11 @@ fn resumes_the_exact_encrypted_capture_after_service_reopen() {
         .unwrap()
         .job;
     assert_eq!(job.join().unwrap().state, crate::ProcessingState::Ready);
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "accepted governed capture retries a transient provider pause without a watcher"
+    );
     let head = serde_json::from_value(captured["source_sha256"].clone()).unwrap();
     let read = || GovernedRelOperation::ReadCopiedSource {
         source_identity: None,
