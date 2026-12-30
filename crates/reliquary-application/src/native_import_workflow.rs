@@ -85,7 +85,7 @@ pub(super) fn stage_native_import_with_admission(
         batch.started_at_ns,
     )?;
     if matches!(status, ImportEpochStatus::Completed { .. }) {
-        return confirm_staged_retry(writer, &batch, &echo, id, true);
+        return confirm_staged_retry(writer, &batch, &echo, id, true, check_admission);
     }
     if writer
         .read_session()
@@ -93,7 +93,7 @@ pub(super) fn stage_native_import_with_admission(
         .is_some()
     {
         // The receipt closes staging, including a crash after settlement.
-        return confirm_staged_retry(writer, &batch, &echo, id, false);
+        return confirm_staged_retry(writer, &batch, &echo, id, false, check_admission);
     }
     for (turn, branch) in batch.turns {
         check_admission()?;
@@ -142,11 +142,12 @@ pub(super) fn stage_native_import_with_admission(
 }
 
 fn confirm_staged_retry(
-    writer: &RelWriter,
+    writer: &mut RelWriter,
     batch: &NativeImportBatch,
     echo: &[reliquary_owner_session::model::EchoEvent],
     import_id: String,
     already_completed: bool,
+    check_admission: impl Fn() -> Result<(), OwnerSessionError>,
 ) -> Result<StagedNativeImport, OwnerSessionError> {
     let session = writer.read_session();
     let receipt = session
@@ -188,15 +189,22 @@ fn confirm_staged_retry(
             ));
         }
     }
+    let mut recover = Vec::new();
     for group in echo.chunk_by(|left, right| {
         left.conversation_id == right.conversation_id && left.message_id == right.message_id
     }) {
         let first = &group[0];
-        if session
-            .echo_for_turn(&first.conversation_id, &first.message_id)?
-            .as_slice()
-            != group
-        {
+        let existing = session.echo_for_turn(&first.conversation_id, &first.message_id)?;
+        if existing.as_slice() == group {
+            continue;
+        }
+        // Legacy text-only ChatGPT receipts may predate Echo ingestion.
+        // Only recover a missing suffix of the exact evidence; conflicts
+        // (including pre-existing evidence from a different adapter) are
+        // never overwritten or attached to another source.
+        if batch.source.source_format == "chatgpt-mapping-text-v1" && group.starts_with(&existing) {
+            recover.extend_from_slice(&group[existing.len()..]);
+        } else {
             return Err(OwnerSessionError::Record(
                 "import retry Echo evidence differs from the accepted source".into(),
             ));
@@ -228,6 +236,10 @@ fn confirm_staged_retry(
             ));
         }
         episodes.push(id);
+    }
+    for event in recover {
+        check_admission()?;
+        writer.recover_chatgpt_import_echo(&import_id, event)?;
     }
     Ok(StagedNativeImport {
         import_id,

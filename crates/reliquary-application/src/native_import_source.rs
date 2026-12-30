@@ -1,4 +1,4 @@
-//! Bounded, text-only source normalization for the native import workflow.
+//! Bounded source normalization for the native import workflow.
 
 #[path = "native_import_workflow/source_ancestry.rs"]
 mod ancestry;
@@ -133,6 +133,21 @@ pub struct NativeImportCoverage {
     pub omitted_missing_timestamps: usize,
     pub omitted_outside_window: usize,
     pub remapped_parents: usize,
+    /// Source-owned local evidence, separate from Archive turns.
+    pub echo: NativeImportEchoCoverage,
+}
+
+/// Counts derived from records actually present in the selected export.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct NativeImportEchoCoverage {
+    pub found: usize,
+    pub attachable: usize,
+    pub unsupported: usize,
+    pub unattachable: usize,
+    pub missing_timestamp: usize,
+    pub outside_window: usize,
+    pub conversations_without_records: usize,
+    pub usage_records: usize,
 }
 
 /// Evidence of a source parent bypassed by visible-turn selection.
@@ -171,7 +186,10 @@ fn invalid(reason: &'static str) -> NativeImportSourceError {
 }
 
 enum NativeSource {
-    File(NativeImportFormat),
+    File {
+        format: NativeImportFormat,
+        echo: Vec<reliquary_owner_session::model::EchoEvent>,
+    },
     HermesCopy {
         scope: HermesCopyScope,
         predecessor: Option<[u8; 32]>,
@@ -183,7 +201,7 @@ enum NativeSource {
 impl NativeSource {
     fn identity(&self, principal: &str) -> (String, &'static str) {
         match self {
-            Self::File(format) => {
+            Self::File { format, .. } => {
                 let (namespace, format) = format.identity();
                 (stage::principal_namespace(namespace, principal), format)
             }
@@ -254,7 +272,10 @@ impl NativeImportPlan {
             _ => source_sha256,
         };
         Ok(Self {
-            source: NativeSource::File(format),
+            source: NativeSource::File {
+                format,
+                echo: plan.echo,
+            },
             source_sha256,
             import_key,
             coverage: plan.coverage,
@@ -311,6 +332,7 @@ struct PlanBuilder {
     seen_conversations: BTreeSet<String>,
     source_nodes: usize,
     action_bytes: usize,
+    echo: Vec<reliquary_owner_session::model::EchoEvent>,
     parent_mappings: Vec<NativeImportParentMapping>,
     conversations: Vec<ImportedConversation>,
     turns: Vec<(TurnInput, Branch)>,
@@ -328,6 +350,7 @@ impl PlanBuilder {
             seen_conversations: BTreeSet::new(),
             source_nodes: 0,
             action_bytes: 0,
+            echo: Vec::new(),
             parent_mappings: Vec::new(),
             conversations: Vec::new(),
             turns: Vec::new(),
