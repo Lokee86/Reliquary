@@ -95,9 +95,11 @@ impl EntityStages<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let replies = evaluate_ordered(ready, &evaluate);
                 let mut failure = None;
-                // Know the whole frontier's provider outcomes before issuing a
-                // stale-evidence reevaluation. Already successful work can still
-                // publish safely after a sibling reports a pause.
+                // A later mention may depend on an earlier publication even if
+                // its present candidate cut looks fresh. Drain all model calls,
+                // but publish only a contiguous settled prefix. Retain errors
+                // from the entire wave, including those after the first gap.
+                let mut prefix_open = true;
                 let provider_stopped = replies
                     .iter()
                     .any(|reply| matches!(reply, Err(GatewayError::EntityInference { .. })));
@@ -106,6 +108,8 @@ impl EntityStages<'_> {
                         break;
                     }
                     let result = match reply {
+                        Err(error) => Err(error),
+                        Ok(_) if !prefix_open => continue,
                         Ok(Some((proposal, cut))) => self.settle_mention(
                             owner,
                             *key,
@@ -116,7 +120,6 @@ impl EntityStages<'_> {
                             !provider_stopped && failure.is_none(),
                         ),
                         Ok(None) => Ok(true),
-                        Err(error) => Err(error),
                     };
                     match result {
                         Ok(true) => {
@@ -130,12 +133,19 @@ impl EntityStages<'_> {
                                 .work_ids
                                 .retain(|id| id != &mention_id(owner, *key));
                         }
-                        Ok(false) => {}
-                        Err(error) => retain_entity_failure(&mut failure, error),
+                        Ok(false) => prefix_open = false,
+                        Err(error) => {
+                            prefix_open = false;
+                            retain_entity_failure(&mut failure, error);
+                        }
                     }
                 }
                 if let Some(failure) = failure {
                     return Err(failure);
+                }
+                if !prefix_open {
+                    progress.finish_status();
+                    return Ok((progress, local_mentions));
                 }
             }
         }

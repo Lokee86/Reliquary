@@ -246,7 +246,10 @@ impl GeneralEndpoint for Mock {
             }
             self.active.fetch_sub(1, Ordering::Release);
         }
-        if input["mention"]["text"] == "Vega" && self.rate_limit.load(Ordering::Relaxed) {
+        if input["mention"]["text"] == "Vega"
+            && input["content"].as_str().unwrap().contains("primary")
+            && self.rate_limit.load(Ordering::Relaxed)
+        {
             return Err(GeneralEndpointError::Backpressure {
                 message: "synthetic 429".into(),
                 retry_after: Some(Duration::from_secs(42)),
@@ -280,7 +283,9 @@ impl DecisionEndpoint for DecisionMock {
             .position(|row| {
                 row["canonical_name"] == input["mention"]["text"] && row["kind"] == "repository"
             });
-        if input["mention"]["text"] != "Atlas" || candidate.is_none() {
+        if !matches!(input["mention"]["text"].as_str(), Some("Atlas" | "Vega"))
+            || candidate.is_none()
+        {
             return Ok(json!({}));
         }
         self.0.fetch_add(1, Ordering::Relaxed);
@@ -386,44 +391,85 @@ fn entity_resolution_parallel_rechecks_same_surface_before_publication() {
 }
 
 #[test]
-fn entity_resolution_parallel_keeps_sibling_receipts_after_429() {
-    let fixture = Fixture::new(&[
-        ("Vega is noted.", &["Vega"]),
-        ("Ganymede is noted.", &["Ganymede"]),
-        ("Rigel is noted.", &["Rigel"]),
-    ]);
-    let (gateway, owner, actor, targets) = fixture.open();
-    let general = Arc::new(Mock {
-        frontier: 3,
-        rate_limit: AtomicBool::new(true),
-        no_creates: true,
-        ..Mock::default()
-    });
-    let route = general.clone() as Arc<dyn GeneralEndpoint>;
-    let stop = AtomicBool::new(false);
-    let live = independent_live();
-    let error = stages(&actor, owner, &stop, &live)
-        .resolve(&targets, Some(&route), None, 16, 3)
-        .unwrap_err();
-    assert!(matches!(error, GatewayError::EntityInference {
-        failure: RuntimeEndpointFailure::Backpressure { retry_after: Some(delay) }
-    } if delay == Duration::from_secs(42)));
-    actor
-        .with_writable_reliquary(owner, |rel| {
-            let read = rel.management_read();
-            assert!(read.mention(fixture.keys[0]).is_none());
-            assert_eq!(read.mention(fixture.keys[1]).unwrap().revision, 1);
-            assert_eq!(read.mention(fixture.keys[2]).unwrap().revision, 1);
-        })
-        .unwrap();
-    let prior = general.calls.load(Ordering::Relaxed);
-    drop(actor);
-    drop(gateway);
-    general.rate_limit.store(false, Ordering::Relaxed);
-    let (_gateway, owner, actor, targets) = fixture.open();
-    let (progress, _) = stages(&actor, owner, &stop, &live)
-        .resolve(&targets, Some(&route), None, 16, 3)
-        .unwrap();
-    assert_eq!((progress.completed, progress.pending), (3, 0));
-    assert_eq!(general.calls.load(Ordering::Relaxed), prior + 1);
+fn entity_resolution_parallel_keeps_settled_prefix_after_429() {
+    fn run(interrupt: bool) -> Vec<(bool, u32)> {
+        let fixture = Fixture::new(&[
+            ("Orion is a repository.", &["Orion"]),
+            ("Vega is the primary repository.", &["Vega"]),
+            ("Vega is the same repository.", &["Vega"]),
+            ("Rigel is an unrelated repository.", &["Rigel"]),
+        ]);
+        let (gateway, owner, actor, targets) = fixture.open();
+        let general = Arc::new(Mock {
+            frontier: 4,
+            rate_limit: AtomicBool::new(interrupt),
+            ..Mock::default()
+        });
+        let route = general.clone() as Arc<dyn GeneralEndpoint>;
+        let decision = Arc::new(DecisionMock::default()) as Arc<dyn DecisionEndpoint>;
+        let stop = AtomicBool::new(false);
+        let live = independent_live();
+        let initial = stages(&actor, owner, &stop, &live).resolve(
+            &targets,
+            Some(&route),
+            Some(&decision),
+            16,
+            4,
+        );
+        if interrupt {
+            assert!(
+                matches!(initial.unwrap_err(), GatewayError::EntityInference {
+                failure: RuntimeEndpointFailure::Backpressure { retry_after: Some(delay) }
+            } if delay == Duration::from_secs(42))
+            );
+            actor
+                .with_writable_reliquary(owner, |rel| {
+                    let read = rel.management_read();
+                    assert_eq!(read.mention(fixture.keys[0]).unwrap().revision, 1);
+                    // Both the related and unrelated later calls completed, but
+                    // neither may advance durable publication past the first gap.
+                    for key in &fixture.keys[1..] {
+                        assert!(read.mention(*key).is_none());
+                    }
+                })
+                .unwrap();
+            general.rate_limit.store(false, Ordering::Relaxed);
+        } else {
+            let (progress, _) = initial.unwrap();
+            assert_eq!((progress.completed, progress.pending), (4, 0));
+        }
+        assert_eq!(general.peak.load(Ordering::Relaxed), 4);
+        let before_resume = general.calls.load(Ordering::Relaxed);
+        drop(actor);
+        drop(gateway);
+        let (_gateway, owner, actor, targets) = fixture.open();
+        let (progress, _) = stages(&actor, owner, &stop, &live)
+            .resolve(&targets, Some(&route), Some(&decision), 16, 4)
+            .unwrap();
+        assert_eq!((progress.completed, progress.pending), (4, 0));
+        if interrupt {
+            assert!(general.calls.load(Ordering::Relaxed) >= before_resume + 3);
+        } else {
+            assert_eq!(general.calls.load(Ordering::Relaxed), before_resume);
+        }
+        actor
+            .with_writable_reliquary(owner, |rel| {
+                let read = rel.management_read();
+                let entity = |key| match read.mention(key).unwrap().status {
+                    MemoryEntityResolutionStatus::Resolved { entity_id, .. } => entity_id,
+                    ref status => panic!("expected a resolved mention: {status:?}"),
+                };
+                let primary = entity(fixture.keys[1]);
+                assert_ne!(entity(fixture.keys[0]), primary);
+                assert_ne!(entity(fixture.keys[3]), primary);
+                assert_eq!(entity(fixture.keys[2]), primary);
+                fixture
+                    .keys
+                    .iter()
+                    .map(|&key| (entity(key) == primary, read.mention(key).unwrap().revision))
+                    .collect()
+            })
+            .unwrap()
+    }
+    assert_eq!(run(true), run(false));
 }
