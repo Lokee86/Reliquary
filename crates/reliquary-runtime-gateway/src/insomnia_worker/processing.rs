@@ -20,8 +20,8 @@ pub(crate) enum ClaimOutcome {
     Settled,
     Held,
     Deferred,
-    ProviderPaused(Duration),
-    ProviderBlocked,
+    ProviderPaused(Duration, DiagnosticDetail),
+    ProviderBlocked(DiagnosticDetail),
 }
 
 #[derive(Clone)]
@@ -117,12 +117,12 @@ pub(crate) fn process_claim(
         diagnostics::report_deferred(
             operation,
             "processing",
-            &detail.delay(delay),
+            &detail,
             started.elapsed(),
-            None,
+            Some(delay),
         );
         Ok(if detail.pauses_provider() {
-            ClaimOutcome::ProviderPaused(delay)
+            ClaimOutcome::ProviderPaused(delay, detail)
         } else {
             ClaimOutcome::Deferred
         })
@@ -198,7 +198,7 @@ pub(crate) fn process_claim(
             }
             if detail.blocks_provider() {
                 hold(&claim, detail.summary(), None)?;
-                return Ok(ClaimOutcome::ProviderBlocked);
+                return Ok(ClaimOutcome::ProviderBlocked(detail));
             }
             return hold(&claim, detail.summary(), None);
         }

@@ -543,7 +543,20 @@ impl LiveWork {
         self.finish(LiveState::Complete, None);
     }
 
+    pub(crate) fn deferred_with_delay(&self, detail: DiagnosticDetail, delay: Option<Duration>) {
+        self.finish_with_delay(LiveState::Retrying, Some(detail), delay);
+    }
+
     fn finish(&self, state: LiveState, detail: Option<DiagnosticDetail>) {
+        self.finish_with_delay(state, detail, None);
+    }
+
+    fn finish_with_delay(
+        &self,
+        state: LiveState,
+        detail: Option<DiagnosticDetail>,
+        delay: Option<Duration>,
+    ) {
         if let Some((mount, id)) = &self.registration
             && let Some(mount) = mount.upgrade()
         {
@@ -551,6 +564,7 @@ impl LiveWork {
             if let Some(entry) = rows.active.get_mut(id) {
                 entry.transition(state, entry.item.stage);
                 entry.item.diagnostic = detail;
+                entry.retry_at = delay.and_then(|delay| Instant::now().checked_add(delay));
                 let outcome = entry.clone();
                 rows.recent.insert(outcome.item.workflow, outcome);
             }
