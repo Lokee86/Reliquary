@@ -101,7 +101,7 @@ impl<C: GeneralEndpoint, V: GeneralEndpoint> DreamPairEvaluator<C, V> {
             });
             for (memory_index, candidate_index, result) in results {
                 match result {
-                    Err(error) if error.is_backpressure() => return Err(error),
+                    Err(error) if error.is_deferred() => return Err(error),
                     result => evaluated[memory_index][candidate_index] = Some(result),
                 }
             }

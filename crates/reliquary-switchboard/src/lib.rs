@@ -74,6 +74,8 @@ pub enum EmbeddingNormalization {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EmbeddingEndpointError {
+    /// Local inference admission elapsed before any provider attempt.
+    LocalCapacityTimeout,
     InvalidConfiguration(&'static str),
     InvalidResponse(&'static str),
     Failure(String),
@@ -427,6 +429,8 @@ pub fn resolve_decision_endpoint(
 
 #[derive(Debug)]
 pub enum GeneralEndpointError {
+    /// Local inference admission elapsed before any provider attempt.
+    LocalCapacityTimeout,
     InvalidConfiguration(&'static str),
     Failure(String),
     HttpStatus(u16),
@@ -440,6 +444,10 @@ pub enum GeneralEndpointError {
 impl GeneralEndpointError {
     pub fn is_backpressure(&self) -> bool {
         matches!(self, Self::Backpressure { .. })
+    }
+
+    pub fn is_deferred(&self) -> bool {
+        self.is_backpressure() || matches!(self, Self::LocalCapacityTimeout)
     }
 }
 
@@ -636,6 +644,8 @@ pub trait GeneralEndpoint: Send + Sync {
 
 #[derive(Debug)]
 pub enum DecisionEndpointError {
+    /// Local inference admission elapsed before any provider attempt.
+    LocalCapacityTimeout,
     InvalidConfiguration(&'static str),
     Failure(String),
     HttpStatus(u16),
@@ -971,6 +981,7 @@ fn map_general_error(error: GeneralEndpointError) -> DecisionEndpointError {
         GeneralEndpointError::InvalidConfiguration(message) => {
             DecisionEndpointError::InvalidConfiguration(message)
         }
+        GeneralEndpointError::LocalCapacityTimeout => DecisionEndpointError::LocalCapacityTimeout,
         GeneralEndpointError::Failure(message) => DecisionEndpointError::Failure(message),
         GeneralEndpointError::HttpStatus(status) => DecisionEndpointError::HttpStatus(status),
     }

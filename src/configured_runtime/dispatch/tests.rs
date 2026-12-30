@@ -395,3 +395,109 @@ fn entity_decision_and_extraction_share_capacity_without_sharing_a_model_key() {
     assert_eq!(provider.0.load(Ordering::Relaxed), 2);
     assert_eq!(r.inference_status()["usage"]["peak"], 2);
 }
+
+#[test]
+fn entity_capacity_expiry_is_a_local_defer_not_a_provider_attempt() {
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    };
+    struct Blocked {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        calls: AtomicUsize,
+    }
+    impl GeneralEndpoint for Blocked {
+        fn model(&self) -> &str {
+            "script"
+        }
+        fn complete_json(&self, _: &str, _: &str, _: &str, _: &Value) -> Result<Value, Failure> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            self.entered.send(()).unwrap();
+            self.release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            Ok(json!({"builtin":true}))
+        }
+    }
+    struct Fast(AtomicUsize);
+    impl DecisionEndpoint for Fast {
+        fn model(&self) -> &str {
+            "fast"
+        }
+        fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(json!({"fixture":true}))
+        }
+    }
+    let (entered, wait_entered) = mpsc::channel();
+    let (release, wait_release) = mpsc::channel();
+    let provider = Arc::new(Blocked {
+        entered,
+        release: Mutex::new(wait_release),
+        calls: AtomicUsize::new(0),
+    });
+    let identity = HostedInferenceIdentity::new(
+        "host",
+        "script",
+        "host",
+        "embed",
+        2,
+        HostedEmbeddingInputSemantics::Shared,
+        EmbeddingNormalization::L2,
+    )
+    .unwrap();
+    let runtime = ConfiguredRuntime::hosted(provider.clone(), Arc::new(Provider), identity)
+        .unwrap()
+        .with_policy(parse(json!({"format_version":1,
+            "limits":{"inference_in_flight":1,"background_in_flight":1,"wait_timeout_ms":5,
+                "max_requests":2}
+        })))
+        .unwrap();
+    let general = runtime.entity_extraction_endpoint().unwrap();
+    let fast = Arc::new(Fast(AtomicUsize::new(0)));
+    let decision = runtime.decision(fast.clone(), DecisionConsumer::EntityResolution);
+    std::thread::scope(|scope| {
+        let holder = scope.spawn(|| {
+            general.complete_json(
+                "p",
+                "fixture",
+                "insomnia_memory_entity_mentions",
+                &json!({}),
+            )
+        });
+        wait_entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let second = general.complete_json(
+            "p",
+            "fixture",
+            "insomnia_memory_entity_mentions",
+            &json!({}),
+        );
+        let other = decision.evaluate(&json!({}), &json!({}));
+        let rejected = runtime.inference_status();
+        // Release before assertions to guarantee completion even on mismatch.
+        release.send(()).unwrap();
+        assert!(holder.join().unwrap().is_ok());
+        assert!(matches!(second, Err(Failure::LocalCapacityTimeout)));
+        assert!(matches!(
+            other,
+            Err(DecisionEndpointError::LocalCapacityTimeout)
+        ));
+        assert_eq!(rejected["usage"]["requests"], 1);
+        assert_eq!(rejected["usage"]["active"], 1);
+        assert_eq!(rejected["usage"]["rejected"], 2);
+        assert_eq!(provider.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(fast.0.load(Ordering::Relaxed), 0);
+    });
+    assert!(decision.evaluate(&json!({}), &json!({})).is_ok());
+    assert_eq!(fast.0.load(Ordering::Relaxed), 1);
+    assert!(matches!(
+        decision.evaluate(&json!({}), &json!({})),
+        Err(DecisionEndpointError::InvalidConfiguration(
+            "runtime request budget exhausted"
+        ))
+    ));
+}

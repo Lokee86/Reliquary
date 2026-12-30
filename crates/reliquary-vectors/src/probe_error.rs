@@ -103,6 +103,9 @@ impl From<reliquary_switchboard::EmbeddingEndpointError> for EmbeddingEndpointEr
             reliquary_switchboard::EmbeddingEndpointError::InvalidResponse(m) => {
                 Self::InvalidResponse(m)
             }
+            reliquary_switchboard::EmbeddingEndpointError::LocalCapacityTimeout => {
+                Self::Failure("local inference capacity timeout".into())
+            }
             reliquary_switchboard::EmbeddingEndpointError::Failure(m) => Self::Failure(m),
             reliquary_switchboard::EmbeddingEndpointError::HttpStatus(status) => {
                 Self::Failure(format!("embedding provider returned HTTP {status}"))

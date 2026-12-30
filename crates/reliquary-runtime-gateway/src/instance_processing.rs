@@ -973,6 +973,24 @@ mod entity_pool_diagnostics_tests {
     }
 
     #[test]
+    fn entity_pool_defers_local_capacity_without_pausing_provider() {
+        let error = GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::LocalCapacityTimeout,
+        };
+        let diagnostic = processing_diagnostic(&error, None);
+        assert_eq!(
+            diagnostic.code(),
+            DiagnosticCode::LocalInferenceCapacityTimeout
+        );
+        assert!(diagnostic.is_processing_retry());
+        assert!(!diagnostic.pauses_provider());
+        assert!(!diagnostic.blocks_provider());
+        assert!(!crate::diagnostics::retry_provider_call(
+            RuntimeEndpointFailure::LocalCapacityTimeout
+        ));
+    }
+
+    #[test]
     fn entity_pool_preserves_hard_provider_block() {
         let error = GatewayError::EntityInference {
             failure: RuntimeEndpointFailure::HttpStatus(403),

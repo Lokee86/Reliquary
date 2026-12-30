@@ -71,6 +71,35 @@ pub(super) struct Scope {
     owner: Option<[u8; 16]>,
     manual: Option<String>,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum AdmissionFailure {
+    CapacityTimeout,
+    Unavailable(&'static str),
+}
+
+impl AdmissionFailure {
+    fn general(self) -> Failure {
+        match self {
+            Self::CapacityTimeout => Failure::LocalCapacityTimeout,
+            Self::Unavailable(reason) => Failure::InvalidConfiguration(reason),
+        }
+    }
+
+    fn decision(self) -> DecisionEndpointError {
+        match self {
+            Self::CapacityTimeout => DecisionEndpointError::LocalCapacityTimeout,
+            Self::Unavailable(reason) => DecisionEndpointError::InvalidConfiguration(reason),
+        }
+    }
+
+    fn embedding(self) -> EmbeddingEndpointError {
+        match self {
+            Self::CapacityTimeout => EmbeddingEndpointError::LocalCapacityTimeout,
+            Self::Unavailable(reason) => EmbeddingEndpointError::InvalidConfiguration(reason),
+        }
+    }
+}
+
 impl Scope {
     fn current(&self) -> Result<(), &'static str> {
         let state = self
@@ -109,7 +138,11 @@ impl Scope {
             ..self.clone()
         }
     }
-    fn admit<'a>(&'a self, model: &'a str, background: bool) -> Result<Permit<'a>, &'static str> {
+    fn admit<'a>(
+        &'a self,
+        model: &'a str,
+        background: bool,
+    ) -> Result<Permit<'a>, AdmissionFailure> {
         let capacity = &self.authority.capacity;
         let limits = &self.authority.policy.limits;
         let max = limits.inference_in_flight.unwrap_or(usize::MAX);
@@ -120,18 +153,20 @@ impl Scope {
         let mut state = capacity
             .state
             .lock()
-            .map_err(|_| "inference coordinator unavailable")?;
+            .map_err(|_| AdmissionFailure::Unavailable("inference coordinator unavailable"))?;
         loop {
             if state.generation != self.authority.generation {
                 state.rejected += 1;
-                return Err("policy superseded");
+                return Err(AdmissionFailure::Unavailable("policy superseded"));
             }
             if limits
                 .max_requests
                 .is_some_and(|limit| state.requests >= limit)
             {
                 state.rejected += 1;
-                return Err("runtime request budget exhausted");
+                return Err(AdmissionFailure::Unavailable(
+                    "runtime request budget exhausted",
+                ));
             }
             if state.active < max
                 && (!background || state.background < bg)
@@ -151,12 +186,12 @@ impl Scope {
             let wait = deadline.saturating_duration_since(Instant::now());
             if wait.is_zero() {
                 state.rejected += 1;
-                return Err("inference capacity timeout");
+                return Err(AdmissionFailure::CapacityTimeout);
             }
             state = capacity
                 .wake
                 .wait_timeout(state, wait)
-                .map_err(|_| "inference coordinator unavailable")?
+                .map_err(|_| AdmissionFailure::Unavailable("inference coordinator unavailable"))?
                 .0;
         }
     }
@@ -562,7 +597,7 @@ impl Completion {
                 target.model(),
                 !matches!(self.system, "memory_context" | "retrieval"),
             )
-            .map_err(Failure::InvalidConfiguration)?;
+            .map_err(AdmissionFailure::general)?;
         let answer = run(target.as_ref(), prompt, schema)?;
         self.scope
             .current()
@@ -654,7 +689,7 @@ impl GeneralEndpoint for Completion {
         let _permit = self
             .scope
             .admit(self.inner.model(), false)
-            .map_err(Failure::InvalidConfiguration)?;
+            .map_err(AdmissionFailure::general)?;
         let answer = self.inner.complete_text(p, input)?;
         self.scope
             .current()
@@ -776,7 +811,7 @@ impl DecisionEndpoint for Decision {
         let _permit = self
             .scope
             .admit(self.model(), background)
-            .map_err(DecisionEndpointError::InvalidConfiguration)?;
+            .map_err(AdmissionFailure::decision)?;
         let answer = if max == usize::MAX {
             self.inner.evaluate(s, q)
         } else {
@@ -813,7 +848,7 @@ impl Embeddings {
         }
         self.scope
             .admit(self.model().unwrap_or("embedding"), mode == Mode::Document)
-            .map_err(EmbeddingEndpointError::InvalidConfiguration)
+            .map_err(AdmissionFailure::embedding)
     }
 }
 impl EmbeddingEndpoint for Embeddings {

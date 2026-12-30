@@ -107,6 +107,7 @@ pub enum DiagnosticCode {
     InferenceTransport,
     ProviderRejected,
     InferenceBackpressure,
+    LocalInferenceCapacityTimeout,
     InferenceInvalidResponse,
     DeliveryUnconfirmed,
     ProcessingHeld,
@@ -218,6 +219,11 @@ impl DiagnosticCode {
                 "The configured provider rejected the request.",
                 None,
             ),
+            Self::LocalInferenceCapacityTimeout => (
+                "local_inference_capacity_timeout",
+                "The local inference capacity wait expired before a provider request.",
+                Wait,
+            ),
             Self::InferenceBackpressure => (
                 "inference_backpressure",
                 "The configured provider is limiting requests.",
@@ -291,6 +297,7 @@ impl DiagnosticDetail {
     pub fn inference(failure: RuntimeEndpointFailure) -> Self {
         use RuntimeEndpointFailure::*;
         match failure {
+            LocalCapacityTimeout => Self::new(DiagnosticCode::LocalInferenceCapacityTimeout),
             InvalidConfiguration => Self::new(DiagnosticCode::RouteUnconfigured),
             RequestFailed => Self::new(DiagnosticCode::InferenceTransport),
             InvalidResponse => Self::new(DiagnosticCode::InferenceInvalidResponse),
@@ -334,6 +341,7 @@ impl DiagnosticDetail {
             DiagnosticCode::InferenceTransport
             | DiagnosticCode::InferenceInvalidResponse
             | DiagnosticCode::InferenceBackpressure
+            | DiagnosticCode::LocalInferenceCapacityTimeout
             | DiagnosticCode::StaleCut
             | DiagnosticCode::WriterUnavailable
             | DiagnosticCode::ProcessingRetry => true,
