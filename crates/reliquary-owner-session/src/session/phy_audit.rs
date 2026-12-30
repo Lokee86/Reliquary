@@ -14,8 +14,12 @@ fn direct_user_save(owner: [u8; 16], record: &MemoryRecord) -> bool {
         && record.source_ref.as_ref().is_some_and(|source| {
             source.owner_id == super::perception_lifecycle::support::owner_hex(&owner)
                 && source.source_episode_id == [0; 32]
-                && source.source_node_id.strip_prefix("management:")
+                && (source.source_node_id.strip_prefix("management:")
                     == Some(record.mutation_id.as_str())
+                    || source.source_node_id.starts_with(&format!(
+                        "management:{}:migration:mem0:v1:",
+                        record.mutation_id
+                    )))
                 && source
                     .principal_id
                     .as_deref()

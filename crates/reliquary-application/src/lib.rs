@@ -53,6 +53,7 @@ mod history_workflow;
 mod ingest_publication;
 mod maintenance_workflow;
 mod management_workflow;
+pub mod memory_migration;
 mod perception_lifecycle_workflow;
 pub mod perception_workflow;
 pub use management_workflow::inspection;

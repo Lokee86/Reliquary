@@ -158,6 +158,11 @@ Both the REL and PHY writers can commit a direct user-origin Memory under the ow
 
 [Archive vector preparation and publication](../../crates/reliquary-owner-session/src/session/archive_vector_publication.rs) use the same layout. The configured path enumerates the chosen windows and exact passage IDs, then filters existing rows against that set. The writer repeats preparation and checks source version before accepting work. An old definition can remain readable without becoming a row in the new generation.
 
+## Migrated existing Memory provenance
+
+The external Memory adoption workflow writes through the existing direct Memory publication and owner synchronization boundary, without synthesizing an episode or transcript. The owner-local management reference contains the stable mutation identity followed by the explicit versioned Mem0 adoption tag and a bounded JSON source reference. For the private audit view, that exact owner/principal-bound tag identifies an explicitly adopted user-scoped Memory alongside direct user saves; no source episode is fabricated. Existing direct saves keep their prior reference rules. Source credentials and vectors are not imported.
+
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

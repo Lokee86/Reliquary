@@ -46,6 +46,7 @@ REL COMMANDS:
     verify <PATH> [--stdin]
     repair-tail <PATH> [--stdin]
     import <PATH> --source <FILE> --format <chatgpt|normalized> [--start <TIME> --end <TIME>]
+    migrate <PATH> --format mem0 --source <JSON> --mapping <JSON> [--phy <PATH>] [--dry-run|--apply]
     process <PATH> --config <FILE> --until <idle|ready|entity-resolution> [--import <ID>] [--phy <PHY>] [--manual-system NAME] [--live-status]
     work <status|stop> <PATH> [--import <ID>]
     work resume <PATH> [--import <ID>] [--live-status] ...
@@ -215,6 +216,7 @@ fn run(args: Vec<String>, input: impl BufRead) -> Result<Value, ProductError> {
         "repair-tail" => repair_passphrase_tail(&args[2..], input),
         "history" => history(&args[2..]),
         "import" => import_command::run(&args[2..]),
+        "migrate" => migration_command::run(&args[2..]),
         "process" => operational::process(&args[2..]),
         "work" => operational::work(&args[2..]),
         "vectors" | "insomnia" | "dream" | "entity-resolution" | "freshness" => {
@@ -297,6 +299,7 @@ mod interruption;
 mod local_host;
 mod managed_stage;
 mod mcp;
+mod migration_command;
 mod operational;
 #[cfg(test)]
 mod operational_tests;

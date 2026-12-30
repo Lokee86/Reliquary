@@ -138,6 +138,11 @@ Add owner/domain semantics to Application or the relevant semantic package, not 
 
 [Processing](../../crates/reliquary-runtime-gateway/src/instance_processing.rs) assigns unique leases to concurrent Insomnia claims. [Fixed Dream](../../crates/reliquary-runtime-gateway/src/fixed_dream.rs) passes endpoint quotas and bindings through the observed endpoint. Background loops check owner eligibility before admission. Perception retains the installed route pointer for lifecycle fencing while executing on the owner-specific endpoint. See [execution controls](../configured-runtime.md#execution-controls).
 
+## Existing Memory migration admission
+
+The [migration gateway](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs) checks all mounted owner reads before publication and routes the validated Application plan to the corresponding owner-local writer. The public Root gate requires management for the REL and private operation for the selected PHY. A known conflict blocks apply; each durable writer operation rechecks the current owner and immutable source identity. The operation performs no inference or cross-owner file rewrite.
+
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

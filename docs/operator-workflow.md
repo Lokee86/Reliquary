@@ -163,6 +163,40 @@ Expected result is a separate verified file with reported retained history. Exis
 
 Back up CVCFG and upgrade its readers before the first policy apply. Follow the [policy command sequence](reference/cli.md#runtime-policy-commands). Preview each affected owner, check the inherited modes, run synthetic tests and apply the reviewed digest. Restart long-lived hosts or rebind their runtime. Reopen with `config show --effective --owner ID` to confirm. If interrupted Dream work reports an incompatible attempt, preview the last compatible revision and roll back before resuming. Rollback preserves the history and previously accepted data.
 
+## Migrate existing Memories from another platform
+
+Use the separate, local Memory adoption operation rather than importing synthetic conversations. The first adapter supports [Mem0 OSS get_all results](https://docs.mem0.ai/cookbooks/operations/support-inbox) and the equivalent Platform records. Export the results from the source installation yourself using scoped, read-only API calls; the Reliquary migration command makes no source API or inference request. Retain original export files and fetch all pages if appropriate.
+
+| Source | Available external data | Current Reliquary migration coverage |
+| --- | --- | --- |
+| Mem0 | [Stored Memory results](https://docs.mem0.ai/platform/quickstart) include a stable ID, text, user/agent/app/run scope, timestamps, categories and metadata. | Implemented: adopt explicitly mapped result records into REL/PHY, retain text and source provenance; no vector transfer, graph, expiration policy, inferred revisions or source chat reconstruction. |
+| Honcho | [Conclusion APIs](https://honcho.dev/docs/v3/api-reference/endpoint/conclusions/query-conclusions) expose IDs, observer/observed peer, level, creation and source conclusion/message IDs; [messages and sessions](https://honcho.dev/docs/v3/documentation/core-concepts/architecture) have separate scope. | No adapter yet. A future importer needs explicit peer and session visibility mapping and distinction between conclusions and evidence; do not flatten observer relationships or invent unavailable source citations. |
+| Hindsight | [Memory-list, document transfer and bank APIs](https://api.hindsight.vectorize.io/docs) expose bank-scoped units, documents and graph endpoints. | No adapter yet. A future importer needs bank/project mapping, source-document links and exact memory/observation type semantics; don't assume compatible vectors. |
+
+Create destination owners first or choose existing owners explicitly; the command never creates or replaces a destination implicitly. Save the Mem0 response's results array (or its object containing results) as a local JSON file. A mapping is required; its stable namespace identifies one source account/installation across repeated exports and pages, not each export date.
+
+~~~json
+{
+  "source_namespace": "example-mem0-installation",
+  "private_user_id": "example-user",
+  "project_memory_ids": ["project-record-1", "project-record-2"]
+}
+~~~
+
+The operator attests that the source user ID belongs to the chosen private PHY and that every listed non-user-bound Memory may enter the chosen project REL. Mem0 user-bound records can only enter that exact selected PHY, even if also listed in the project allowlist. Unknown users, ambiguous user scope, and private markers lacking an exact user mapping are left unmapped. A non-user-bound record requires positive per-ID project selection; agent/run scope is not automatically deemed shared. Run separate mappings and destinations for independent projects. Keep the namespace constant for the same source and treat movement between owners as a separate governed operation.
+
+~~~sh
+reliquary rel migrate project.rel --format mem0 --source mem0.json --mapping mapping.json --phy personal.phy --dry-run
+reliquary rel migrate project.rel --format mem0 --source mem0.json --mapping mapping.json --phy personal.phy --apply
+~~~
+
+Preview is the default and uses read-only mounts. Review each source ID, destination owner, proposed Memory ID, unsupported records, omitted/unmapped fields, vectors and duplicate/conflict counts before applying. Input is bounded to 32 MiB and 10,000 records per invocation. Split larger exports into pages using the same namespace. Apply revalidates current owner state; a detected source-identity conflict prevents publication. Each successful owner write is durable; if the other owner fails, re-run the same mapping and source to recover without duplicating accepted records. The report's ready/imported/duplicate/duplicate-source/unmapped/unsupported/conflict counters partition the source rows, and includes their source and mapping digests. Unsupported or unmapped records remain in your untouched export.
+
+The source's accepted existing Memory text becomes a direct operator adoption with project or user scope, not a reconstructed user statement. The source creation and update times and original available IDs, categories, metadata and source reference fields are retained in an inspectable owner-local migration reference. Source time stays absent because a Memory creation date is not evidence of an original conversation or event timestamp. Existing owner history is not rewritten; the same stable identity and exact original fields are recognized as a duplicate, and changed content is a conflict. Missing or invalid creation times, non-null expiration dates and out-of-bound provenance/text are reported unsupported. If updated time is absent, the local revision starts at the source creation time without asserting a missing external update. Unknown top-level fields and incompatible or unverified source vectors are reported by field name rather than imported. Source files and output reports may contain sensitive identifiers: keep them with the corresponding owner.
+
+No model, embedding, Archive, Insomnia, Dream, entity, Perception, Ego or Identity operation is automatically executed by migration. Re-embedding and semantic processing are independent explicit operations using the destination's configured profile and policy.
+
+
 ## Related docs
 
 - [CLI reference](reference/cli.md)

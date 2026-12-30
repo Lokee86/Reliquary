@@ -158,6 +158,11 @@ Cargo package edges and supported semantic imports can be checked statically. Th
 
 [Dispatch tests](../../src/configured_runtime/dispatch/tests.rs) check deny-by-mode, independent owner settings, shared permits, verifier field mapping, invalid presets, stale writes and header downgrade. [Dream recovery](../../crates/reliquary-application/src/dream_fixed_pool/tests.rs) checks REL and PHY reopen across a verifier change and holds incompatible results. [Archive tests](../../src/retrieval/tests.rs) verify replacement and reopen with smaller UTF-8 passages.
 
+## External Memory adoption contract
+
+The [Mem0 CLI migration fixture](../../cli/tests/cli.rs) checks that explicit project and private destination records are separately adopted without Archive turns or inference, preview writes no owner bytes, source bytes remain untouched, reopened Memories retain original text and available source references, exact replay reports duplicates, and changed source identity conflicts without another write. A user-bound record cannot be selected into the REL by an explicit shared allowlist.
+
+
 ## Related docs
 
 - [Coverage](documentation-coverage.md)

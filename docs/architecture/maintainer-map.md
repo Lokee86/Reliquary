@@ -75,6 +75,11 @@ Root exposes opaque supported contracts. Gateway authorizes and schedules; Appli
 
 Start at [Root policy](../../src/configuration/policy.rs) for validation, [revisions](../../src/configuration/revisions.rs) for conditional updates, [dispatch](../../src/configured_runtime/dispatch.rs) for owner bindings and [CLI](../../cli/src/config_command/policy.rs) for operator entry points. Follow the [Dream recovery path](application.md#dream-result-compatibility) before changing result identity.
 
+## Existing Memory platform migration
+
+Change the [Application migration workflow](../../crates/reliquary-application/src/memory_migration.rs) for parsing, conservative mapping, duplicate and conflict reporting; the [Gateway entry](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs) for mounted-owner coordination; the [Root adoption API](../../src/memory_migration.rs) for grant admission and the [CLI command](../../cli/src/migration_command.rs) for operator input. Owner-session remains the publication owner. The protecting fixture is mem0_migration_preview_apply_reopen_and_private_routing in [CLI integration tests](../../cli/tests/cli.rs).
+
+
 ## Related docs
 
 - [System ownership](system.md)

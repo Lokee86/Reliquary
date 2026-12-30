@@ -916,3 +916,160 @@ fn option_values_starting_with_dash_and_json_literal_are_preserved() {
     let err: Value = serde_json::from_slice(&bad_reclaim.stderr).unwrap();
     assert_eq!(err["error"]["kind"], "invalid_input");
 }
+
+#[test]
+fn mem0_migration_preview_apply_reopen_and_private_routing() {
+    let temp = Temp::new("mem0-migration");
+    let rel = temp.path("project.rel");
+    let phy = temp.path("personal.phy");
+    let source = temp.path("source.json");
+    let mapping = temp.path("mapping.json");
+    Rel::create(&rel).unwrap();
+    Phylactery::create(&phy).unwrap();
+    let original = serde_json::json!({"results":[
+        {"id":"shared-1","memory":"The workshop has a blue door.",
+         "agent_id":"workshop","user_id":null,"run_id":"session-test",
+         "created_at":"2025-02-01T12:00:00Z","updated_at":"2025-02-02T12:00:00Z",
+         "categories":["project"],"metadata":{"source_message_id":"msg-1"},
+         "embedding":[1.0,2.0]},
+        {"id":"personal-1","memory":"My private favorite is tea.",
+         "user_id":"selected-user","created_at":"2025-02-03T00:00:00Z",
+         "metadata":{"scope":"private"}},
+        {"id":"wrong-user","memory":"Another user's private details.",
+         "user_id":"other-user","created_at":"2025-02-03T00:00:00Z"},
+        {"id":"unknown","memory":"An unmapped record.","created_at":"2025-02-03T00:00:00Z"},
+        {"id":"bad-time","memory":"Cannot infer a timestamp.","user_id":"selected-user"}
+    ]});
+    let source_bytes = serde_json::to_vec(&original).unwrap();
+    fs::write(&source, &source_bytes).unwrap();
+    fs::write(
+        &mapping,
+        serde_json::to_vec(&serde_json::json!({
+            "source_namespace":"fixture-mem0",
+            "private_user_id":"selected-user",
+            "project_memory_ids":["shared-1","personal-1","wrong-user"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let arguments = [
+        "rel",
+        "migrate",
+        rel.to_str().unwrap(),
+        "--format",
+        "mem0",
+        "--source",
+        source.to_str().unwrap(),
+        "--mapping",
+        mapping.to_str().unwrap(),
+        "--phy",
+        phy.to_str().unwrap(),
+    ];
+    let run = |args: &[&str]| {
+        let output = command(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let rel_before = fs::read(&rel).unwrap();
+    let phy_before = fs::read(&phy).unwrap();
+    let preview = run(&arguments);
+    let report = &preview["result"];
+    assert_eq!(report["source_count"], 5);
+    assert_eq!(report["ready"], 2);
+    assert_eq!(report["unmapped"], 2);
+    assert_eq!(report["unsupported"], 1);
+    assert_eq!(report["omitted_vectors"], 1);
+    assert_eq!(report["records"][0]["destination"], "rel");
+    assert_eq!(report["records"][1]["destination"], "phy");
+    assert_eq!(report["records"][2]["status"], "unmapped");
+    assert_eq!(fs::read(&rel).unwrap(), rel_before);
+    assert_eq!(fs::read(&phy).unwrap(), phy_before);
+    assert_eq!(fs::read(&source).unwrap(), source_bytes);
+
+    let mut apply_args = arguments.to_vec();
+    apply_args.push("--apply");
+    let applied = run(&apply_args);
+    assert_eq!(applied["result"]["imported"], 2);
+    assert_eq!(applied["result"]["rel"]["imported"], 1);
+    assert_eq!(applied["result"]["phy"]["imported"], 1);
+    assert_eq!(applied["result"]["ready"], 0);
+    let ids = &applied["result"]["records"];
+    let shared_id = ids[0]["memory_id"].as_str().unwrap();
+    let private_id = ids[1]["memory_id"].as_str().unwrap();
+    // Fresh-process reads confirm the body and provenance reached the intended owner.
+    let shared = run(&["rel", "memory", "get", rel.to_str().unwrap(), shared_id]);
+    assert!(shared.to_string().contains("The workshop has a blue door."));
+    let private = run(&["phy", "memory", "get", phy.to_str().unwrap(), private_id]);
+    assert!(private.to_string().contains("My private favorite is tea."));
+    let rel_list = run(&["rel", "memory", "list", rel.to_str().unwrap()]);
+    let phy_list = run(&["phy", "memory", "list", phy.to_str().unwrap()]);
+    assert_eq!(rel_list["page"]["items"].as_array().unwrap().len(), 1);
+    assert_eq!(phy_list["page"]["items"].as_array().unwrap().len(), 1);
+    assert!(!rel_list.to_string().contains("My private favorite is tea."));
+    assert!(
+        !rel_list
+            .to_string()
+            .contains("Another user's private details.")
+    );
+    let provenance = run(&[
+        "rel",
+        "memory",
+        "provenance",
+        rel.to_str().unwrap(),
+        shared_id,
+    ]);
+    let encoded = provenance.to_string();
+    assert!(encoded.contains("shared-1") && encoded.contains("msg-1"));
+    assert!(encoded.contains("2025-02-01T12:00:00Z") && encoded.contains("2025-02-02T12:00:00Z"));
+    let prov = &provenance["page"]["items"][0]["value"];
+    assert!(prov["source_episode_id"].is_null());
+    assert!(prov["source_turn"].is_null());
+    assert!(prov["source_time_ns"].is_null());
+    let origin: Value = serde_json::from_str(
+        prov["source_node_id"]
+            .as_str()
+            .unwrap()
+            .split_once(":migration:mem0:v1:")
+            .unwrap()
+            .1,
+    )
+    .unwrap();
+    assert_eq!(origin["id"], "shared-1");
+    assert_eq!(origin["namespace"], "fixture-mem0");
+    assert_eq!(origin["metadata"]["source_message_id"], "msg-1");
+    assert!(origin.get("embedding").is_none());
+    assert_eq!(
+        run(&["rel", "archive", "conversations", rel.to_str().unwrap()])["page"]["items"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(fs::read(&source).unwrap(), source_bytes);
+    run(&["rel", "verify", rel.to_str().unwrap()]);
+    run(&["phy", "verify", phy.to_str().unwrap()]);
+    let rel_after = fs::read(&rel).unwrap();
+    let phy_after = fs::read(&phy).unwrap();
+    let retry = run(&apply_args);
+    assert_eq!(retry["result"]["imported"], 0);
+    assert_eq!(retry["result"]["duplicates"], 2);
+    assert_eq!(fs::read(&rel).unwrap(), rel_after);
+    assert_eq!(fs::read(&phy).unwrap(), phy_after);
+
+    // Existing source identity with changed content is a conflict, not a rewrite.
+    let mut changed = original;
+    changed["results"][0]["memory"] = serde_json::json!("A changed fact.");
+    fs::write(&source, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let failed = command(&apply_args);
+    assert!(!failed.status.success());
+    let report: Value = serde_json::from_slice(&failed.stdout).unwrap();
+    assert_eq!(report["result"]["conflicts"], 1);
+    assert_eq!(report["result"]["imported"], 0);
+    assert_eq!(fs::read(&rel).unwrap(), rel_after);
+    assert_eq!(fs::read(&phy).unwrap(), phy_after);
+}

@@ -99,6 +99,11 @@ A standalone user-origin Memory uses the selected REL or PHY cut and the princip
 
 [Fixed-pool preparation](../../crates/reliquary-application/src/dream_fixed_pool.rs) applies source and nomination limits when creating a capture. Optional digests in [evaluation evidence](../../crates/reliquary-application/src/dream_fixed_pool/evaluation.rs) distinguish changes to classifier and verifier semantics. A pending verifier may change independently. A different classifier or an already attempted incompatible verification returns `IncompleteFrontier`. The existing owner record carries opaque evidence. Default bindings omit the new fields.
 
+## Memory-platform migration
+
+The [Mem0 adoption workflow](../../crates/reliquary-application/src/memory_migration.rs) validates bounded result JSON and the operator mapping before any owner write. It separates source rows by exact authorized user mapping (PHY) or explicit non-user-bound project IDs (REL), never routes unmatched private data to the REL, rejects conflicting repetitions, and compares deterministic source identity and immutable first-revision payload/provenance on retry. An explicit apply invokes the existing direct Memory writer only for a new record; preserved source metadata is tagged as external adoption, not a fictitious accepted episode. No provider or Archive import stage is invoked. The two owner commits are independent and exact source replay reconciles interrupted application.
+
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)
