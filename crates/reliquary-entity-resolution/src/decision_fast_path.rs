@@ -1,5 +1,5 @@
 use crate::{EntityCandidate, EntityResolutionReason, ResolutionDecision, ResolutionOutcome};
-use reliquary_switchboard::DecisionEndpoint;
+use reliquary_switchboard::{DecisionEndpoint, DecisionEndpointError};
 use serde_json::{Map, Value, json};
 
 /// A nonterminal or invalid answer leaves the general evaluator authoritative.
@@ -7,9 +7,9 @@ pub(crate) fn try_fast_path(
     endpoint: &dyn DecisionEndpoint,
     state: &Value,
     candidates: &[EntityCandidate],
-) -> Option<ResolutionOutcome> {
+) -> Result<Option<ResolutionOutcome>, DecisionEndpointError> {
     if candidates.is_empty() {
-        return None;
+        return Ok(None);
     }
     let mut criteria = Map::new();
     for (index, _) in candidates.iter().enumerate() {
@@ -33,7 +33,15 @@ pub(crate) fn try_fast_path(
         Value::String("The mention is not a durable Entity.".into()),
     );
     let questions = json!({"resolution":{"type":"choice","instructions":"Resolve only the supplied mention; surface similarity alone does not prove identity.","criteria":criteria}});
-    let response = endpoint.evaluate(state, &questions).ok()?;
+    let response = match endpoint.evaluate(state, &questions) {
+        Ok(response) => response,
+        Err(DecisionEndpointError::InvalidResponse(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(parse_answer(&response, candidates))
+}
+
+fn parse_answer(response: &Value, candidates: &[EntityCandidate]) -> Option<ResolutionOutcome> {
     let answer = response.get("answers")?.get("resolution")?;
     if answer.get("type")?.as_str()? != "choice" {
         return None;

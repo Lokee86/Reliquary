@@ -3,7 +3,9 @@ use crate::{
     ResolutionDecision, ResolutionJudgment, ResolutionOutcome, TextField, evaluate_judgment,
 };
 use reliquary_memory_core::MemoryBody;
-use reliquary_switchboard::{DecisionEndpoint, GeneralEndpoint, GeneralEndpointError};
+use reliquary_switchboard::{
+    DecisionEndpoint, DecisionEndpointError, GeneralEndpoint, GeneralEndpointError,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -81,6 +83,7 @@ pub enum AdmissionDecision {
 #[derive(Debug)]
 pub enum EntityResolverError {
     Endpoint(GeneralEndpointError),
+    DecisionEndpoint(DecisionEndpointError),
     InvalidOutput(String),
 }
 impl From<GeneralEndpointError> for EntityResolverError {
@@ -92,6 +95,7 @@ impl std::fmt::Display for EntityResolverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Endpoint(e) => write!(f, "{e}"),
+            Self::DecisionEndpoint(_) => f.write_str("Entity Decision inference provider failed"),
             Self::InvalidOutput(m) => write!(f, "invalid Entity model output: {m}"),
         }
     }
@@ -157,6 +161,7 @@ impl<E: GeneralEndpoint> EntityModelEvaluator<E> {
             }
             if let Some(outcome) =
                 crate::decision_fast_path::try_fast_path(decision.as_ref(), &payload, candidates)
+                    .map_err(EntityResolverError::DecisionEndpoint)?
             {
                 return Ok(outcome);
             }
