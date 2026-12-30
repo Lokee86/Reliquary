@@ -814,3 +814,27 @@ fn redaction_rejects_oversized_original_embedding_before_admission() {
     assert!(target.seen.lock().unwrap().is_empty());
     assert_eq!(r.inference_status()["usage"]["requests"], 0);
 }
+
+#[test]
+fn ego_rejection_digest_changes_with_byte_limit_without_changing_accepted_contract() {
+    let bind = |limit| {
+        runtime(parse(json!({
+            "format_version":1,
+            "owners":{(OWNER):{"operations":{"ego.rel_verify":{"max_output_bytes":limit}}}}
+        })))
+        .worker_endpoint("ego")
+        .unwrap()
+        .for_owner([1; 16])
+        .unwrap()
+    };
+    let first = bind(4096);
+    let corrected = bind(8192);
+    assert_eq!(
+        first.contract_digest("ego.rel_verify"),
+        corrected.contract_digest("ego.rel_verify")
+    );
+    assert_ne!(
+        first.rejection_digest("ego.rel_verify"),
+        corrected.rejection_digest("ego.rel_verify")
+    );
+}

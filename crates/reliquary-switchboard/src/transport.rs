@@ -722,6 +722,26 @@ impl ConfiguredGeneralEndpoint {
 }
 
 impl GeneralEndpoint for ConfiguredGeneralEndpoint {
+    fn rejection_digest(&self, _operation: &str) -> Option<[u8; 32]> {
+        // This is opaque checkpoint identity, never diagnostics. No secrets.
+        let bytes = serde_json::to_vec(&(
+            self.url.as_str(),
+            self.model.as_str(),
+            format!("{:?}", self.provider),
+            self.reasoning_effort,
+            self.completion_limited,
+            self.options.temperature,
+            self.options.timeout_ms,
+            self.options.max_output_tokens,
+        ))
+        .ok()?;
+        Some(
+            ring::digest::digest(&ring::digest::SHA256, &bytes)
+                .as_ref()
+                .try_into()
+                .ok()?,
+        )
+    }
     fn recipient_host(&self) -> Option<&str> {
         self.url.host_str()
     }

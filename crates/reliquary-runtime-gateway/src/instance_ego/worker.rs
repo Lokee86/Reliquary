@@ -596,6 +596,10 @@ impl GeneralEndpoint for EgoGeneral<'_> {
     fn contract_digest(&self, operation: &str) -> Option<[u8; 32]> {
         self.endpoint.contract_digest(operation)
     }
+    fn rejection_digest(&self, operation: &str) -> Option<[u8; 32]> {
+        self.endpoint.rejection_digest(operation)
+    }
+
     fn operation_model(&self, operation: &str) -> &str {
         self.endpoint.operation_model(operation)
     }

@@ -748,6 +748,21 @@ impl GeneralEndpoint for Completion {
     fn contract_digest(&self, op: &str) -> Option<[u8; 32]> {
         self.scope.binding().hashes.get(op).copied()
     }
+    fn rejection_digest(&self, op: &str) -> Option<[u8; 32]> {
+        let binding = self.scope.binding();
+        let target = binding.routes.get(op).unwrap_or(&self.inner);
+        // Operational bounds affect rejected responses, not accepted answers.
+        let bytes = serde_json::to_vec(&(
+            op,
+            target.model(),
+            target.rejection_digest(op),
+            binding.effective.operations.get(op),
+            binding.hashes.get(op),
+        ))
+        .ok()?;
+        Some(*blake3::hash(&bytes).as_bytes())
+    }
+
     fn for_owner(&self, id: [u8; 16]) -> Option<Route> {
         Some(Arc::new(Self {
             inner: self.inner.clone(),

@@ -564,6 +564,11 @@ pub trait GeneralEndpoint: Send + Sync {
     fn contract_digest(&self, _operation: &str) -> Option<[u8; 32]> {
         None
     }
+    /// Identity for rejection budgets only; unlike accepted contract identity,
+    /// includes limits and concrete endpoint identity when known by the adapter.
+    fn rejection_digest(&self, operation: &str) -> Option<[u8; 32]> {
+        self.contract_digest(operation)
+    }
     fn operation_model(&self, _operation: &str) -> &str {
         self.model()
     }

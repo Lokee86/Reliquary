@@ -175,3 +175,5 @@ Cargo package edges and supported semantic imports can be checked statically. Th
 ### Outbound inference privacy contracts
 
 Enabled system/recipient policy applies before configured General, Decision, embedding and local tool-result transmission. The original exact evidence is locally authoritative, and redaction does not rewrite durable source data. A distinct vector input policy requires a distinct compatible profile. Provider rejection remains a terminal/held provider result, not an automatic routing or policy change. See the synthetic redaction tests in Root's configured runtime and Archive redaction tests.
+
+REL Ego verification holds use a dedicated effective dispatch digest containing the selected endpoint identity and response limits, so corrected verification configuration gets a fresh bounded budget without invalidating accepted receipts. No endpoint credentials or request/response content are recorded.
