@@ -81,6 +81,7 @@ pub(super) struct EgoWorker {
     started: Instant,
     status: BTreeMap<OwnerId, LiveWork>,
     reported_phy_hold: Mutex<Option<[u8; 32]>>,
+    refresh_phy_below_cadence: bool,
     admission: Weak<EgoWorker>,
 }
 
@@ -105,10 +106,34 @@ impl Gateway {
         &self,
         instance: Arc<Instance>,
         phy: OwnerId,
+        rels: Vec<OwnerId>,
+        profile_dir: &Path,
+        routes: EgoRoutes,
+        perception: Option<&PerceptionLifecycle>,
+    ) -> Result<EgoWorkerHandle, GatewayError> {
+        self.start_ego_worker_with_phy_refresh(
+            instance,
+            phy,
+            rels,
+            profile_dir,
+            routes,
+            perception,
+            false,
+        )
+    }
+
+    /// Explicitly drain a PHY refresh below the routine five-change cadence.
+    /// Ordinary managed workers retain the existing cadence.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_ego_worker_with_phy_refresh(
+        &self,
+        instance: Arc<Instance>,
+        phy: OwnerId,
         mut rels: Vec<OwnerId>,
         profile_dir: &Path,
         routes: EgoRoutes,
         perception: Option<&PerceptionLifecycle>,
+        refresh_phy_below_cadence: bool,
     ) -> Result<EgoWorkerHandle, GatewayError> {
         if !Arc::ptr_eq(&self.owners, &instance.owners) || !profile_dir.is_dir() {
             return Err(GatewayError::HostAdapter(
@@ -155,6 +180,7 @@ impl Gateway {
                 started: Instant::now(),
                 status,
                 reported_phy_hold: Mutex::new(None),
+                refresh_phy_below_cadence,
                 admission: admission.clone(),
             }
         });
