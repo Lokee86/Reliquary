@@ -11,6 +11,13 @@ pub enum DreamEvaluationError {
     Verification(DreamVerificationError),
 }
 impl DreamEvaluationError {
+    pub fn is_deferred(&self) -> bool {
+        match self {
+            Self::Classification(e) => e.is_deferred(),
+            Self::Verification(e) => e.is_deferred(),
+        }
+    }
+
     pub fn is_backpressure(&self) -> bool {
         match self {
             Self::Classification(e) => e.is_backpressure(),
@@ -100,7 +107,7 @@ impl<C: GeneralEndpoint, V: GeneralEndpoint> DreamPairEvaluator<C, V> {
         for attempt in 0..=DREAM_INFERENCE_RETRY_LIMIT {
             match self.evaluate_pair(verification_policy, source, candidate) {
                 Ok(result) => return Ok(result),
-                Err(error) if error.is_backpressure() => return Err(error),
+                Err(error) if error.is_deferred() => return Err(error),
                 Err(error) if attempt == DREAM_INFERENCE_RETRY_LIMIT => return Err(error),
                 Err(_) => continue,
             }

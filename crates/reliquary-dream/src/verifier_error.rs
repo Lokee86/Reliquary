@@ -23,6 +23,10 @@ impl fmt::Display for DreamVerificationError {
 impl std::error::Error for DreamVerificationError {}
 
 impl DreamVerificationError {
+    pub fn is_deferred(&self) -> bool {
+        matches!(self, Self::Endpoint(error) if error.is_deferred())
+    }
+
     pub fn is_backpressure(&self) -> bool {
         matches!(self, Self::Endpoint(error) if error.is_backpressure())
     }

@@ -13,7 +13,7 @@ mod decision_fast_path;
 mod extraction;
 pub use extraction::{
     EntityExtractionError, EntityExtractionInput, MAX_ENTITY_EXTRACTION_BATCH,
-    extract_memory_mentions,
+    extract_memory_mentions, extract_memory_mentions_partial,
 };
 mod identity_discovery;
 mod identity_pair;

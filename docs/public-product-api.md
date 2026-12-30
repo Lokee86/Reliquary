@@ -339,6 +339,8 @@ Use [RuntimePolicy](../src/configuration/policy.rs) with `RuntimePolicy::parse`,
 
 `configured_runtime()` binds the saved policy. Hosted callers can use `ConfiguredRuntime::with_policy` after installing their endpoints, then clone the result across owners. Use `with_host_policy` on an unbound runtime to enforce trusted `HostRestrictions`. Disabled systems and numerical ceilings survive owner overrides and policy replacement. Inspect `effective_policy` on the bound runtime for the resulting values. `inference_status` reports admissions and peak usage for a bound policy. A host can take a `for_manual_run` view for an authorized operation and discard it immediately afterwards. The view retains the original counters. `replace_policy` validates a replacement before invalidating previous dispatchers. Existing calls retain their permits until return and a response crossing the change is rejected. Do not install a manual view as an unattended runtime. See [settings and limitations](configured-runtime.md#execution-controls).
 
+Entity processing policy bounds independent Extraction batches and individual Resolution mention evaluations to 1–16 workers, with separate Decision and General admission limits under the shared ceilings. The default remains one worker. A local capacity-wait timeout is distinguished from provider rejection or backpressure; completed owner writes are not silently replayed.
+
 ## Related docs
 
 - [Operator workflow](operator-workflow.md)
