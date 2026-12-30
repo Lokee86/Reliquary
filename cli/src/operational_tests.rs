@@ -1035,38 +1035,72 @@ fn live_stage_status_and_run_use_the_root_coordinator() {
 }
 
 #[test]
+fn existing_legacy_model_routes_are_advised_but_not_rewritten() {
+    let cli = Cli::new(1);
+    let path = "legacy.cfg";
+    cli.add_key(path);
+    cli.set_route(
+        path,
+        "general",
+        "gpt-5.6-sol",
+        "",
+        &["--provider", "openai-codex", "--reasoning", "low"],
+    );
+    cli.json(&[
+        "config",
+        "model",
+        "clear-entity-resolution-decision",
+        "--config",
+        path,
+    ]);
+    let bytes = fs::read(cli.root.join(path)).unwrap();
+    let show = cli.json(&["config", "show", "--config", path]);
+    assert_eq!(show["routes"]["models.general"]["model"], "gpt-5.6-sol");
+    assert!(show["routes"]["models.entity_resolution_decision"].is_null());
+    assert_eq!(
+        show["model_advisories"],
+        json!([{
+            "route":"models.general", "model":"gpt-5.6-sol", "suggested_model":"gpt-6.2-sol",
+            "reason":"legacy_default", "update_command":"config model set-general"
+        }])
+    );
+    assert_eq!(fs::read(cli.root.join(path)).unwrap(), bytes);
+}
+
+#[test]
 fn config_commands_default_to_binary_config_and_reject_invalid_mutations() {
     let cli = Cli::new(1);
     let path = "reliquary.cfg";
     let config_path = cli.root.join(path);
     let key_path = cli.root.join("reliquary.master-key.json");
     let defaults = cli.json(&["config", "show"]);
+    assert_eq!(defaults["routes"]["models.general"]["model"], "gpt-6-luna");
     assert_eq!(
-        defaults["routes"]["models.general"]["model"],
-        "gpt-5.6-luna"
+        defaults["routes"]["models.insomnia"]["model"],
+        "gpt-6.2-sol"
     );
-    assert_eq!(defaults["routes"]["models.insomnia"]["model"], "gpt-6-sol");
     assert_eq!(
         defaults["routes"]["models.insomnia_metadata"]["model"],
         "gpt-6-luna"
     );
     assert_eq!(
         defaults["routes"]["models.entity_extraction"]["model"],
-        "gpt-5.6-sol"
+        "gpt-6.2-sol"
     );
     assert_eq!(
         defaults["routes"]["models.entity_resolution"]["model"],
-        "gpt-5.6-sol"
+        "gpt-6.2-sol"
     );
-    assert_eq!(defaults["routes"]["models.dream"]["model"], "gpt-5.6-luna");
+    assert_eq!(defaults["routes"]["models.dream"]["model"], "gpt-6-luna");
     assert_eq!(
         defaults["routes"]["models.entity_resolution_decision"]["model"],
-        "typesafe/jev-1.13"
+        "typesafe/jev-1.16"
     );
     assert_eq!(
         defaults["routes"]["models.embedding"]["model"],
         "qwen/qwen3-embedding-8b"
     );
+    assert_eq!(defaults["model_advisories"], json!([]));
     assert!(defaults["routes"]["models.general_decision"].is_null());
     assert!(defaults["routes"]["models.memory_retrieval_decision"].is_null());
     assert_eq!(defaults["credentials"], json!([]));
