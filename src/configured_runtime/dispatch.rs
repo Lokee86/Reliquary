@@ -701,6 +701,13 @@ impl DecisionEndpoint for Decision {
         q: &Value,
         max: usize,
     ) -> Result<Value, DecisionEndpointError> {
+        if self.consumer == DecisionConsumer::EntityResolution
+            && !self.scope.allowed("entity_resolution")
+        {
+            return Err(DecisionEndpointError::InvalidConfiguration(
+                "processing disabled",
+            ));
+        }
         let settings = self.scope.settings().operations.get(self.operation());
         let max = max.min(
             settings

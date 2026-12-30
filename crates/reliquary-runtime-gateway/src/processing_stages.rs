@@ -35,6 +35,7 @@ pub(crate) struct ImportProcessingRoutes {
     pub dream: Option<Arc<dyn GeneralEndpoint>>,
     pub entity_extraction: Option<Arc<dyn GeneralEndpoint>>,
     pub entity: Option<Arc<dyn GeneralEndpoint>>,
+    pub entity_options: crate::EntityProcessingOptions,
     pub embedding: Option<Arc<dyn EmbeddingEndpoint>>,
     pub dream_policy: [u8; 32],
     pub archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
@@ -162,8 +163,12 @@ pub(crate) fn run_import_stages(
         if stopped() {
             return Ok(ProcessingState::Stopped);
         }
-        let extraction =
-            entities.extract(&targets, routes.entity_extraction.as_ref(), usize::MAX)?;
+        let extraction = entities.extract(
+            &targets,
+            routes.entity_extraction.as_ref(),
+            usize::MAX,
+            routes.entity_options.extraction_workers,
+        )?;
         report(
             ImportStage::EntityExtraction,
             extraction.state,
@@ -213,7 +218,13 @@ pub(crate) fn run_import_stages(
             targets[0].1.len() + routed.len(),
         );
         let resolution = entities
-            .resolve(&targets, routes.entity.as_ref(), usize::MAX)?
+            .resolve(
+                &targets,
+                routes.entity.as_ref(),
+                routes.entity_options.decision.as_ref(),
+                usize::MAX,
+                routes.entity_options.resolution_workers,
+            )?
             .0;
         report(ImportStage::Entity, resolution.state, resolution.completed);
         return Ok(if stopped() {
@@ -237,6 +248,7 @@ pub(crate) fn run_import_stages(
                         &targets,
                         routes.entity_extraction.as_ref(),
                         usize::MAX,
+                        routes.entity_options.extraction_workers,
                     )?;
                     return Ok(entity_stage_outcome(
                         progress.state,
@@ -245,8 +257,13 @@ pub(crate) fn run_import_stages(
                     ));
                 }
                 ImportStage::Entity => {
-                    let (progress, mentions) =
-                        entities.resolve(&targets, routes.entity.as_ref(), usize::MAX)?;
+                    let (progress, mentions) = entities.resolve(
+                        &targets,
+                        routes.entity.as_ref(),
+                        routes.entity_options.decision.as_ref(),
+                        usize::MAX,
+                        routes.entity_options.resolution_workers,
+                    )?;
                     plan.entity_mentions = mentions;
                     return Ok(entity_stage_outcome(
                         progress.state,

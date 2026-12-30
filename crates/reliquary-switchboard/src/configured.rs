@@ -681,6 +681,14 @@ impl ConfiguredRoutes {
         .clone()
     }
 
+    /// Return an explicitly configured Entity Decision route, not its implicit
+    /// general completion adapter. The normal Entity evaluator owns fallback.
+    pub fn entity_fast_decision_endpoint(&self) -> Option<Arc<dyn DecisionEndpoint>> {
+        matches!(self.entity.source, Some(ENTITY_DECISION | SHARED))
+            .then(|| self.entity.endpoint.clone())
+            .flatten()
+    }
+
     pub fn embedding_endpoint(&self) -> Option<Arc<dyn EmbeddingEndpoint>> {
         self.embedding.clone()
     }

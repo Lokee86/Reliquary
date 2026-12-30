@@ -152,6 +152,7 @@ fn hosted_routes_bind_shared_general_decisions_and_validate_identity() {
     assert_eq!(routes.insomnia_endpoint().unwrap().model(), "general-model");
     assert_eq!(routes.dream_endpoint().unwrap().model(), "general-model");
     assert_eq!(routes.entity_endpoint().unwrap().model(), "general-model");
+    assert!(routes.entity_fast_decision_endpoint().is_none());
     assert_eq!(routes.embedding_endpoint().unwrap().dimensions(), 3);
     for consumer in [
         DecisionConsumer::Chronos,
@@ -802,6 +803,10 @@ fn hosted_switchboard_resolves_each_slot_and_uses_shared_decision_precedence() {
     );
     assert_eq!(routes.dream_endpoint().unwrap().model(), "dream-model");
     assert_eq!(routes.entity_endpoint().unwrap().model(), "entity-model");
+    assert_eq!(
+        routes.entity_fast_decision_endpoint().unwrap().model(),
+        "entity-decision"
+    );
     assert_eq!(
         routes.embedding_endpoint().unwrap().model(),
         Some("embedding-model")

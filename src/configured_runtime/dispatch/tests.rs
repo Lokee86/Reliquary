@@ -315,3 +315,83 @@ fn preview_apply_retry_reopen_stale_writer_and_rollback() {
     std::fs::write(&path, downgraded).unwrap();
     assert!(ReliquaryConfig::inspect(path).is_err());
 }
+
+#[test]
+fn entity_stage_worker_counts_are_scoped_and_bounded() {
+    let base = runtime(RuntimePolicy::default());
+    assert_eq!(base.entity_stage_workers("entity_extraction"), 1);
+    assert_eq!(base.entity_stage_workers("entity_resolution"), 1);
+    assert!(base.entity_fast_decision_endpoint().is_none());
+    let r = runtime(parse(json!({
+        "format_version":1,
+        "systems":{"entity_extraction":{"workers":16},"entity_resolution":{"workers":12}},
+        "owners":{(OWNER):{"systems":{"entity_extraction":{"workers":4},
+            "entity_resolution":{"mode":"off","workers":2}}}}
+    })));
+    let owner: OwnerId = OWNER.parse().unwrap();
+    let scoped = r.scoped(owner);
+    assert_eq!(
+        r.entity_extraction_endpoint().unwrap().parallelism(),
+        Some(16)
+    );
+    assert_eq!(r.entity_stage_workers("entity_resolution"), 12);
+    assert_eq!(
+        scoped.entity_extraction_endpoint().unwrap().parallelism(),
+        Some(4)
+    );
+    assert_eq!(scoped.entity_stage_workers("entity_resolution"), 2);
+    assert!(scoped.entity_endpoint().is_none());
+    assert_eq!(
+        r.effective_policy(Some(owner)).unwrap()["systems"]["entity_resolution"]["workers_origin"],
+        "owner"
+    );
+    for (system, workers) in [
+        ("entity_extraction", 0),
+        ("entity_resolution", 17),
+        ("dream", 9),
+    ] {
+        let text = json!({"format_version":1,"systems":{(system):{"workers":workers}}});
+        assert!(RuntimePolicy::parse(&serde_json::to_vec(&text).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn entity_decision_and_extraction_share_capacity_without_sharing_a_model_key() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Fast(AtomicUsize);
+    impl DecisionEndpoint for Fast {
+        fn model(&self) -> &str {
+            "fast"
+        }
+        fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(json!({"fixture":true}))
+        }
+    }
+    let r = runtime(parse(json!({"format_version":1,
+        "limits":{"inference_in_flight":2,"background_in_flight":2,"models":{"fast":1,"script":1},"wait_timeout_ms":2},
+        "systems":{"entity_resolution":{"mode":"manual"}},
+        "owners":{(OWNER):{"systems":{"entity_resolution":{"mode":"off"}}}}
+    })));
+    let provider = Arc::new(Fast(AtomicUsize::new(0)));
+    let disabled = r.decision(provider.clone(), DecisionConsumer::EntityResolution);
+    assert!(disabled.evaluate(&json!({}), &json!({})).is_err());
+    let r = r.for_manual_run("entity_resolution").unwrap();
+    let decision = r.decision(provider.clone(), DecisionConsumer::EntityResolution);
+    let off = decision
+        .for_owner(OWNER.parse::<OwnerId>().unwrap().as_bytes())
+        .unwrap();
+    assert!(off.evaluate(&json!({}), &json!({})).is_err());
+    let scope = r.scope.as_ref().unwrap();
+    let extraction = scope.admit("script", true).unwrap();
+    assert!(decision.evaluate(&json!({}), &json!({})).is_ok());
+    let fast = scope.admit("fast", true).unwrap();
+    assert!(decision.evaluate(&json!({}), &json!({})).is_err());
+    assert!(scope.admit("other", true).is_err());
+    drop(extraction);
+    assert!(decision.evaluate(&json!({}), &json!({})).is_err());
+    drop(fast);
+    assert!(decision.evaluate(&json!({}), &json!({})).is_ok());
+    assert_eq!(provider.0.load(Ordering::Relaxed), 2);
+    assert_eq!(r.inference_status()["usage"]["peak"], 2);
+}

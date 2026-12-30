@@ -528,7 +528,7 @@ mod live_processing;
 mod processing_stages;
 mod processing_vectors;
 pub use instance_processing::{
-    InsomniaRunOptions, ProcessingJob, ProcessingReport, ProcessingState,
+    EntityProcessingOptions, InsomniaRunOptions, ProcessingJob, ProcessingReport, ProcessingState,
 };
 pub use processing_vectors::VectorCoverage;
 mod instance_project_correlation;
