@@ -34,6 +34,7 @@ pub(super) struct MissingClauseFields {
     pub source_node_id: String,
     pub clause_index: usize,
     source_timestamp_ns: i64,
+    classified_disposition: bool,
     pub fields: Vec<&'static str>,
 }
 
@@ -207,6 +208,7 @@ pub(super) fn missing_clause_fields(
                     source_node_id: turn.node_id.clone(),
                     clause_index,
                     source_timestamp_ns: turn.timestamp_ns,
+                    classified_disposition: matches!(disposition, Some("retain" | "superseded")),
                     fields,
                 });
             }
@@ -227,10 +229,17 @@ pub(super) fn clause_field_schema(
         required.push(Value::String(key.clone()));
         let mut properties = Map::new();
         for field in &target.fields {
-            properties.insert(
-                (*field).into(),
-                field_schema(turns, evidence, target.source_timestamp_ns, field),
-            );
+            let mut schema = field_schema(turns, evidence, target.source_timestamp_ns, field);
+            // A fixed retain/superseded disposition cannot use omitted-clause
+            // sentinel values. The repair contract must agree with validation.
+            if target.classified_disposition {
+                if let Some(values) = schema.get_mut("enum").and_then(Value::as_array_mut) {
+                    if matches!(*field, "authority_kind" | "category" | "type" | "lifecycle") {
+                        values.retain(|value| value.as_str() != Some("none"));
+                    }
+                }
+            }
+            properties.insert((*field).into(), schema);
         }
         repair_properties.insert(key, json!({"type":"object","additionalProperties":false,"properties":properties,"required":target.fields}));
     }
