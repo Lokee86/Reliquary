@@ -934,13 +934,23 @@ fn processing_retains_provider_stop_after_parallel_success() {
                             }
                             1 => GeneralEndpointError::HttpStatus(403),
                             2 => GeneralEndpointError::HttpStatus(429),
-                            _ => GeneralEndpointError::Backpressure {
+                            3 => GeneralEndpointError::Backpressure {
                                 message: "synthetic provider hint".into(),
                                 retry_after: Some(Duration::from_millis(100)),
+                            },
+                            _ => GeneralEndpointError::Backpressure {
+                                message: "synthetic shorter pause".into(),
+                                retry_after: Some(Duration::from_secs(5)),
                             },
                         });
                     }
                 } else if progress.retrying > 0 || progress.held > 0 {
+                    if self.failure == 4 {
+                        return Err(GeneralEndpointError::Backpressure {
+                            message: "synthetic longer pause".into(),
+                            retry_after: Some(Duration::from_secs(60)),
+                        });
+                    }
                     // Return success only after the other claim recorded the pause/block.
                     break;
                 }
@@ -959,7 +969,7 @@ fn processing_retains_provider_stop_after_parallel_success() {
         }
     }
 
-    for failure in 0..4 {
+    for failure in 0..5 {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join(".test-tmp")
             .join(uuid::Uuid::new_v4().to_string());
@@ -1055,7 +1065,31 @@ fn processing_retains_provider_stop_after_parallel_success() {
             .join()
             .unwrap();
 
-        assert_eq!((report.insomnia.complete, report.insomnia.pending), (1, 1));
+        assert_eq!(
+            (report.insomnia.complete, report.insomnia.pending),
+            (usize::from(failure != 4), 1)
+        );
+        if failure == 4 {
+            assert_eq!(report.state, ProcessingState::Deferred);
+            assert_eq!(report.insomnia.retrying, 2);
+            assert!(
+                report
+                    .insomnia
+                    .next_retry_ms
+                    .is_some_and(|delay| delay <= 5000)
+            );
+            assert!(
+                report
+                    .provider_retry_ms
+                    .is_some_and(|delay| delay > 50_000 && delay <= 60_000)
+            );
+            let diagnostic = serde_json::to_value(report.retry.unwrap()).unwrap();
+            assert_eq!(diagnostic["retry_after_ms"], 60_000);
+            drop(actor);
+            drop(gateway);
+            std::fs::remove_file(path).unwrap();
+            continue;
+        }
         if failure == 1 {
             assert_eq!(report.state, ProcessingState::Held);
             assert_eq!(report.insomnia.held, 1);

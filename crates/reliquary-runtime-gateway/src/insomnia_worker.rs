@@ -265,8 +265,9 @@ fn worker_loop(
                 None,
                 None,
             );
-            if let Ok(processing::ClaimOutcome::ProviderPaused(delay, _)) = result {
-                wait(&control, delay);
+            if let Ok(processing::ClaimOutcome::ProviderPaused(deadline_ns, _)) = result {
+                let remaining = deadline_ns.saturating_sub(now_ns()).max(0) as u64;
+                wait(&control, Duration::from_nanos(remaining));
             } else if let Ok(processing::ClaimOutcome::ProviderBlocked(_)) = result {
                 control.signal_stop();
             } else if result.is_err() {
