@@ -196,7 +196,11 @@ pub(super) fn missing_clause_fields(
                 }
                 // Repair the incompatible pair together; never guess whether the
                 // model chose the wrong class or attached the wrong source.
-                if authority_pair_requires_repair(clause, provisional_adoption) {
+                if authority_pair_requires_repair(clause, provisional_adoption)
+                    || (disposition == Some("retain")
+                        && (fields.contains(&"authority_kind")
+                            || fields.contains(&"authority_source_node_id")))
+                {
                     fields.push("authority_kind");
                     fields.push("authority_source_node_id");
                 }
