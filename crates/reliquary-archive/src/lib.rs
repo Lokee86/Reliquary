@@ -6,7 +6,9 @@
 mod archive;
 mod codec;
 mod embedding_redaction;
-pub use embedding_redaction::redact_embedding_text;
+pub use embedding_redaction::{
+    redact_embedding_text, redact_embedding_text_with_policy, sensitive_spans,
+};
 mod echo_codec;
 mod echo_model;
 mod echo_store;

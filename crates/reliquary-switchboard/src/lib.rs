@@ -90,6 +90,23 @@ impl fmt::Display for EmbeddingEndpointError {
 impl std::error::Error for EmbeddingEndpointError {}
 
 pub trait EmbeddingEndpoint: Send + Sync {
+    fn embed_archive_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.embed_bounded(mode, inputs, max_response_bytes)
+    }
+    /// Input privacy policy identity. Legacy untransformed memory vectors use 0.
+    /// The value is independent of provider/model identity.
+    fn input_privacy_policy(&self) -> u32 {
+        0
+    }
+    /// Actual first-hop provider hostname; absent metadata must be treated as unknown.
+    fn recipient_host(&self) -> Option<&str> {
+        None
+    }
     /// Report the selected model when the transport has stable model metadata.
     /// Hosted construction requires this to match its bound identity.
     fn model(&self) -> Option<&str> {
@@ -516,6 +533,10 @@ pub struct CompletionOptions {
     pub timeout_ms: Option<u64>,
 }
 pub trait GeneralEndpoint: Send + Sync {
+    /// Actual first-hop provider hostname; absent metadata must be treated as unknown.
+    fn recipient_host(&self) -> Option<&str> {
+        None
+    }
     fn configured(
         &self,
         _options: CompletionOptions,
@@ -669,6 +690,15 @@ pub trait DecisionEndpoint: Send + Sync {
     fn supports_choice_probabilities(&self) -> bool {
         false
     }
+    /// Selected recipient for the exact Decision request; composite adapters can
+    /// refine this metadata using the same dispatch rule they execute.
+    fn recipient_host_for(&self, _state: &Value, _questions: &Value) -> Option<&str> {
+        self.recipient_host()
+    }
+    /// Actual first-hop provider hostname; absent metadata must be treated as unknown.
+    fn recipient_host(&self) -> Option<&str> {
+        None
+    }
     fn for_owner(&self, _owner: [u8; 16]) -> Option<std::sync::Arc<dyn DecisionEndpoint>> {
         None
     }
@@ -744,6 +774,9 @@ impl GeneralDecisionEndpoint {
 }
 
 impl DecisionEndpoint for GeneralDecisionEndpoint {
+    fn recipient_host(&self) -> Option<&str> {
+        self.general.recipient_host()
+    }
     fn model(&self) -> &str {
         self.general.model()
     }

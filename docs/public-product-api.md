@@ -343,6 +343,8 @@ Use [RuntimePolicy](../src/configuration/policy.rs) with `RuntimePolicy::parse`,
 
 Entity processing policy bounds independent Extraction batches and individual Resolution mention evaluations to 1–16 workers, with separate Decision and General admission limits under the shared ceilings. The default remains one worker. A local capacity-wait timeout is distinguished from provider rejection or backpressure; completed owner writes are not silently replayed.
 
+Runtime policy exposes optional profile-wide and per-system outbound credential/PII redaction, with canonical provider inclusion/exclusion and category overrides. The selected endpoint, operation contract and effective policy are checked at dispatch; unsupported owner-specific redaction overrides are rejected. The controls do not modify accepted local source records.
+
 ## Related docs
 
 - [Operator workflow](operator-workflow.md)
