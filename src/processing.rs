@@ -291,6 +291,37 @@ impl Instance {
         )
     }
 
+    /// Reconcile an exact saved import Episode without inference or later stages.
+    pub fn resume_saved_import_episode(
+        &self,
+        owner: OwnerId,
+        runtime: &ConfiguredRuntime,
+        import_id: &str,
+        destination: Option<OwnerId>,
+        episode: EpisodeId,
+    ) -> Result<bool, ProductError> {
+        self.require(OwnerGrant::OperateRel(owner))?;
+        if let Some(phy) = destination {
+            self.require(OwnerGrant::OperatePhylactery(phy))?;
+        }
+        let runtime = runtime.scoped(owner);
+        let endpoint = runtime.insomnia_endpoint().ok_or_else(|| {
+            ProductError::new(
+                ProductErrorKind::Unavailable,
+                "saved Episode reconciliation requires its configured Insomnia model",
+            )
+        })?;
+        Ok(self.gateway.inner.reconcile_saved_import_episode(
+            &self.inner,
+            owner.into(),
+            destination.map(Into::into),
+            import_id,
+            episode,
+            endpoint.model(),
+            runtime.worker_lease_duration_ns(),
+        )?)
+    }
+
     /// Retry an exact held Episode after validating the owner and processing plan.
     pub fn resume_held_processing(
         &self,

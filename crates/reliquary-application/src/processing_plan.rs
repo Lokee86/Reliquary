@@ -164,6 +164,13 @@ pub fn coordinate_import_stages<E>(
 pub struct InsomniaProgress {
     pub pending: usize,
     pub processing: usize,
+    /// Exact number of source Episodes currently eligible to claim.
+    pub due: usize,
+    /// Held after consuming the durable native automatic retry budget.
+    pub retry_exhausted: usize,
+    /// Bounded content-free inspection of outstanding Episodes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outstanding: Vec<InsomniaOutstandingEpisode>,
     #[serde(skip_serializing_if = "is_zero")]
     pub retrying: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -179,6 +186,18 @@ pub struct InsomniaProgress {
     pub import_complete: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub personal_attribution_held: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct InsomniaOutstandingEpisode {
+    pub episode_id: String,
+    pub state: InsomniaWorkState,
+    pub attempt_count: u32,
+    pub remaining_automatic_attempts: Option<u32>,
+    pub due: bool,
+    pub next_retry_ms: Option<u64>,
+    pub saved_checkpoint: bool,
+    pub retry_exhausted: bool,
 }
 
 pub const PERSONAL_ATTRIBUTION_REQUIRED: &str =
@@ -244,15 +263,38 @@ pub fn inspect_insomnia_work(
         progress.rel_memories += episode.rel_memories;
         progress.phy_memories += episode.phy_memories;
         progress.rejected += u64::from(episode.rejected);
+        let retry_exhausted = episode.last_error.as_deref().is_some_and(|reason| {
+            reason.starts_with(reliquary_owner_session::INSOMNIA_RETRY_EXHAUSTED)
+        });
+        if retry_exhausted && episode.state == InsomniaWorkState::Held {
+            progress.retry_exhausted += 1;
+        }
         if episode.state != InsomniaWorkState::Complete
             && progress.incomplete_ids.len() < MAX_STATUS_IDS
         {
-            progress
-                .incomplete_ids
-                .push(episode.id.0.iter().map(|b| format!("{b:02x}")).collect());
+            let episode_id: String = episode.id.0.iter().map(|b| format!("{b:02x}")).collect();
+            progress.incomplete_ids.push(episode_id.clone());
+            progress.outstanding.push(InsomniaOutstandingEpisode {
+                episode_id,
+                state: episode.state,
+                attempt_count: episode.attempt_count,
+                remaining_automatic_attempts: import_id.map(|_| {
+                    reliquary_owner_session::MAX_NATIVE_INSOMNIA_ATTEMPTS
+                        .saturating_sub(episode.attempt_count)
+                }),
+                due: episode.due,
+                next_retry_ms: episode
+                    .retry_after_ns
+                    .map(|at| (at.saturating_sub(now_ns).max(0) as u64).div_ceil(1_000_000)),
+                saved_checkpoint: episode.has_saved_checkpoint,
+                retry_exhausted,
+            });
         }
-        if episode.due && due.len() < max_due {
-            due.push(episode.id);
+        if episode.due {
+            progress.due += 1;
+            if due.len() < max_due {
+                due.push(episode.id);
+            }
         }
     })?;
     Ok((progress, due))

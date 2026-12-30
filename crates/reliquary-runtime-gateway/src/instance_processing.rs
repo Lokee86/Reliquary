@@ -443,7 +443,108 @@ impl Drop for ProcessingJob {
 
 pub(super) const PROCESSING_LEASE: u8 = 0;
 
+/// Never dispatch a provider request from the saved-only reconciliation path,
+/// even if a future caller changes how the shared claim worker is invoked.
+struct SavedOnlyEndpoint(String);
+impl GeneralEndpoint for SavedOnlyEndpoint {
+    fn model(&self) -> &str {
+        &self.0
+    }
+    fn complete_json(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &serde_json::Value,
+    ) -> Result<serde_json::Value, reliquary_switchboard::GeneralEndpointError> {
+        Err(
+            reliquary_switchboard::GeneralEndpointError::InvalidConfiguration(
+                "saved-only Insomnia reconciliation cannot call inference",
+            ),
+        )
+    }
+}
+
 impl Gateway {
+    /// Reconcile just one already-extracted import Episode, without a model
+    /// request or any later import stage. The normal scoped owner lease fences
+    /// concurrent processing while the exact saved proposal is revalidated.
+    pub fn reconcile_saved_import_episode(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+        destination: Option<OwnerId>,
+        import_id: &str,
+        episode: EpisodeId,
+        configured_model: &str,
+        lease_duration_ns: i64,
+    ) -> Result<bool, GatewayError> {
+        if !Arc::ptr_eq(&self.owners, &instance.owners) || lease_duration_ns <= 0 {
+            return Err(GatewayError::HostAdapter(
+                "invalid saved Episode processing scope".into(),
+            ));
+        }
+        instance.require_source_processing_destination(owner, destination)?;
+        instance.check_import_processing_binding(owner, import_id, destination)?;
+        let keys = std::iter::once(owner)
+            .chain(destination)
+            .map(|owner| (owner, PROCESSING_LEASE))
+            .collect::<Vec<_>>();
+        let _lease =
+            ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?.ok_or_else(|| {
+                GatewayError::HostAdapter("owner processing is already active".into())
+            })?;
+        let worker = format!("saved-episode-{}", uuid::Uuid::new_v4());
+        let claim = instance.with_rel_writer(owner, |writer| {
+            writer.claim_targeted_native_import_episode(
+                import_id,
+                episode,
+                &worker,
+                now_ns(),
+                lease_duration_ns,
+                |rel, snapshot| {
+                    let destination = destination.map(OwnerId::as_bytes);
+                    let payload = snapshot
+                        .work
+                        .held_payload
+                        .as_deref()
+                        .ok_or(crate::OwnerSessionError::ManagementConflict)?;
+                    let extraction =
+                        reliquary_application::NativeInsomniaExtraction::reopen_import_checkpoint(
+                            snapshot,
+                            destination,
+                            payload,
+                        )
+                        .map_err(|_| crate::OwnerSessionError::ManagementConflict)?;
+                    if extraction.model() != configured_model {
+                        return Err(crate::OwnerSessionError::ManagementConflict);
+                    }
+                    let prepared = extraction
+                        .prepare(rel, snapshot)
+                        .map_err(|_| crate::OwnerSessionError::ManagementEvidence)?;
+                    if !prepared.rejected().is_empty() && prepared.candidates().is_empty() {
+                        return Err(crate::OwnerSessionError::ManagementEvidence);
+                    }
+                    Ok(())
+                },
+            )
+        })??;
+        let Some(claim) = claim else { return Ok(true) };
+        let endpoint = SharedEndpoint(Arc::new(SavedOnlyEndpoint(configured_model.to_owned())));
+        Ok(matches!(
+            process_claim(
+                instance,
+                owner,
+                &endpoint,
+                destination,
+                claim,
+                Some(import_id),
+                None,
+            )?,
+            ClaimOutcome::Settled
+        ))
+    }
+
     pub fn start_processing(
         &self,
         instance: Arc<Instance>,
@@ -544,13 +645,8 @@ impl Gateway {
                     import_plan_identity(route_identity.import),
                     options.destination.map(OwnerId::as_bytes),
                 )?;
-                if let Some(episode) = retry_episode {
-                    writer.retry_held_import_episode(id, episode, now_ns())?;
-                }
                 Ok::<_, crate::OwnerSessionError>(())
             })??;
-        } else if let Some(episode) = retry_episode {
-            instance.retry_held_live_episode(owner, episode)?;
         }
         let initial = instance.insomnia_progress(owner, options.import_id.as_deref())?;
         let live = Arc::new(ProcessingLive {
@@ -605,12 +701,13 @@ impl Gateway {
                         let observe = |endpoint| {
                             ProcessingLive::general(&thread_live.rel, LiveStage::Insomnia, endpoint)
                         };
-                        instance.drain_insomnia_with_stop_reason(
+                        instance.drain_insomnia_selected(
                             owner,
                             observe(endpoint),
                             ownership.map(observe),
                             &options,
                             &thread_stop,
+                            retry_episode,
                         )
                     } else {
                         instance
@@ -637,7 +734,7 @@ impl Gateway {
                             *thread_live
                                 .insomnia_stop
                                 .lock()
-                                .map_err(|_| GatewayError::RegistryPoisoned)? = stop_reason;
+                                .map_err(|_| GatewayError::RegistryPoisoned)? = stop_reason.map(|(detail, _)| detail);
                             let provider = thread_live.provider_diagnostic();
                             report.state = if thread_stop.load(Ordering::Acquire) {
                                 ProcessingState::Stopped
@@ -984,17 +1081,17 @@ impl Instance {
         options: &InsomniaRunOptions,
         stop: &AtomicBool,
     ) -> Result<InsomniaProgress, GatewayError> {
-        self.drain_insomnia_with_stop_reason(owner, endpoint, ownership, options, stop)
-            .map(|(progress, _)| progress)
+        self.drain_insomnia_selected(owner, endpoint, ownership, options, stop, None).map(|(progress, _)| progress)
     }
 
-    fn drain_insomnia_with_stop_reason(
+    fn drain_insomnia_selected(
         &self,
         owner: OwnerId,
         endpoint: Arc<dyn GeneralEndpoint>,
         ownership: Option<Arc<dyn GeneralEndpoint>>,
         options: &InsomniaRunOptions,
         stop: &AtomicBool,
+        target: Option<EpisodeId>,
     ) -> Result<(InsomniaProgress, Option<InsomniaProviderStop>), GatewayError> {
         if !(1..=MAX_PROCESS_EPISODES).contains(&options.max_episodes)
             || options.lease_duration_ns <= 0
@@ -1011,14 +1108,66 @@ impl Instance {
         let import_id = options.import_id.as_deref();
         let endpoint = SharedEndpoint(endpoint);
         let ownership = ownership.map(SharedEndpoint);
+        if let Some(target) = target {
+            if !stop.load(Ordering::Acquire) {
+                let worker = format!("operator-resume-{}", uuid::Uuid::new_v4());
+                let claim = self.with_rel_writer(owner, |writer| {
+                    if let Some(id) = import_id {
+                        writer.claim_targeted_native_import_episode(
+                            id,
+                            target,
+                            &worker,
+                            now_ns(),
+                            options.lease_duration_ns,
+                            |_, _| Ok(()),
+                        )
+                    } else {
+                        writer.claim_targeted_live_episode(
+                            target,
+                            &worker,
+                            now_ns(),
+                            options.lease_duration_ns,
+                        )
+                    }
+                })??;
+                if let Some(claim) = claim {
+                    let stopped = match process_claim(
+                        self, owner, &endpoint, options.destination, claim, import_id, ownership.as_ref(),
+                    )? {
+                        ClaimOutcome::ProviderPaused(deadline_ns, detail) => Some(InsomniaProviderStop { detail, deadline_ns: Some(deadline_ns) }),
+                        ClaimOutcome::ProviderBlocked(detail) => Some(InsomniaProviderStop { detail, deadline_ns: None }),
+                        _ => None,
+                    };
+                    return Ok((self.insomnia_progress(owner, import_id)?, stopped));
+                }
+            }
+            return Ok((self.insomnia_progress(owner, import_id)?, None));
+        }
         let due = if let Some(id) = import_id {
             self.check_import_processing_binding(owner, id, options.destination)?;
-            let (progress, due) = self.with_writable_reliquary(owner, |rel| {
-                inspect_insomnia_work(rel, import_id, now_ns(), options.max_episodes)
-            })??;
+            let progress = self.insomnia_progress(owner, import_id)?;
             if progress.import_complete {
                 return Ok((progress, None));
             }
+            self.with_rel_writer(owner, |writer| {
+                writer.normalize_native_insomnia_recovery(id, now_ns(), |snapshot| {
+                    snapshot
+                        .work
+                        .held_payload
+                        .as_deref()
+                        .is_some_and(|payload| {
+                            reliquary_application::NativeInsomniaExtraction::reopen_checkpoint(
+                                snapshot,
+                                options.destination.map(OwnerId::as_bytes),
+                                payload,
+                            )
+                            .is_ok_and(|extraction| extraction.model() == endpoint.model())
+                        })
+                })
+            })??;
+            let (_, due) = self.with_writable_reliquary(owner, |rel| {
+                inspect_insomnia_work(rel, import_id, now_ns(), options.max_episodes)
+            })??;
             Some((id, due))
         } else {
             None
@@ -1059,6 +1208,27 @@ impl Instance {
                     };
                     claim
                 };
+                if let Some(id) = import_id
+                    && let Some(payload) = claim.work.held_payload.as_deref()
+                    && !reliquary_application::NativeInsomniaExtraction::reopen_checkpoint(
+                        &claim,
+                        options.destination.map(OwnerId::as_bytes),
+                        payload,
+                    )
+                    .is_ok_and(|extraction| extraction.model() == endpoint.model())
+                {
+                    self.with_rel_writer(owner, |writer| {
+                        writer.hold_native_import_claim(
+                            id,
+                            &claim,
+                            now_ns(),
+                            "Insomnia automatic recovery checkpoint model or destination changed"
+                                .into(),
+                            claim.work.held_payload.clone(),
+                        )
+                    })??;
+                    continue;
+                }
                 let outcome = process_claim(
                     self,
                     owner,

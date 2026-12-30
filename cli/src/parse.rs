@@ -62,6 +62,7 @@ pub(super) fn validate_options(
                 | "--live-status"
                 | "--retry-held-ego"
                 | "--import-drain"
+                | "--saved-only"
                 | "--read-only"
                 | "--passphrase"
                 | "--unlock"

@@ -10,6 +10,10 @@ const RECEIPT_MAGIC: &[u8; 8] = b"RELINSR1";
 pub const MAX_RECEIPT_IDS: usize = 100_000;
 pub const MAX_RECEIPT_TEXT_BYTES: usize = 4096;
 pub const MAX_HELD_PAYLOAD_BYTES: usize = 512 * 1024;
+/// A claim's durable attempt count is never reset by automatic recovery.
+pub const MAX_NATIVE_INSOMNIA_ATTEMPTS: u32 = 12;
+pub const INSOMNIA_RETRY_EXHAUSTED: &str = "Insomnia automatic retry budget exhausted";
+pub const INSOMNIA_EXPIRED_PUBLICATION: &str = "Insomnia claim expired before publication";
 
 #[derive(
     Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,

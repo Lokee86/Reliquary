@@ -60,6 +60,7 @@ pub(crate) fn process_claim(
     ownership: Option<&SharedEndpoint>,
 ) -> Result<ClaimOutcome, GatewayError> {
     let started = Instant::now();
+    let reused_saved_checkpoint = claim.work.held_payload.is_some();
     let operation = if claim.work.retention.is_some() {
         "create_memory"
     } else {
@@ -104,7 +105,7 @@ pub(crate) fn process_claim(
         let delay = Duration::from_secs(seconds).max(detail.retry_delay().unwrap_or_default());
         let now = now_ns();
         let retry = now.saturating_add(i64::try_from(delay.as_nanos()).unwrap_or(i64::MAX));
-        instance.with_rel_writer(owner, |writer| {
+        let work = instance.with_rel_writer(owner, |writer| {
             writer.defer_insomnia_claim(
                 import_id,
                 claim,
@@ -114,6 +115,20 @@ pub(crate) fn process_claim(
                 payload,
             )
         })??;
+        if work.state == reliquary_owner_session::InsomniaWorkState::Held {
+            diagnostics::report_deferred(
+                operation,
+                "processing",
+                &DiagnosticDetail::new(DiagnosticCode::ProcessingHeld),
+                started.elapsed(),
+                None,
+            );
+            return Ok(if detail.pauses_provider() {
+                ClaimOutcome::ProviderPaused(retry, detail)
+            } else {
+                ClaimOutcome::Held
+            });
+        }
         diagnostics::report_deferred(
             operation,
             "processing",
@@ -246,6 +261,13 @@ pub(crate) fn process_claim(
             );
         }
 
+        if claim.work.held_payload.is_some() {
+            return hold(
+                &claim,
+                "Insomnia saved extraction failed evidence validation",
+                claim.work.held_payload.clone(),
+            );
+        }
         return defer(
             &claim,
             DiagnosticDetail::new(DiagnosticCode::InferenceInvalidResponse),
@@ -281,6 +303,15 @@ pub(crate) fn process_claim(
     claim.work = match checkpoint {
         Ok(work) => work,
         Err(error) => {
+            if import_id.is_some()
+                && matches!(&error, GatewayError::OwnerSession(error) if error.is_insomnia_lease_expired())
+            {
+                return defer(
+                    &claim,
+                    DiagnosticDetail::new(DiagnosticCode::StaleCut),
+                    Some(payload),
+                );
+            }
             if crate::live_status::work_failure(&error).is_processing_retry() {
                 return defer(
                     &claim,
@@ -312,6 +343,15 @@ pub(crate) fn process_claim(
     if let Err(error) = published {
         // Retrying a transient publication must reuse the exact saved proposal.
         let detail = crate::live_status::work_failure(&error);
+        if import_id.is_some()
+            && matches!(&error, GatewayError::OwnerSession(error) if error.is_insomnia_lease_expired())
+        {
+            return defer(
+                &claim,
+                DiagnosticDetail::new(DiagnosticCode::StaleCut),
+                claim.work.held_payload.clone(),
+            );
+        }
         if detail.is_processing_retry() {
             return defer(&claim, detail, claim.work.held_payload.clone());
         }
@@ -325,6 +365,9 @@ pub(crate) fn process_claim(
             return Ok(ClaimOutcome::Held);
         }
         return Err(error);
+    }
+    if reused_saved_checkpoint {
+        diagnostics::report_completed(operation, "saved_checkpoint_reuse", started.elapsed());
     }
     diagnostics::report_completed(operation, "settlement", started.elapsed());
     Ok(ClaimOutcome::Settled)

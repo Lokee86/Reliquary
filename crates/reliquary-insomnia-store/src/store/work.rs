@@ -132,6 +132,31 @@ impl InsomniaStore {
         now: i64,
         duration: i64,
     ) -> Result<InsomniaWork, InsomniaError> {
+        self.claim_episode_mode(c, id, worker, now, duration, false)
+    }
+
+    /// An explicit operator claim goes directly from Held to Processing in
+    /// one durable revision, never exposing it to an unrelated queue worker.
+    pub fn claim_held_episode(
+        &mut self,
+        c: &mut Container,
+        id: EpisodeId,
+        worker: &str,
+        now: i64,
+        duration: i64,
+    ) -> Result<InsomniaWork, InsomniaError> {
+        self.claim_episode_mode(c, id, worker, now, duration, true)
+    }
+
+    fn claim_episode_mode(
+        &mut self,
+        c: &mut Container,
+        id: EpisodeId,
+        worker: &str,
+        now: i64,
+        duration: i64,
+        held: bool,
+    ) -> Result<InsomniaWork, InsomniaError> {
         self.check_owner(c)?;
         if worker.trim().is_empty() || duration <= 0 {
             return Err(InsomniaError::InvalidField("worker lease"));
@@ -142,10 +167,14 @@ impl InsomniaStore {
         let Some(w) = self.work.get(&id).cloned() else {
             return Err(InsomniaError::MissingWork);
         };
-        let claimable = matches!(w.state, InsomniaWorkState::Pending)
-            || w.state == InsomniaWorkState::Failed && w.retry_after_ns.is_none_or(|t| t <= now)
-            || w.state == InsomniaWorkState::Processing
-                && w.lease_expires_ns.is_none_or(|t| t <= now);
+        let claimable = if held {
+            w.state == InsomniaWorkState::Held
+        } else {
+            matches!(w.state, InsomniaWorkState::Pending)
+                || w.state == InsomniaWorkState::Failed && w.retry_after_ns.is_none_or(|t| t <= now)
+                || w.state == InsomniaWorkState::Processing
+                    && w.lease_expires_ns.is_none_or(|t| t <= now)
+        };
         if !claimable {
             return Err(InsomniaError::InvalidTransition);
         }
@@ -333,12 +362,104 @@ impl InsomniaStore {
             return Err(InsomniaError::InvalidField("retry failure"));
         }
         let mut work = self.unreconciled_attempt(id, token, at)?;
+        if work.is_import_work() && work.attempt_count >= MAX_NATIVE_INSOMNIA_ATTEMPTS {
+            let retained = payload.or_else(|| work.held_payload.clone());
+            return self.hold_work(
+                c,
+                work,
+                at,
+                format!("{INSOMNIA_RETRY_EXHAUSTED}: {reason}"),
+                retained,
+            );
+        }
         work.state = InsomniaWorkState::Failed;
         clear_lease(&mut work);
         work.retry_after_ns = Some(retry);
         work.last_error = Some(reason);
         work.held_payload = payload;
         work.updated_at_ns = at;
+        self.persist_changed(c, work)
+    }
+
+    /// Reconcile historical retry records made before the native cap existed.
+    /// The writer must identify this scoped Episode's current exact revision.
+    pub fn hold_exhausted_due_attempt(
+        &mut self,
+        c: &mut Container,
+        id: EpisodeId,
+        revision: u64,
+        now: i64,
+    ) -> Result<InsomniaWork, InsomniaError> {
+        self.check_owner(c)?;
+        let work = self
+            .work
+            .get(&id)
+            .cloned()
+            .ok_or(InsomniaError::MissingWork)?;
+        if work.revision != revision
+            || !work.is_import_work()
+            || work.attempt_count < MAX_NATIVE_INSOMNIA_ATTEMPTS
+            || now < work.updated_at_ns
+            || !(work.state == InsomniaWorkState::Failed
+                && work.retry_after_ns.is_none_or(|at| at <= now)
+                || work.state == InsomniaWorkState::Processing
+                    && work.lease_expires_ns.is_none_or(|at| at <= now))
+        {
+            return Err(InsomniaError::InvalidTransition);
+        }
+        let payload = work.held_payload.clone();
+        let reason = work
+            .last_error
+            .as_deref()
+            .unwrap_or("expired processing claim");
+        self.hold_work(
+            c,
+            work.clone(),
+            now,
+            format!("{INSOMNIA_RETRY_EXHAUSTED}: {reason}"),
+            payload,
+        )
+    }
+
+    /// Preserve and schedule only the legacy, exact expired-publication hold.
+    /// A caller must separately verify the checkpoint's source/model/destination.
+    pub fn defer_expired_publication_hold(
+        &mut self,
+        c: &mut Container,
+        id: EpisodeId,
+        revision: u64,
+        now: i64,
+        retry: i64,
+    ) -> Result<InsomniaWork, InsomniaError> {
+        self.check_owner(c)?;
+        let mut work = self
+            .work
+            .get(&id)
+            .cloned()
+            .ok_or(InsomniaError::MissingWork)?;
+        if work.state != InsomniaWorkState::Held
+            || work.revision != revision
+            || !work.is_import_work()
+            || work.last_error.as_deref() != Some(INSOMNIA_EXPIRED_PUBLICATION)
+            || work.held_payload.as_ref().is_none_or(Vec::is_empty)
+            || retry <= now
+            || now < work.updated_at_ns
+        {
+            return Err(InsomniaError::InvalidTransition);
+        }
+        if work.attempt_count >= MAX_NATIVE_INSOMNIA_ATTEMPTS {
+            let payload = work.held_payload.clone();
+            return self.hold_work(
+                c,
+                work,
+                now,
+                format!("{INSOMNIA_RETRY_EXHAUSTED}: {INSOMNIA_EXPIRED_PUBLICATION}"),
+                payload,
+            );
+        }
+        work.state = InsomniaWorkState::Failed;
+        work.retry_after_ns = Some(retry);
+        work.updated_at_ns = now;
         self.persist_changed(c, work)
     }
 

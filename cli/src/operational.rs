@@ -74,7 +74,11 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
         Some("resume") => {
             let options = [
                 PROCESS_OPTIONS,
-                &[("--episode", false), ("--live-status", false)],
+                &[
+                    ("--episode", false),
+                    ("--live-status", false),
+                    ("--saved-only", false),
+                ],
             ]
             .concat();
             validate_options(args, 2, &options)?;
@@ -230,6 +234,21 @@ fn process_from_args(
         configured = configured.for_manual_run(system).map_err(config_error)?;
     }
     let host = LocalHost::open(path, option(args, "--phy"), RelAccess::Operate)?;
+    if args.iter().any(|arg| arg == "--saved-only") {
+        let import_id = import_id.ok_or_else(|| invalid("--saved-only requires --import"))?;
+        let episode = episode.ok_or_else(|| invalid("--saved-only requires --episode"))?;
+        let complete = host.instance.resume_saved_import_episode(
+            host.rel,
+            &configured,
+            import_id,
+            host.phy,
+            episode,
+        )?;
+        let insomnia = host.instance.processing_status(host.rel, Some(import_id))?;
+        return Ok(
+            json!({"operation":"resume_saved_episode","import_id":import_id,"ok":complete,"insomnia":insomnia}),
+        );
+    }
     run_selected_processing(
         &host,
         &configured,

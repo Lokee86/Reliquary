@@ -146,6 +146,63 @@ impl RelWriter {
         self.finish_insomnia_write(result).map(|_| ())
     }
 
+    /// The explicit retry cannot claim an earlier runnable live Episode.
+    pub fn claim_targeted_live_episode(
+        &mut self,
+        episode_id: EpisodeId,
+        worker: &str,
+        now_ns: i64,
+        duration: i64,
+    ) -> Result<Option<RelInsomniaClaimInput>, OwnerSessionError> {
+        self.ensure_write_ready()?;
+        let episode = self
+            .session
+            .archive
+            .episode(episode_id)
+            .cloned()
+            .filter(|episode| {
+                episode.origin == EpisodeOrigin::Live
+                    && self.session.archive.live_episode_due(episode.id)
+            })
+            .ok_or(InsomniaError::UnacceptedEpisode)?;
+        let work_id = WorkEpisodeId(episode_id.0);
+        let work = self
+            .session
+            .insomnia
+            .work(work_id)
+            .ok_or(InsomniaError::MissingWork)?;
+        if work.state == reliquary_insomnia_store::InsomniaWorkState::Complete {
+            if self
+                .session
+                .insomnia
+                .receipt(work_id, work.attempt_count)
+                .is_none()
+            {
+                return Err(InsomniaError::ReceiptConflict.into());
+            }
+            return Ok(None);
+        }
+        let turns = self
+            .session
+            .archive_evidence_episode(episode_id)?
+            .ok_or(InsomniaError::UnacceptedEpisode)?;
+        let result = self.session.insomnia.claim_held_episode(
+            &mut self.container,
+            work_id,
+            worker,
+            now_ns,
+            duration,
+        );
+        let work = self.finish_insomnia_write(result)?;
+        Ok(Some(RelInsomniaClaimInput {
+            owner_id: self.session.owner_id,
+            work,
+            episode,
+            turns,
+            started_at_ns: now_ns,
+        }))
+    }
+
     pub fn visit_live_checkpoints(
         &self,
         destination: Option<[u8; 16]>,

@@ -34,7 +34,8 @@ pub use reliquary_freshness_store::{FreshnessEventProof, FreshnessMemoryId, Fres
 /// Bound for durable Insomnia inference checkpoints, owned by the session store.
 pub use reliquary_insomnia_store::MAX_HELD_PAYLOAD_BYTES as MAX_INSOMNIA_CHECKPOINT_BYTES;
 pub use reliquary_insomnia_store::{
-    CompletionCheck, InsomniaLeaseToken, InsomniaWorkState, MemoryRetention, RetainedMemory,
+    CompletionCheck, INSOMNIA_EXPIRED_PUBLICATION, INSOMNIA_RETRY_EXHAUSTED, InsomniaLeaseToken,
+    InsomniaWorkState, MAX_NATIVE_INSOMNIA_ATTEMPTS, MemoryRetention, RetainedMemory,
 };
 pub use session::ProtectedCopyWitness;
 pub use session::{
