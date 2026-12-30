@@ -377,6 +377,21 @@ impl PerceptionAuditProgress {
             .is_none_or(|run| run.cut.settlements > settlements)
     }
 
+    /// The durable initial source walk and its final page have settled.
+    pub fn bootstrap_complete(&self) -> bool {
+        self.bootstrap_cut.is_none()
+            && self.bootstrap_after == Some(BOOTSTRAP_END)
+            && !self.shared_page_is_bootstrap()
+    }
+
+    /// Scheduled pages are unfinished; sub-cadence due items are not active runs.
+    pub fn has_active_work(&self) -> bool {
+        !self.bootstrap_complete()
+            || self.run.is_some()
+            || self.page.is_some()
+            || self.live_contribution.is_some()
+    }
+
     pub fn finish_page(&mut self) {
         self.page = None;
     }

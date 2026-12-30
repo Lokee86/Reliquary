@@ -26,6 +26,108 @@ use std::{
 pub use phy::PhyPerceptionWorker;
 pub use reliquary_application::perception_workflow::PerceptionRoutes;
 
+/// Durable audit state, not a claim about sub-cadence future work.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct PerceptionProgressStatus {
+    pub bootstrap_complete: bool,
+    pub active_work: bool,
+}
+
+impl Default for PerceptionProgressStatus {
+    fn default() -> Self {
+        Self {
+            bootstrap_complete: false,
+            active_work: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ManagedAuditStatus {
+    pub rel_perception: PerceptionProgressStatus,
+    pub phy_perception: PerceptionProgressStatus,
+    pub rel_ego_revision: Option<u64>,
+    pub phy_ego_revision: Option<u64>,
+    pub rel_ego_current: bool,
+    pub phy_ego_current: bool,
+}
+
+impl Instance {
+    /// Read durable cursors and accepted completion metadata, never summary bodies.
+    pub fn managed_audit_status(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+    ) -> Result<ManagedAuditStatus, GatewayError> {
+        use reliquary_owner_session::PerceptionAuditProgress;
+        let (rel_perception, rel_cut) = self.with_reliquary(rel, |session| {
+            let progress = session
+                .observation_progress()
+                .map(|row| PerceptionAuditProgress::decode(&row.bytes))
+                .transpose()?;
+            let status = progress.map_or_else(PerceptionProgressStatus::default, |p| {
+                PerceptionProgressStatus {
+                    bootstrap_complete: p.bootstrap_complete(),
+                    active_work: p.has_active_work(),
+                }
+            });
+            Ok::<_, OwnerSessionError>((status, session.perception_source_cut()))
+        })??;
+        let ego_current =
+            |completion: &reliquary_owner_session::EgoCompletion,
+             cut: &reliquary_owner_session::PerceptionSourceCut| {
+                completion.cut.owner_id == cut.owner_id
+                    && completion.cut.history_generation == cut.history_generation
+                    && completion.cut.memory_version == cut.memory
+                    && completion.cut.audit_frontier == cut.settlements
+            };
+        self.with_ego_phy(phy, |read| {
+            macro_rules! status {
+                ($session:expr) => {{
+                    let session = $session;
+                    let phy_perception = phy::progress_status(
+                        session.observation_progress(),
+                        session.phy_observation_cut(),
+                    )?;
+                    let rel_summary = session.ego_rel_summary(rel.0);
+                    let phy_summary = session.ego_phy_summary();
+                    let phy_cut = session.perception_source_cut();
+                    Ok::<_, OwnerSessionError>(ManagedAuditStatus {
+                        rel_perception,
+                        phy_perception,
+                        rel_ego_revision: rel_summary
+                            .filter(|summary| {
+                                summary.completion.as_ref().is_some_and(|completion| {
+                                    completion.cut.owner_id == rel_cut.owner_id
+                                        && completion.cut.history_generation
+                                            == rel_cut.history_generation
+                                })
+                            })
+                            .map(|summary| summary.revision),
+                        phy_ego_revision: phy_summary
+                            .filter(|summary| {
+                                summary.completion.cut.owner_id == phy_cut.owner_id
+                                    && summary.completion.cut.history_generation
+                                        == phy_cut.history_generation
+                            })
+                            .map(|summary| summary.revision),
+                        rel_ego_current: rel_summary
+                            .and_then(|summary| summary.completion.as_ref())
+                            .is_some_and(|completion| ego_current(completion, &rel_cut)),
+                        phy_ego_current: phy_summary
+                            .is_some_and(|summary| ego_current(&summary.completion, &phy_cut)),
+                    })
+                }};
+            }
+            match read {
+                PhyRead::Session(session) => status!(session),
+                PhyRead::Writer(session) => status!(session),
+            }
+        })?
+        .map_err(Into::into)
+    }
+}
+
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RETRY_INTERVALS: [Duration; 3] = [
     Duration::from_secs(2),

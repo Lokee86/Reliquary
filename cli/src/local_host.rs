@@ -7,6 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) struct LocalHost {
     pub instance: Instance,
+    pub gateway: Gateway,
     pub rel: OwnerId,
     pub phy: Option<OwnerId>,
 }
@@ -16,6 +17,7 @@ pub(crate) enum RelAccess {
     View,
     Operate,
     Manage,
+    Managed,
 }
 
 impl LocalHost {
@@ -45,8 +47,11 @@ impl LocalHost {
         let mut grants = vec![match access {
             RelAccess::View => OwnerGrant::ViewRel(rel),
             RelAccess::Operate => OwnerGrant::OperateRel(rel),
-            RelAccess::Manage => OwnerGrant::ManageRel(rel),
+            RelAccess::Manage | RelAccess::Managed => OwnerGrant::ManageRel(rel),
         }];
+        if matches!(access, RelAccess::Managed) {
+            grants.push(OwnerGrant::OperateRel(rel));
+        }
         if let Some(phy) = phy {
             grants.push(if writable {
                 OwnerGrant::OperatePhylactery(phy)
@@ -71,7 +76,15 @@ impl LocalHost {
             }
         }
         let instance = authenticate(&gateway, rel, grants)?;
-        Ok((Self { instance, rel, phy }, mounted))
+        Ok((
+            Self {
+                instance,
+                gateway,
+                rel,
+                phy,
+            },
+            mounted,
+        ))
     }
 }
 

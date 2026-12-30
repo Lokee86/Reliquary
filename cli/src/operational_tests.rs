@@ -285,6 +285,14 @@ fn provider_reply(request: &Value, fault: ProcessingFault) -> Value {
     }
     let output = match schema {
         "readiness_probe" => json!({"ok":true}),
+        "ego_phy_draft" => json!({"paragraphs":[]}),
+        "ego_phy_verify" => {
+            json!({"checks":[],"continuity":{"judgment":"supported","hold_reason":""}})
+        }
+        "memory_web_audit_v3" => json!({
+            "ego":{"candidates":[],"lookups":[]},
+            "perception":{"candidates":[],"lookups":[]}
+        }),
         "insomnia_authority_disposition_ledger" => json!({
             "turns":{"accepted":[clause("fact","project",PROJECT),clause("preference","communication",PRIVATE)]},
             "evidence_requests":[]
@@ -1034,4 +1042,178 @@ fn config_commands_default_to_binary_config_and_reject_invalid_mutations() {
     );
     fs::write(&config_path, b"not a configuration").unwrap();
     fail(&["config", "verify"], "invalid_input");
+}
+
+#[test]
+fn managed_cli_reuses_native_workers_and_durable_owner_status() {
+    let provider = Provider::start();
+    let cli = Cli::new(provider.addr.port());
+    let rel = "managed.rel";
+    let phy = "managed.phy";
+    let config = "managed.cfg";
+    let profile = "private-profile";
+    cli.json(&["rel", "create", rel]);
+    cli.json(&["phy", "create", phy]);
+    fs::create_dir(profile).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(profile, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let initial_rel = fs::read(rel).unwrap();
+    let initial_phy = fs::read(phy).unwrap();
+    let initial = cli.json(&["rel", "managed", "status", rel, "--phy", phy]);
+    assert_eq!(
+        initial["durable"]["rel_perception"]["bootstrap_complete"],
+        false
+    );
+    assert_eq!(
+        initial["durable"]["phy_perception"]["bootstrap_complete"],
+        false
+    );
+    assert!(initial["durable"]["rel_ego_revision"].is_null());
+    assert_eq!(fs::read(rel).unwrap(), initial_rel);
+    assert_eq!(fs::read(phy).unwrap(), initial_phy);
+    for args in [
+        vec!["rel", "ego", "run", rel, "--phy", phy],
+        vec![
+            "rel",
+            "managed",
+            "run",
+            rel,
+            "--phy",
+            phy,
+            "--profile-dir",
+            profile,
+            "--wait-seconds",
+            "0",
+        ],
+        vec!["rel", "perception", "status", rel],
+        vec![
+            "rel",
+            "managed",
+            "run",
+            rel,
+            "--phy",
+            phy,
+            "--profile-dir",
+            "nonexistent",
+        ],
+    ] {
+        assert!(cli.execute(&args, b"").is_err(), "{args:?}");
+    }
+    assert_eq!(fs::read(rel).unwrap(), initial_rel);
+    assert_eq!(fs::read(phy).unwrap(), initial_phy);
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 0);
+
+    let base = format!("http://{}", provider.addr);
+    cli.add_key(config);
+    cli.set_route(
+        config,
+        "general",
+        "fixture",
+        &base,
+        &["--provider", "openai-ready"],
+    );
+    cli.set_route(config, "general-decision", "decision-fixture", &base, &[]);
+    cli.set_route(
+        config,
+        "embedding",
+        "embed-fixture",
+        &base,
+        &["--dimensions", "2"],
+    );
+    let result = cli.json(&[
+        "rel",
+        "managed",
+        "run",
+        rel,
+        "--phy",
+        phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+    ]);
+    assert_eq!(result["status"], "quiescent");
+    assert_eq!(
+        result["durable"]["rel_perception"]["bootstrap_complete"],
+        true
+    );
+    assert_eq!(
+        result["durable"]["phy_perception"]["bootstrap_complete"],
+        true
+    );
+    assert_eq!(result["durable"]["rel_ego_current"], true);
+    assert_eq!(result["durable"]["phy_ego_current"], true);
+    let reopened = cli.json(&["rel", "managed", "status", rel, "--phy", phy]);
+    assert_eq!(reopened["durable"], result["durable"]);
+    let again = cli.json(&[
+        "rel",
+        "managed",
+        "run",
+        rel,
+        "--phy",
+        phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+    ]);
+    assert_eq!(
+        again["durable"], result["durable"],
+        "completed publications must not repeat"
+    );
+    let separate_rel = "separate-managed.rel";
+    let separate_phy = "separate-managed.phy";
+    cli.json(&["rel", "create", separate_rel]);
+    cli.json(&["phy", "create", separate_phy]);
+    let perception = cli.json(&[
+        "rel",
+        "perception",
+        "run",
+        separate_rel,
+        "--phy",
+        separate_phy,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+    ]);
+    assert_eq!(perception["status"], "quiescent");
+    assert_eq!(
+        perception["durable"]["rel_perception"]["bootstrap_complete"],
+        true
+    );
+    assert_eq!(
+        perception["durable"]["phy_perception"]["bootstrap_complete"],
+        true
+    );
+    assert!(perception["durable"]["rel_ego_revision"].is_null());
+    assert!(perception["durable"]["phy_ego_revision"].is_null());
+    let ego = cli.json(&[
+        "rel",
+        "ego",
+        "run",
+        separate_rel,
+        "--phy",
+        separate_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+    ]);
+    assert_eq!(ego["status"], "quiescent");
+    assert_eq!(ego["durable"]["rel_ego_current"], true);
+    assert_eq!(ego["durable"]["phy_ego_current"], true);
+    assert_eq!(
+        cli.json(&["rel", "ego", "status", separate_rel, "--phy", separate_phy])["durable"],
+        ego["durable"]
+    );
 }

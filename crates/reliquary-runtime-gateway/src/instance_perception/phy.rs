@@ -10,6 +10,20 @@ mod fence;
 mod poll;
 mod progress;
 
+pub(super) fn progress_status(
+    row: Option<&reliquary_owner_session::observation::ObservationAuditProgress>,
+    cut: reliquary_owner_session::PhyObservationCut,
+) -> Result<super::PerceptionProgressStatus, OwnerSessionError> {
+    let Some(row) = row else {
+        return Ok(super::PerceptionProgressStatus::default());
+    };
+    let progress = progress::Progress::decode(&row.bytes, cut)?;
+    Ok(super::PerceptionProgressStatus {
+        bootstrap_complete: progress.bootstrap_complete(),
+        active_work: progress.has_active_work(),
+    })
+}
+
 pub struct PhyPerceptionWorker {
     admission: Arc<Admission>,
     coordinator: OwnerWorkerCoordinator,

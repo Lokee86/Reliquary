@@ -172,6 +172,27 @@ impl Progress {
         Ok(value)
     }
 
+    pub(super) fn bootstrap_complete(&self) -> bool {
+        self.bootstrap.is_none()
+            && self
+                .page
+                .as_ref()
+                .is_none_or(|page| page.kind != PageKind::Bootstrap)
+    }
+
+    pub(super) fn has_active_work(&self) -> bool {
+        !self.bootstrap_complete()
+            || self
+                .count
+                .as_ref()
+                .is_some_and(|count| count.cursor != count.cut.audit.into())
+            || self.routine.is_some()
+            || self.incoming.is_some()
+            || self.samples.is_some()
+            || self.page.is_some()
+            || self.incoming_page.is_some()
+    }
+
     pub(super) fn encode(&self) -> Result<Vec<u8>, OwnerSessionError> {
         rmp_serde::to_vec_named(self).map_err(|_| OwnerSessionError::ManagementEvidence)
     }

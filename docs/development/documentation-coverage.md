@@ -138,3 +138,6 @@ The [configuration reference](../configured-runtime.md#runtime-policies) owns pr
 ## Notes
 
 Coverage is a routing obligation, not an assertion that every possible behavior is tested or every test just passed. New independent flows, public schemas and recovery seams must update this inventory and their substantive owners in the same change.
+
+
+Native managed-stage operator commands: [CLI](../reference/cli.md#managed-perception-and-ego), [maintainer map](../architecture/maintainer-map.md), and [behavioral contracts](behavioral-contracts.md). Coverage includes read-only durable metadata, scoped worker admission, native checkpoint reuse, and refusal of absent/invalid owner inputs.
