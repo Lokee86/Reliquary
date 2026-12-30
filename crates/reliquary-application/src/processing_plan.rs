@@ -198,6 +198,10 @@ pub struct InsomniaOutstandingEpisode {
     pub next_retry_ms: Option<u64>,
     pub saved_checkpoint: bool,
     pub retry_exhausted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic_code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_status: Option<u16>,
 }
 
 pub const PERSONAL_ATTRIBUTION_REQUIRED: &str =
@@ -211,6 +215,52 @@ impl InsomniaProgress {
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
+}
+
+/// Only reconstruct known machine-written failure reasons. Never display arbitrary
+/// error strings from an older archive or provider response.
+fn safe_insomnia_diagnostic(reason: Option<&str>) -> (Option<&'static str>, Option<u16>) {
+    let Some(reason) = reason else {
+        return (None, None);
+    };
+    let reason = reason
+        .strip_prefix(reliquary_owner_session::INSOMNIA_RETRY_EXHAUSTED)
+        .and_then(|rest| rest.strip_prefix(": "))
+        .unwrap_or(reason);
+    let Some((code, status)) = reason
+        .strip_prefix("insomnia_diagnostic:")
+        .and_then(|reason| reason.split_once(':'))
+    else {
+        return (None, None);
+    };
+    let Some(code) = [
+        "route_unconfigured",
+        "provider_rejected",
+        "local_inference_capacity_timeout",
+        "inference_transport",
+        "inference_connect",
+        "inference_send_timeout",
+        "inference_send",
+        "inference_read",
+        "inference_invalid_response",
+        "inference_invalid_envelope",
+        "insomnia_extraction_schema",
+        "insomnia_evidence_validation",
+        "insomnia_extraction_unclassified",
+        "inference_backpressure",
+        "processing_retry",
+        "stale_cut",
+        "writer_unavailable",
+    ]
+    .into_iter()
+    .find(|known| *known == code) else {
+        return (None, None);
+    };
+    match status.parse::<u16>() {
+        Ok(0) => (Some(code), None),
+        Ok(status) if (100..=599).contains(&status) => (Some(code), Some(status)),
+        _ => (None, None),
+    }
 }
 
 pub fn inspect_insomnia_work(
@@ -274,6 +324,8 @@ pub fn inspect_insomnia_work(
         {
             let episode_id: String = episode.id.0.iter().map(|b| format!("{b:02x}")).collect();
             progress.incomplete_ids.push(episode_id.clone());
+            let (diagnostic_code, provider_status) =
+                safe_insomnia_diagnostic(episode.last_error.as_deref());
             progress.outstanding.push(InsomniaOutstandingEpisode {
                 episode_id,
                 state: episode.state,
@@ -288,6 +340,8 @@ pub fn inspect_insomnia_work(
                     .map(|at| (at.saturating_sub(now_ns).max(0) as u64).div_ceil(1_000_000)),
                 saved_checkpoint: episode.has_saved_checkpoint,
                 retry_exhausted,
+                diagnostic_code,
+                provider_status,
             });
         }
         if episode.due {
@@ -298,4 +352,32 @@ pub fn inspect_insomnia_work(
         }
     })?;
     Ok((progress, due))
+}
+
+#[cfg(test)]
+mod durable_insomnia_diagnostic_tests {
+    use super::*;
+    #[test]
+    fn only_known_codes_and_http_statuses_are_reconstructed() {
+        assert_eq!(
+            safe_insomnia_diagnostic(Some("insomnia_diagnostic:inference_read:200")),
+            (Some("inference_read"), Some(200))
+        );
+        assert_eq!(
+            safe_insomnia_diagnostic(Some("insomnia_diagnostic:insomnia_evidence_validation:0")),
+            (Some("insomnia_evidence_validation"), None)
+        );
+        assert_eq!(
+            safe_insomnia_diagnostic(Some("insomnia_diagnostic:provider_rejected:403")),
+            (Some("provider_rejected"), Some(403))
+        );
+        for reason in [
+            "private legacy error",
+            "insomnia_diagnostic:private:200",
+            "insomnia_diagnostic:provider_rejected:private",
+            "insomnia_diagnostic:inference_read:999",
+        ] {
+            assert_eq!(safe_insomnia_diagnostic(Some(reason)), (None, None));
+        }
+    }
 }

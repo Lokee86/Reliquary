@@ -114,6 +114,9 @@ pub enum DiagnosticCode {
     InferenceBackpressure,
     LocalInferenceCapacityTimeout,
     InferenceInvalidResponse,
+    InsomniaExtractionSchema,
+    InsomniaEvidenceValidation,
+    InsomniaExtractionUnclassified,
     DeliveryUnconfirmed,
     ProcessingHeld,
     ProcessingRetry,
@@ -269,6 +272,21 @@ impl DiagnosticCode {
                 "inference_invalid_response",
                 "The inference response failed validation.",
                 None,
+            ),
+            Self::InsomniaExtractionSchema => (
+                "insomnia_extraction_schema",
+                "The Insomnia extraction failed its required response schema.",
+                Wait,
+            ),
+            Self::InsomniaEvidenceValidation => (
+                "insomnia_evidence_validation",
+                "Insomnia rejected proposed memories or evidence locally.",
+                Wait,
+            ),
+            Self::InsomniaExtractionUnclassified => (
+                "insomnia_extraction_unclassified",
+                "Insomnia extraction failed without a classified provider or validator error.",
+                Wait,
             ),
             Self::DeliveryUnconfirmed => (
                 "delivery_unconfirmed",
@@ -468,6 +486,15 @@ impl DiagnosticDetail {
         self
     }
 
+    /// Only the stable diagnostic code and numeric response status enter the durable receipt.
+    pub(crate) fn durable_insomnia_reason(self) -> String {
+        format!(
+            "insomnia_diagnostic:{}:{}",
+            self.code.as_str(),
+            self.provider_status.unwrap_or(0)
+        )
+    }
+
     pub(crate) fn retry_delay(self) -> Option<Duration> {
         self.retry_after_ms.map(Duration::from_millis)
     }
@@ -481,6 +508,9 @@ impl DiagnosticDetail {
             | DiagnosticCode::InferenceRead
             | DiagnosticCode::InferenceInvalidEnvelope
             | DiagnosticCode::InferenceInvalidResponse
+            | DiagnosticCode::InsomniaExtractionSchema
+            | DiagnosticCode::InsomniaEvidenceValidation
+            | DiagnosticCode::InsomniaExtractionUnclassified
             | DiagnosticCode::InferenceBackpressure
             | DiagnosticCode::LocalInferenceCapacityTimeout
             | DiagnosticCode::StaleCut

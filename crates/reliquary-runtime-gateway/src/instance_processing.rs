@@ -806,7 +806,11 @@ impl Gateway {
                                     });
                                 if let Ok(mut report) = thread_report.lock() {
                                     report.retry = Some(diagnostic);
-                                    report.provider_retry_ms = pause.and_then(InsomniaProviderStop::remaining).map(|delay| u64::try_from(delay.as_millis()).unwrap_or(u64::MAX));
+                                    report.provider_retry_ms = pause
+                                        .and_then(InsomniaProviderStop::remaining)
+                                        .map(|delay| {
+                                            u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)
+                                        });
                                 }
                                 thread_live.rel.deferred_with_delay(diagnostic, Some(delay));
                                 let started = std::time::Instant::now();
@@ -854,8 +858,7 @@ impl Gateway {
                             *thread_live
                                 .insomnia_stop
                                 .lock()
-                                .map_err(|_| GatewayError::RegistryPoisoned)? =
-                                stop_reason;
+                                .map_err(|_| GatewayError::RegistryPoisoned)? = stop_reason;
                             let provider = thread_live.provider_diagnostic();
                             report.state = if thread_stop.load(Ordering::Acquire) {
                                 ProcessingState::Stopped
@@ -1267,8 +1270,16 @@ impl Instance {
                         import_id,
                         ownership.as_ref(),
                     )? {
-                        ClaimOutcome::ProviderPaused(deadline_ns, detail) => Some(InsomniaProviderStop { detail, deadline_ns: Some(deadline_ns) }),
-                        ClaimOutcome::ProviderBlocked(detail) => Some(InsomniaProviderStop { detail, deadline_ns: None }),
+                        ClaimOutcome::ProviderPaused(deadline_ns, detail) => {
+                            Some(InsomniaProviderStop {
+                                detail,
+                                deadline_ns: Some(deadline_ns),
+                            })
+                        }
+                        ClaimOutcome::ProviderBlocked(detail) => Some(InsomniaProviderStop {
+                            detail,
+                            deadline_ns: None,
+                        }),
 
                         _ => None,
                     };
