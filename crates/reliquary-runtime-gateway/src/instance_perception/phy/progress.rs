@@ -298,7 +298,7 @@ impl Progress {
         }
     }
 
-    pub(super) fn expects_ego(&self, phy: &PhyWriter, route: [u8; 32]) -> bool {
+    pub(super) fn expects_ego(&self, phy: &PhyWriter, route: [u8; 32], include_idle: bool) -> bool {
         if let Some(shared) = self.page.as_ref().and_then(|page| page.shared)
             && shared.route == route
             && ego_matches(phy, shared.window.prior, shared.window.cut)
@@ -313,7 +313,7 @@ impl Progress {
             return run.ego_route == Some(route)
                 && ego_matches(phy, Some(self.covered.audit), run.cut.audit);
         }
-        ego_matches(phy, Some(self.covered.audit), self.covered.audit)
+        include_idle && ego_matches(phy, Some(self.covered.audit), self.covered.audit)
     }
 
     fn plan_bootstrap(

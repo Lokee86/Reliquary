@@ -283,6 +283,8 @@ Persistent-agent hosts call `ego_context_with_options` with `EgoIdentityPolicy::
 
 Authorized summary inspection returns current or retained revisions with exact source coordinates. REL summary edits append changes on the same topic or point ID and require an expected summary and item revision. The package ranks and packs from current authorized evidence without changing source Freshness. [Ego design](planning/ego-implementation-spec-2026-11-27.md) · [Product controls test](../tests/ego_controls.rs)
 
+The explicit import Ego worker can publish a fresh PHY cut after a single distinct Memory change. Compatible Perception still completes any already-tracked shared run; idle shared eligibility does not prevent the explicit worker from progressing independently below routine cadence. Routine Ego keeps its five-change threshold.
+
 ## Maintenance and reconciliation boundaries
 
 Rewrite, prune, repair, reclaim, copy, and reconciliation operations create a new destination and never replace an existing source or destination. Quiesce writable owners before preparing copy maintenance, and independently reopen/verify the result. Fresh-history rewrite fails closed when authenticated user Memory correction, retirement, association, or Community naming authority/request history cannot be preserved.

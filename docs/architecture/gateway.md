@@ -133,6 +133,8 @@ Insomnia extraction errors and all-rejected candidate batches emit allowlisted, 
 
 Entity Extraction and Resolution run independent bounded waves with one durable owner writer. Extraction retains successfully validated siblings; Resolution publishes only the settled prefix before a gap, and rechecks candidate evidence before committing. Concurrent failures prioritize authorization and provider blocks, then nonretryable provider rejections and provider pauses above local capacity waits. A provider 429 or rejection without a hint cannot be masked by a local permit timeout.
 
+Explicit import Ego mode resumes a saved PHY refresh or starts a fresh subthreshold one. Sharing with Perception retains actual tracked bootstrap/refresh checkpoints; compatible but idle shared eligibility does not force the independent explicit import worker to wait for five changes.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.
