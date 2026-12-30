@@ -278,8 +278,22 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         }
         let input = serde_json::to_string(&json!({"authoritative_episode":payload,"synthesis_groups":retained,"supporting_evidence":evidence.iter().map(evidence_turn_json).collect::<Vec<_>>()})).map_err(|e| e.to_string())?;
         let schema = candidate_schema(&retained);
-        let response = self.complete(WORDING_PROMPT, &input, "insomnia_memory_wording", &schema)?;
-        let first = validate_wording(episode, turns, evidence, &retained, &response);
+        let prompt = if self.repair_partial_wording {
+            format!(
+                "{WORDING_PROMPT} External quote ranges must be unique; expand repeated verbatim quotes to uniquely occurring contiguous spans."
+            )
+        } else {
+            WORDING_PROMPT.to_owned()
+        };
+        let response = self.complete(&prompt, &input, "insomnia_memory_wording", &schema)?;
+        let first = validate_wording(
+            episode,
+            turns,
+            evidence,
+            &retained,
+            &response,
+            self.repair_partial_wording,
+        );
         let feedback = match &first {
             Ok(extraction)
                 if !extraction.rejected.is_empty()
@@ -298,10 +312,17 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         };
         // One repair only. Reuse the accepted ledger and ownership, and never send
         // the rejected response back or relax grounding to make a retry pass.
-        let prompt = format!("{WORDING_PROMPT}\n\nREPAIR MODE: {feedback}");
+        let prompt = format!("{prompt}\n\nREPAIR MODE: {feedback}");
         let repaired = self.complete(&prompt, &input, "insomnia_memory_wording", &schema)?;
-        validate_wording(episode, turns, evidence, &retained, &repaired)
-            .map_err(WordingError::message)
+        validate_wording(
+            episode,
+            turns,
+            evidence,
+            &retained,
+            &repaired,
+            self.repair_partial_wording,
+        )
+        .map_err(WordingError::message)
     }
 
     fn complete(
@@ -348,6 +369,7 @@ fn validate_wording(
     evidence: &[EvidenceTurn],
     retained: &[Value],
     response: &Value,
+    unique_external_quotes: bool,
 ) -> Result<InsomniaExtraction, WordingError> {
     let array = response
         .get("candidates")
@@ -369,7 +391,69 @@ fn validate_wording(
     {
         return Err(WordingError::LedgerMismatch);
     }
-    validate_candidates(episode, turns, evidence, raw).map_err(WordingError::InvalidEvidence)
+    let count = raw.len();
+    let mut extraction = validate_candidates(episode, turns, evidence, raw)
+        .map_err(WordingError::InvalidEvidence)?;
+    if unique_external_quotes {
+        // The base validator returns accepted candidates in original order.
+        // Match each accepted candidate to its original ledger group index.
+        let rejected: std::collections::HashSet<_> = extraction
+            .rejected
+            .iter()
+            .map(|row| row.candidate_index)
+            .collect();
+        let accepted_indices = (0..count).filter(|index| !rejected.contains(index));
+        let candidates = std::mem::take(&mut extraction.candidates);
+        for (index, candidate) in accepted_indices.zip(candidates) {
+            if external_quotes_unique(episode, turns, evidence, &candidate) {
+                extraction.candidates.push(candidate);
+            } else {
+                extraction.rejected.push(InsomniaRejection {
+                    candidate_index: index,
+                    reason: "external wording quote is not uniquely bound".into(),
+                });
+            }
+        }
+        extraction.rejected.sort_by_key(|row| row.candidate_index);
+    }
+    Ok(extraction)
+}
+
+fn external_quotes_unique(
+    episode: &Episode,
+    turns: &[ResolvedTurn],
+    evidence: &[EvidenceTurn],
+    candidate: &InsomniaCandidate,
+) -> bool {
+    let unique = |conversation_id: &str, node_id: &str, quote: &str| {
+        let text = (conversation_id == episode.conversation_id)
+            .then(|| {
+                turns
+                    .iter()
+                    .find(|turn| turn.node_id == node_id)
+                    .map(|turn| turn.content.as_str())
+            })
+            .flatten()
+            .or_else(|| {
+                evidence
+                    .iter()
+                    .find(|turn| turn.conversation_id == conversation_id && turn.node_id == node_id)
+                    .map(|turn| turn.content.as_str())
+            });
+        !quote.is_empty()
+            && text.is_some_and(|text| {
+                text.find(quote)
+                    .is_some_and(|first| text.rfind(quote) == Some(first))
+            })
+    };
+    unique(
+        &episode.conversation_id,
+        &candidate.source_node_id,
+        &candidate.source_quote,
+    ) && [&candidate.authority_source, &candidate.grounding_source]
+        .into_iter()
+        .flatten()
+        .all(|source| unique(&source.conversation_id, &source.node_id, &source.quote))
 }
 
 fn validate_episode_turns(episode: &Episode, turns: &[ResolvedTurn]) -> Result<(), String> {

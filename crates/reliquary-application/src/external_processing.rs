@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn external_mixed_wording_repairs_all_candidates_without_repeating_ledger() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        struct MixedFixture<'a>(&'a AtomicUsize);
+        struct MixedFixture<'a>(&'a AtomicUsize, bool);
         impl GeneralEndpoint for MixedFixture<'_> {
             fn model(&self) -> &str {
                 "external-mixed-fixture"
@@ -275,10 +275,11 @@ mod tests {
                         assert_eq!(name, "insomnia_memory_wording");
                         let mut other = value["candidates"][0].clone();
                         other["source_node_id"] = json!("u2");
-                        other["source_quote"] = if call == 1 {
-                            json!("Invented quote.")
-                        } else {
-                            json!("I prefer clear labels.")
+                        other["source_quote"] = match (call, self.1) {
+                            (1, true) => json!("I prefer clear labels."),
+                            (2, true) => json!("I prefer clear labels. I prefer clear labels."),
+                            (1, false) => json!("Invented quote."),
+                            _ => json!("I prefer clear labels."),
                         };
                         other["title"] = json!("Clear labels");
                         other["content"] = json!("The user prefers clear labels.");
@@ -290,38 +291,56 @@ mod tests {
             }
         }
 
-        let messages: Vec<_> = [
-            ("u1", "I prefer concise answers."),
-            ("u2", "I prefer clear labels."),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, (id, text))| {
-            let descriptor = ExternalMessageDescriptor {
-                reference: ExternalMessageRef {
-                    source_namespace: "host".into(),
-                    conversation_id: "thread".into(),
-                    message_id: id.into(),
-                    content_hash: Sha256::digest(text.as_bytes()).into(),
-                },
-                role: "user".into(),
-                principal_id: Some("alice".into()),
-                timestamp_ns: 17 + index as i64,
-                active: true,
-            };
-            HydratedExternalMessage {
-                descriptor,
-                content: text.into(),
+        for ambiguous in [false, true] {
+            let messages: Vec<_> = [
+                ("u1", "I prefer concise answers."),
+                (
+                    "u2",
+                    if ambiguous {
+                        "I prefer clear labels. I prefer clear labels."
+                    } else {
+                        "I prefer clear labels."
+                    },
+                ),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, (id, text))| {
+                let descriptor = ExternalMessageDescriptor {
+                    reference: ExternalMessageRef {
+                        source_namespace: "host".into(),
+                        conversation_id: "thread".into(),
+                        message_id: id.into(),
+                        content_hash: Sha256::digest(text.as_bytes()).into(),
+                    },
+                    role: "user".into(),
+                    principal_id: Some("alice".into()),
+                    timestamp_ns: 17 + index as i64,
+                    active: true,
+                };
+                HydratedExternalMessage {
+                    descriptor,
+                    content: text.into(),
+                }
+            })
+            .collect();
+            let descriptors: Vec<_> = messages.iter().map(|m| m.descriptor.clone()).collect();
+            let calls = AtomicUsize::new(0);
+            let result = prepare_external_memory(
+                MixedFixture(&calls, ambiguous),
+                "host",
+                &descriptors,
+                &messages,
+            )
+            .unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 3);
+            assert_eq!(result.len(), 2);
+            assert_eq!(result[1].authority.message.message_id, "u2");
+            if ambiguous {
+                assert_eq!(result[1].authority.start, 0);
+                assert_eq!(result[1].authority.end as usize, messages[1].content.len());
             }
-        })
-        .collect();
-        let descriptors: Vec<_> = messages.iter().map(|m| m.descriptor.clone()).collect();
-        let calls = AtomicUsize::new(0);
-        let result =
-            prepare_external_memory(MixedFixture(&calls), "host", &descriptors, &messages).unwrap();
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
-        assert_eq!(result.len(), 2);
-        assert_eq!(result[1].authority.message.message_id, "u2");
+        }
     }
 
     #[test]

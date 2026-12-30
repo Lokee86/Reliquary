@@ -86,7 +86,7 @@ Audit discovery and draft preparation retain a content-free provider failure thr
 
 A held PHY Ego synthesis or verification stage is represented by a null receipt. Reopening a sealed same-owner source cut retries that exact pending stage rather than replaying a permanent idle result. Accepted batches and non-null receipts remain bound to the original cut.
 
-External Memory preparation opts into bounded wording repair when any candidate is rejected, using the same previously accepted ledger. The batch must still be entirely valid and each quote uniquely bound to the hydrated host evidence before a proposal can be returned.
+External Memory preparation opts into bounded wording repair when any candidate is rejected, using the same previously accepted ledger. A verbatim but repeated quote triggers that same repair to obtain a unique contiguous range. The batch must still be entirely valid and each quote uniquely bound to the hydrated host evidence before a proposal can be returned.
 
 ## Code map and protecting tests
 
