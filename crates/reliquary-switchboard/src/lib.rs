@@ -654,6 +654,11 @@ impl fmt::Display for DecisionEndpointError {
 impl std::error::Error for DecisionEndpointError {}
 
 pub trait DecisionEndpoint: Send + Sync {
+    /// Whether this adapter supports native choice confidence maps. A choice
+    /// selected without calibrated probabilities cannot settle an Entity fast path.
+    fn supports_choice_probabilities(&self) -> bool {
+        false
+    }
     fn for_owner(&self, _owner: [u8; 16]) -> Option<std::sync::Arc<dyn DecisionEndpoint>> {
         None
     }

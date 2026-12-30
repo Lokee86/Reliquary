@@ -681,12 +681,13 @@ impl ConfiguredRoutes {
         .clone()
     }
 
-    /// Return an explicitly configured Entity Decision route, not its implicit
-    /// general completion adapter. The normal Entity evaluator owns fallback.
+    /// Return an explicitly configured confidence-bearing Entity Decision route.
+    /// Hosted General adapters cannot supply calibrated choice probabilities.
     pub fn entity_fast_decision_endpoint(&self) -> Option<Arc<dyn DecisionEndpoint>> {
         matches!(self.entity.source, Some(ENTITY_DECISION | SHARED))
             .then(|| self.entity.endpoint.clone())
             .flatten()
+            .filter(|endpoint| endpoint.supports_choice_probabilities())
     }
 
     pub fn embedding_endpoint(&self) -> Option<Arc<dyn EmbeddingEndpoint>> {
