@@ -164,20 +164,26 @@ fn extraction_failure(error: EntityExtractionError) -> GatewayError {
 }
 
 fn remember_extraction_failure(slot: &mut Option<GatewayError>, error: GatewayError) {
-    fn priority(error: &GatewayError) -> u8 {
+    fn priority(error: &GatewayError) -> (u8, Option<std::time::Duration>) {
         match error {
             GatewayError::UnauthorizedRel { .. }
             | GatewayError::UnauthorizedPhy { .. }
             | GatewayError::CredentialRevoked
             | GatewayError::InvalidCredential
             | GatewayError::NativeImportConflict
-            | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => 2,
-            GatewayError::EntityInference {
+            | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict)
+            | GatewayError::EntityInference {
                 failure:
-                    RuntimeEndpointFailure::Backpressure { .. }
-                    | RuntimeEndpointFailure::HttpStatus(429),
-            } => 1,
-            _ => 0,
+                    RuntimeEndpointFailure::InvalidConfiguration
+                    | RuntimeEndpointFailure::HttpStatus(401 | 403 | 404 | 405),
+            } => (2, None),
+            GatewayError::EntityInference {
+                failure: RuntimeEndpointFailure::Backpressure { retry_after },
+            } => (1, *retry_after),
+            GatewayError::EntityInference {
+                failure: RuntimeEndpointFailure::HttpStatus(429),
+            } => (1, None),
+            _ => (0, None),
         }
     }
     if slot
