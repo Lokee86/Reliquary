@@ -609,7 +609,7 @@ fn parse_candidate(v: &Value) -> Result<RawCandidate, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    Ok(RawCandidate {
+    let mut candidate = RawCandidate {
         authority_kind: s("authority_kind")?,
         category: s("category")?,
         memory_type: s("memory_type")?,
@@ -626,7 +626,37 @@ fn parse_candidate(v: &Value) -> Result<RawCandidate, String> {
         authority_source: attribution("authority_source")?,
         grounding_source: attribution("grounding_source")?,
         routing_mentions: mentions,
-    })
+    };
+    rebind_model_routing_mentions(&mut candidate);
+    Ok(candidate)
+}
+
+// The model chooses the literal mention and its field; byte arithmetic is
+// deterministic. Only correct an invalid span when the literal has exactly
+// one occurrence in that same final, trimmed field. Never change its text,
+// field, or count, or guess between repeated (including overlapping) matches.
+// The ordinary candidate validator still checks every resulting byte span.
+fn rebind_model_routing_mentions(candidate: &mut RawCandidate) {
+    for mention in &mut candidate.routing_mentions {
+        let field = match mention.field {
+            TextField::Title => candidate.title.trim(),
+            TextField::Content => candidate.content.trim(),
+        };
+        if mention.text.trim().is_empty()
+            || field.get(mention.start_byte..mention.end_byte) == Some(mention.text.as_str())
+        {
+            continue;
+        }
+        let Some(start) = field.find(&mention.text) else {
+            continue;
+        };
+        let next = start + mention.text.chars().next().unwrap().len_utf8();
+        if field[next..].contains(&mention.text) {
+            continue;
+        }
+        mention.start_byte = start;
+        mention.end_byte = start + mention.text.len();
+    }
 }
 
 fn evidence_turn_json(t: &EvidenceTurn) -> Value {
@@ -723,6 +753,52 @@ mod tests {
     }
     fn ledger(request: Value) -> Value {
         json!({"turns":{"u1":[{"disposition":"retain","authority_kind":"direct","category":"preference","type":"communication","lifecycle":"current","proposition":"The user prefers concise answers.","authority_source_node_id":"","grounding_source_node_id":"","reason":"direct assertion"}]},"evidence_requests":request})
+    }
+    #[test]
+    fn model_routing_mentions_rebind_unique_utf8_in_trimmed_field() {
+        let (ep, turns) = source();
+        let mut response = wording();
+        let candidate = &mut response["candidates"][0];
+        candidate["title"] = json!("  Caf\u{e9} concise answers  ");
+        candidate["routing_mentions"] = json!([
+            {"field":"title","start_byte":5,"end_byte":12,"text":"concise"},
+            {"field":"content","start_byte":0,"end_byte":7,"text":"concise"}
+        ]);
+        let parsed = parse_candidate(candidate).unwrap();
+        assert_eq!(parsed.routing_mentions[0].start_byte, 6);
+        assert_eq!(parsed.routing_mentions[0].end_byte, 13);
+        assert_eq!(parsed.routing_mentions[1].start_byte, 17);
+        assert_eq!(parsed.routing_mentions[1].end_byte, 24);
+        let result = validate_candidates(&ep, &turns, &[], vec![parsed]).unwrap();
+        assert_eq!(result.candidates.len(), 1);
+        assert!(result.rejected.is_empty());
+    }
+
+    #[test]
+    fn model_routing_mentions_never_guess_missing_or_ambiguous_occurrences() {
+        let mut response = wording();
+        let candidate = &mut response["candidates"][0];
+        candidate["title"] = json!("banana");
+        candidate["routing_mentions"] = json!([
+            {"field":"title","start_byte":0,"end_byte":3,"text":"ana"},
+            {"field":"title","start_byte":3,"end_byte":6,"text":"ana"},
+            {"field":"title","start_byte":0,"end_byte":3,"text":"not"},
+            {"field":"title","start_byte":0,"end_byte":1,"text":" "}
+        ]);
+        let parsed = parse_candidate(candidate).unwrap();
+        assert_eq!(parsed.routing_mentions[0].start_byte, 0);
+        assert_eq!(parsed.routing_mentions[0].end_byte, 3);
+        assert_eq!(parsed.routing_mentions[1].start_byte, 3);
+        assert_eq!(parsed.routing_mentions[1].end_byte, 6);
+        assert_eq!(parsed.routing_mentions[2].start_byte, 0);
+        assert_eq!(parsed.routing_mentions[3].start_byte, 0);
+        let (ep, turns) = source();
+        assert!(
+            validate_candidates(&ep, &turns, &[], vec![parsed])
+                .unwrap()
+                .candidates
+                .is_empty()
+        );
     }
     fn wording() -> Value {
         json!({"candidates":[{"authority_kind":"direct","category":"preference","memory_type":"communication","temporal_status":"current","ownership":"project","title":"Concise answers","content":"The user prefers concise answers.","source_node_id":"u1","source_quote":"I prefer concise answers.","authority_source":null,"grounding_source":null,"routing_mentions":[]}]})
