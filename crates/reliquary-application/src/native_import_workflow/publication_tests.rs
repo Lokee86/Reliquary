@@ -581,6 +581,17 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
         );
         assert!(
             writer
+                .claim_native_import_episode(
+                    &b.import_id,
+                    reliquary_owner_session::model::EpisodeId(b.episode_ids[0]),
+                    "worker",
+                    30,
+                    1000,
+                )
+                .is_err()
+        );
+        assert!(
+            writer
                 .bind_native_import_processing(&a.import_id, [1; 32], None)
                 .is_err()
         );

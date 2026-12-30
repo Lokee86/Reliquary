@@ -177,10 +177,18 @@ impl RelWriter {
             .freshness
             .accepted_events_after_snapshot_at(base_cut)
             .into_iter()
-            .filter(|event| event.accepted_turn > base_cut && event.accepted_turn <= settlement_cut)
+            .filter(|event| event.accepted_turn > base_cut)
         {
             if dream_event_ids.contains(&event.event_id) {
                 continue;
+            }
+            if event.accepted_turn > settlement_cut {
+                // A deferred snapshot includes the full physical journal
+                // prefix. Never hide an unrelated event past the accepted
+                // source cut by consuming it into an earlier snapshot.
+                return Err(OwnerSessionError::Record(
+                    "deferred import has non-Dream Freshness effects beyond its Archive cut".into(),
+                ));
             }
             let event_id: [u8; 32] = Sha256::digest(
                 [
