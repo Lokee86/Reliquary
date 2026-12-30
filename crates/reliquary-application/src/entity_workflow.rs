@@ -14,8 +14,8 @@ use reliquary_owner_session::model::{
     MemoryBody, MemoryBodyId, MemoryId, NodeRef, PayloadState, Relation, RelationKind,
 };
 use reliquary_owner_session::{OwnerSessionError, PhySession, RelSession};
-use reliquary_switchboard::GeneralEndpoint;
-use std::fmt;
+use reliquary_switchboard::{DecisionEndpoint, GeneralEndpoint, RuntimeEndpointFailure};
+use std::{fmt, sync::Arc};
 
 /// An immutable owner-qualified Memory identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -169,6 +169,7 @@ pub enum EntityWorkflowError {
     CandidateLimit,
     OwnerRead(String),
     Evaluator(String),
+    Endpoint(RuntimeEndpointFailure),
 }
 
 impl fmt::Display for EntityWorkflowError {
@@ -182,6 +183,7 @@ impl fmt::Display for EntityWorkflowError {
             Self::CandidateLimit => f.write_str("too many same-owner Entity candidates"),
             Self::OwnerRead(reason) => write!(f, "owner read failed: {reason}"),
             Self::Evaluator(reason) => write!(f, "Entity evaluator failed: {reason}"),
+            Self::Endpoint(_) => f.write_str("Entity inference provider failed"),
         }
     }
 }
@@ -210,6 +212,17 @@ pub struct EntityResolutionProposal {
 }
 
 impl EntityResolutionProposal {
+    /// Compare the exact owner-local evidence for an already evaluated mention.
+    pub fn matches_prepared(&self, current: &PreparedEntityMention) -> bool {
+        self.owner_id == current.owner_id
+            && self.memory_id == current.memory_id
+            && self.memory_revision == current.memory_revision
+            && self.body_id == current.body_id
+            && self.mention == current.mention
+            && self.candidates == current.candidates
+            && self.existing_resolution == current.existing_resolution
+    }
+
     pub fn outcome(&self) -> ResolutionOutcome {
         self.outcome
     }
@@ -332,7 +345,18 @@ impl PreparedEntityMention {
         self,
         endpoint: E,
     ) -> Result<EntityResolutionProposal, EntityWorkflowError> {
-        self.evaluate_mention(&EntityModelEvaluator::new(endpoint), true)
+        self.evaluate_with_processing_routes(endpoint, None)
+    }
+
+    pub fn evaluate_with_processing_routes<E: GeneralEndpoint>(
+        self,
+        endpoint: E,
+        decision: Option<Arc<dyn DecisionEndpoint>>,
+    ) -> Result<EntityResolutionProposal, EntityWorkflowError> {
+        self.evaluate_mention(
+            &EntityModelEvaluator::new(endpoint).with_decision_endpoint(decision),
+            true,
+        )
     }
 
     fn evaluate_mention<E: GeneralEndpoint>(
@@ -358,7 +382,7 @@ impl PreparedEntityMention {
                     reliquary_switchboard::GeneralEndpointError::InvalidResponse(_),
                 ),
             ) if recover => unresolved(),
-            Err(error) => return Err(EntityWorkflowError::Evaluator(error.to_string())),
+            Err(error) => return Err(workflow_evaluator_error(error)),
         };
         let admission = if outcome.decision == ResolutionDecision::CreateNew {
             let evaluate = || evaluator.admit(&self.body, &self.mention, &[]);
@@ -389,7 +413,7 @@ impl PreparedEntityMention {
                     outcome = unresolved();
                     None
                 }
-                Err(error) => return Err(EntityWorkflowError::Evaluator(error.to_string())),
+                Err(error) => return Err(workflow_evaluator_error(error)),
             }
         } else {
             None
@@ -405,6 +429,18 @@ impl PreparedEntityMention {
             outcome,
             admission,
         })
+    }
+}
+
+fn workflow_evaluator_error(error: EntityResolverError) -> EntityWorkflowError {
+    match error {
+        EntityResolverError::Endpoint(error) => {
+            EntityWorkflowError::Endpoint(RuntimeEndpointFailure::from(&error))
+        }
+        EntityResolverError::DecisionEndpoint(error) => {
+            EntityWorkflowError::Endpoint(RuntimeEndpointFailure::from(&error))
+        }
+        error => EntityWorkflowError::Evaluator(error.to_string()),
     }
 }
 

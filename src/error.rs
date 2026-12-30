@@ -248,6 +248,7 @@ impl From<GatewayError> for ProductError {
             GatewayError::UnknownOwner(_)
             | GatewayError::RetrievalUnavailable(_)
             | GatewayError::PerceptionInference { .. }
+            | GatewayError::EntityInference { .. }
             | GatewayError::RegistryPoisoned
             | GatewayError::HostAdapter(_) => ProductErrorKind::Unavailable,
             GatewayError::UnsupportedHostCapability(_)
@@ -263,9 +264,8 @@ impl From<GatewayError> for ProductError {
             | GatewayError::ProjectSource(_) => ProductErrorKind::Verification,
         };
         let diagnostic = match &error {
-            GatewayError::PerceptionInference { failure, .. } => {
-                DiagnosticDetail::inference(*failure)
-            }
+            GatewayError::PerceptionInference { failure, .. }
+            | GatewayError::EntityInference { failure } => DiagnosticDetail::inference(*failure),
             GatewayError::HostStatusUnknown => {
                 DiagnosticDetail::new(DiagnosticCode::DeliveryUnconfirmed)
             }

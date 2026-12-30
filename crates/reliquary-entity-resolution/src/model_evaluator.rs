@@ -3,7 +3,9 @@ use crate::{
     ResolutionDecision, ResolutionJudgment, ResolutionOutcome, TextField, evaluate_judgment,
 };
 use reliquary_memory_core::MemoryBody;
-use reliquary_switchboard::{DecisionEndpoint, GeneralEndpoint, GeneralEndpointError};
+use reliquary_switchboard::{
+    DecisionEndpoint, DecisionEndpointError, GeneralEndpoint, GeneralEndpointError,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -81,6 +83,7 @@ pub enum AdmissionDecision {
 #[derive(Debug)]
 pub enum EntityResolverError {
     Endpoint(GeneralEndpointError),
+    DecisionEndpoint(DecisionEndpointError),
     InvalidOutput(String),
 }
 impl From<GeneralEndpointError> for EntityResolverError {
@@ -92,6 +95,7 @@ impl std::fmt::Display for EntityResolverError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Endpoint(e) => write!(f, "{e}"),
+            Self::DecisionEndpoint(_) => f.write_str("Entity Decision inference provider failed"),
             Self::InvalidOutput(m) => write!(f, "invalid Entity model output: {m}"),
         }
     }
@@ -157,6 +161,7 @@ impl<E: GeneralEndpoint> EntityModelEvaluator<E> {
             }
             if let Some(outcome) =
                 crate::decision_fast_path::try_fast_path(decision.as_ref(), &payload, candidates)
+                    .map_err(EntityResolverError::DecisionEndpoint)?
             {
                 return Ok(outcome);
             }
@@ -656,10 +661,20 @@ mod tests {
                 ResolutionDecision::Unresolved
             );
         }
+        struct MustNotCallDecision;
+        impl DecisionEndpoint for MustNotCallDecision {
+            fn model(&self) -> &str {
+                "unneeded-decision-test"
+            }
+
+            fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+                panic!("Decision has no admissible same-surface candidate")
+            }
+        }
         let mut unrelated = candidate();
         unrelated.exact_surface = false;
         let evaluator = EntityModelEvaluator::new(Stub(Mutex::new(vec![fallback])))
-            .with_decision_endpoint(Some(Arc::new(DecisionStub(Some(response(0.99, 0.0))))));
+            .with_decision_endpoint(Some(Arc::new(MustNotCallDecision)));
         assert_eq!(
             evaluator
                 .resolve(&body(), &mention(), &[unrelated])
@@ -667,6 +682,29 @@ mod tests {
                 .decision,
             ResolutionDecision::Unresolved
         );
+    }
+
+    #[test]
+    fn decision_fast_path_does_not_switch_providers_after_429_or_refusal() {
+        struct Blocked(u16);
+        impl DecisionEndpoint for Blocked {
+            fn model(&self) -> &str {
+                "restricted-decision-test"
+            }
+
+            fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+                Err(DecisionEndpointError::HttpStatus(self.0))
+            }
+        }
+        for status in [429, 403] {
+            let evaluator = EntityModelEvaluator::new(Stub(Mutex::new(Vec::new())))
+                .with_decision_endpoint(Some(Arc::new(Blocked(status))));
+            assert!(matches!(
+                evaluator.resolve(&body(), &mention(), &[candidate()]),
+                Err(EntityResolverError::DecisionEndpoint(DecisionEndpointError::HttpStatus(actual)))
+                    if actual == status
+            ));
+        }
     }
 
     #[test]

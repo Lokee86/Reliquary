@@ -18,7 +18,9 @@ use reliquary_application::processing_plan::{
     import_plan_identity, import_stages, inspect_insomnia_work,
 };
 use reliquary_owner_session::{ImportControlProgress, ImportRetryTarget, model::EpisodeId};
-use reliquary_switchboard::{EmbeddingEndpoint, GeneralEndpoint, ProcessingRouteIdentity};
+use reliquary_switchboard::{
+    DecisionEndpoint, EmbeddingEndpoint, GeneralEndpoint, ProcessingRouteIdentity,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -33,6 +35,23 @@ pub struct InsomniaRunOptions {
     pub lease_duration_ns: i64,
     pub live_selection: LiveProcessingSelection,
     pub import_target: ImportProcessingTarget,
+}
+
+/// Optional independently configured Entity-stage execution settings.
+pub struct EntityProcessingOptions {
+    pub decision: Option<Arc<dyn DecisionEndpoint>>,
+    pub extraction_workers: usize,
+    pub resolution_workers: usize,
+}
+
+impl Default for EntityProcessingOptions {
+    fn default() -> Self {
+        Self {
+            decision: None,
+            extraction_workers: 1,
+            resolution_workers: 1,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -127,6 +146,19 @@ impl ProcessingLive {
             work: work.clone(),
             stage,
             route: LiveRoute::General,
+        })
+    }
+
+    pub(crate) fn decision(
+        work: &Arc<LiveWork>,
+        stage: LiveStage,
+        endpoint: Arc<dyn DecisionEndpoint>,
+    ) -> Arc<dyn DecisionEndpoint> {
+        Arc::new(ObservedEndpoint {
+            endpoint,
+            work: work.clone(),
+            stage,
+            route: LiveRoute::Decision,
         })
     }
 
@@ -268,12 +300,16 @@ pub(super) fn processing_diagnostic(
     provider: Option<DiagnosticDetail>,
 ) -> DiagnosticDetail {
     let boundary = work_failure(error);
-    if matches!(
-        boundary.code(),
-        DiagnosticCode::AuthorizationDenied
-            | DiagnosticCode::AuthorizationRevoked
-            | DiagnosticCode::Conflict
-    ) {
+    // A pool's sticky failed call must not be displaced by another worker's
+    // later success or a different transient LiveWork observation.
+    if matches!(error, GatewayError::EntityInference { .. })
+        || matches!(
+            boundary.code(),
+            DiagnosticCode::AuthorizationDenied
+                | DiagnosticCode::AuthorizationRevoked
+                | DiagnosticCode::Conflict
+        )
+    {
         boundary
     } else {
         provider.unwrap_or(boundary)
@@ -308,6 +344,41 @@ impl Gateway {
         archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
         archive_enabled: bool,
     ) -> Result<ProcessingJob, GatewayError> {
+        self.start_processing_with_entities(
+            instance,
+            owner,
+            endpoint,
+            ownership,
+            dream,
+            entity_extraction,
+            entity,
+            embedding,
+            route_identity,
+            retry_episode,
+            options,
+            archive_layout,
+            archive_enabled,
+            EntityProcessingOptions::default(),
+        )
+    }
+
+    pub fn start_processing_with_entities(
+        &self,
+        instance: Arc<Instance>,
+        owner: OwnerId,
+        endpoint: Option<Arc<dyn GeneralEndpoint>>,
+        ownership: Option<Arc<dyn GeneralEndpoint>>,
+        dream: Option<Arc<dyn GeneralEndpoint>>,
+        entity_extraction: Option<Arc<dyn GeneralEndpoint>>,
+        entity: Option<Arc<dyn GeneralEndpoint>>,
+        embedding: Option<Arc<dyn EmbeddingEndpoint>>,
+        route_identity: ProcessingRouteIdentity,
+        retry_episode: Option<EpisodeId>,
+        options: InsomniaRunOptions,
+        archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
+        archive_enabled: bool,
+        entity_options: EntityProcessingOptions,
+    ) -> Result<ProcessingJob, GatewayError> {
         if !Arc::ptr_eq(&self.owners, &instance.owners) {
             return Err(GatewayError::HostAdapter(
                 "processing Instance belongs to another Gateway".into(),
@@ -317,6 +388,8 @@ impl Gateway {
             options.import_id.is_some() || options.live_selection.drains_insomnia();
         if !(1..=MAX_PROCESS_EPISODES).contains(&options.max_episodes)
             || options.lease_duration_ns <= 0
+            || !(1..=16).contains(&entity_options.extraction_workers)
+            || !(1..=16).contains(&entity_options.resolution_workers)
         {
             return Err(GatewayError::HostAdapter(
                 "invalid processing bounds".into(),
@@ -488,6 +561,7 @@ impl Gateway {
                                         dream,
                                         entity_extraction,
                                         entity,
+                                        entity_options,
                                         embedding,
                                         dream_policy: route_identity.live_dream,
                                         archive_layout,
@@ -541,6 +615,7 @@ impl Gateway {
                                         dream,
                                         entity_extraction,
                                         entity,
+                                        entity_options,
                                         embedding,
                                         dream_policy: route_identity.live_dream,
                                         archive_layout,
@@ -927,3 +1002,57 @@ impl Instance {
         ))
     }
 }
+
+#[cfg(test)]
+mod entity_pool_diagnostics_tests {
+    use super::*;
+    use reliquary_switchboard::RuntimeEndpointFailure;
+    use std::time::Duration;
+
+    #[test]
+    fn entity_pool_preserves_backpressure_after_siblings_drain() {
+        let error = GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::Backpressure {
+                retry_after: Some(Duration::from_secs(3)),
+            },
+        };
+        let unrelated = DiagnosticDetail::inference(RuntimeEndpointFailure::InvalidResponse);
+        for observed in [None, Some(unrelated)] {
+            let diagnostic = processing_diagnostic(&error, observed);
+            assert_eq!(diagnostic.code(), DiagnosticCode::InferenceBackpressure);
+            assert_eq!(diagnostic.retry_delay(), Some(Duration::from_secs(3)));
+        }
+    }
+
+    #[test]
+    fn entity_pool_defers_local_capacity_without_pausing_provider() {
+        let error = GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::LocalCapacityTimeout,
+        };
+        let diagnostic = processing_diagnostic(&error, None);
+        assert_eq!(
+            diagnostic.code(),
+            DiagnosticCode::LocalInferenceCapacityTimeout
+        );
+        assert!(diagnostic.is_processing_retry());
+        assert!(!diagnostic.pauses_provider());
+        assert!(!diagnostic.blocks_provider());
+        assert!(!crate::diagnostics::retry_provider_call(
+            RuntimeEndpointFailure::LocalCapacityTimeout
+        ));
+    }
+
+    #[test]
+    fn entity_pool_preserves_hard_provider_block() {
+        let error = GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::HttpStatus(403),
+        };
+        let unrelated = DiagnosticDetail::inference(RuntimeEndpointFailure::RequestFailed);
+        let diagnostic = processing_diagnostic(&error, Some(unrelated));
+        assert!(diagnostic.blocks_provider());
+        assert!(!diagnostic.is_processing_retry());
+    }
+}
+#[cfg(test)]
+#[path = "entity_resolution_parallel_tests.rs"]
+mod entity_resolution_parallel_tests;
