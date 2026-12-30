@@ -732,7 +732,7 @@ impl RelPreparation<'_, '_> {
         let model = self.routes.general.operation_model("ego.rel_verify");
         digest.update((model.len() as u64).to_le_bytes());
         digest.update(model.as_bytes());
-        if let Some(contract) = self.routes.general.contract_digest("ego.rel_verify") {
+        if let Some(contract) = self.routes.general.rejection_digest("ego.rel_verify") {
             digest.update([1]);
             digest.update(contract);
         } else {
