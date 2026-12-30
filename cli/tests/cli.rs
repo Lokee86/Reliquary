@@ -977,6 +977,34 @@ fn mem0_migration_preview_apply_reopen_and_private_routing() {
     };
     let rel_before = fs::read(&rel).unwrap();
     let phy_before = fs::read(&phy).unwrap();
+    // A REL grant does not authorize the explicitly selected PHY or publication.
+    {
+        let gateway = Gateway::new();
+        let rel_owner = gateway.mount_rel(&Rel::open(&rel).unwrap(), false).unwrap();
+        let phy_owner = gateway
+            .mount_phylactery(&Phylactery::open(&phy).unwrap(), false)
+            .unwrap();
+        let token = "mem0-migration-view-only-fixture-000";
+        let (admission, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+            "fixture",
+            token,
+            [OwnerGrant::ViewRel(rel_owner)],
+        )])
+        .install(&gateway)
+        .unwrap();
+        let instance = admission.authenticate(token).unwrap();
+        let map_bytes = fs::read(&mapping).unwrap();
+        assert!(
+            instance
+                .migrate_mem0(rel_owner, Some(phy_owner), &source_bytes, &map_bytes, false)
+                .is_err()
+        );
+        assert!(
+            instance
+                .migrate_mem0(rel_owner, None, &source_bytes, &map_bytes, true)
+                .is_err()
+        );
+    }
     let preview = run(&arguments);
     let report = &preview["result"];
     assert_eq!(report["source_count"], 5);
@@ -1016,6 +1044,26 @@ fn mem0_migration_preview_apply_reopen_and_private_routing() {
             .to_string()
             .contains("Another user's private details.")
     );
+    let search = run(&[
+        "rel",
+        "search",
+        rel.to_str().unwrap(),
+        "--query",
+        "blue door",
+        "--mode",
+        "lexical",
+    ]);
+    assert_eq!(search["result"]["memories"][0]["memory_id"], shared_id);
+    let private_search = run(&[
+        "rel",
+        "search",
+        rel.to_str().unwrap(),
+        "--query",
+        "private favorite",
+        "--mode",
+        "lexical",
+    ]);
+    assert!(!private_search.to_string().contains(private_id));
     let provenance = run(&[
         "rel",
         "memory",
