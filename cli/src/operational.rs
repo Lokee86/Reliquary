@@ -325,10 +325,33 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
             ));
         }
     };
-    let emit_live_status = |event, output: &mut W| -> Result<(), ProductError> {
+    let mut last_stages = None;
+    let mut emit_live_status = |event, output: &mut W| -> Result<(), ProductError> {
         if live_status {
             let status = job.live_status()?;
             let destination_status = job.live_destination_status()?;
+            let stages = (
+                status
+                    .items
+                    .iter()
+                    .map(|item| item.stage)
+                    .collect::<Vec<_>>(),
+                destination_status.as_ref().map(|status| {
+                    status
+                        .items
+                        .iter()
+                        .map(|item| item.stage)
+                        .collect::<Vec<_>>()
+                }),
+            );
+            let event = if event == "heartbeat"
+                && last_stages.as_ref().is_some_and(|last| *last != stages)
+            {
+                "stage_transition"
+            } else {
+                event
+            };
+            last_stages = Some(stages);
             write_progress_line(
                 output,
                 &json!({
@@ -356,6 +379,12 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
             next_report = Instant::now() + Duration::from_secs(1);
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if live_status {
+        write_progress_line(
+            progress_output,
+            &json!({"operation":"processing_progress","event":"terminal","report":job.poll()?}),
+        )?;
     }
     emit_live_status("terminal", progress_output)?;
     let report = job.join()?;

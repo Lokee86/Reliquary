@@ -95,10 +95,45 @@ impl ProcessingJob {
     }
 
     pub fn poll(&self) -> Result<ProcessingReport, GatewayError> {
-        self.report
+        let mut report = self
+            .report
             .lock()
-            .map(|report| report.clone())
-            .map_err(|_| GatewayError::RegistryPoisoned)
+            .map_err(|_| GatewayError::RegistryPoisoned)?
+            .clone();
+        self.project_stage_counts(&mut report)?;
+        Ok(report)
+    }
+
+    fn project_stage_counts(&self, report: &mut ProcessingReport) -> Result<(), GatewayError> {
+        self.instance.ensure_credential_active()?;
+        if let Some(phy) = self.destination {
+            self.instance.authorize_routed_owners(self.owner, phy)?;
+        }
+        for progress in &mut report.stages {
+            if !matches!(
+                progress.state,
+                StageState::Executed | StageState::Held | StageState::Deferred | StageState::Failed
+            ) {
+                continue;
+            }
+            let stage = match progress.stage {
+                ImportStage::Dream => LiveStage::Dream,
+                ImportStage::EntityExtraction => LiveStage::EntityExtraction,
+                ImportStage::Entity => LiveStage::EntityResolution,
+                ImportStage::Vectors => LiveStage::Vectors,
+                _ => continue,
+            };
+            // Owner-local coverage is at least the accumulated committed
+            // source count. Exact separate denominators live in the snapshots;
+            // an owner whose stage has not been observed is not a known zero.
+            let rel = self.live.rel.counts_for_stage(stage);
+            let phy = self.live.phy.counts_for_stage(stage);
+            if rel.is_some() || phy.is_some() {
+                progress.completed = rel.map_or(0, |counts| counts.completed)
+                    + phy.map_or(0, |counts| counts.completed);
+            }
+        }
+        Ok(())
     }
 
     pub fn live_status(&self) -> Result<LiveStatusSnapshot, GatewayError> {
@@ -120,11 +155,14 @@ impl ProcessingJob {
     }
 
     pub fn join(mut self) -> Result<ProcessingReport, GatewayError> {
-        self.worker
+        let mut report = self
+            .worker
             .take()
             .expect("live processing handle")
             .join()
-            .map_err(|_| GatewayError::HostAdapter("owner processing worker panicked".into()))?
+            .map_err(|_| GatewayError::HostAdapter("owner processing worker panicked".into()))??;
+        self.project_stage_counts(&mut report)?;
+        Ok(report)
     }
 }
 

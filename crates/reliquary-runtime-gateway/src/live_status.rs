@@ -593,6 +593,17 @@ impl LiveWork {
         }
     }
 
+    /// Read the last count for this exact registered work, including a
+    /// terminal/unobserved owner substage. Never consult unrelated workflows.
+    pub(crate) fn counts_for_stage(&self, stage: LiveStage) -> Option<LiveCounts> {
+        let (mount, id) = self.registration.as_ref()?;
+        let mount = mount.upgrade()?;
+        let entry = lock(&mount.0).active.get(id)?.clone();
+        (entry.item.stage == Some(stage) && (entry.binding)())
+            .then_some(entry.item.counts)
+            .flatten()
+    }
+
     /// Stage entry/reopen count projection must not claim a new commit.
     pub(crate) fn set_counts(&self, stage: LiveStage, counts: LiveCounts) {
         self.update(|entry| {
