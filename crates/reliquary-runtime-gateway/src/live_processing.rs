@@ -285,6 +285,7 @@ pub(crate) fn run_live_stages(
                                         stopped,
                                         || Ok(()),
                                         now_ns,
+                                        || Ok(()),
                                     )?
                                 {
                                     break;

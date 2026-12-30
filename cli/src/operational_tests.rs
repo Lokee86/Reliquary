@@ -745,6 +745,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         "--max-episodes",
         "1",
     ];
+    let status = || {
+        cli.json(&[
+            "rel", "dream", "status", rel, "--import", import_id, "--phy", phy,
+        ])
+    };
+    let before_dream = status();
+    assert_eq!(before_dream["progress"]["import_id"], import_id);
+    assert!(before_dream["progress"]["rel"].is_null());
+    assert!(before_dream["progress"]["phy"].is_null());
     let mut through_entity = process;
     through_entity[6] = "entity-resolution";
     let entity = cli.json(&through_entity);
@@ -764,6 +773,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(stages[0]["completed"], 2);
     assert_eq!(stages[2]["completed"], 2);
     assert_eq!(stages[3]["completed"], 1);
+    let after_dream = status();
+    for owner in ["rel", "phy"] {
+        assert_eq!(after_dream["progress"][owner]["source_total"], 1);
+        assert_eq!(after_dream["progress"][owner]["settled"], 1);
+        assert_eq!(after_dream["progress"][owner]["remaining"], 0);
+        assert!(after_dream["progress"][owner]["capture_pairs"].is_null());
+    }
+    let no_phy = cli.json(&["rel", "dream", "status", rel, "--import", import_id]);
+    assert!(no_phy["progress"]["phy"].is_null());
     let settled_phy = cli.json(&["phy", "memory", "list", phy]);
     assert!(matches!(
         only(&settled_phy["page"]["items"])["value"]["lifecycle_state"].as_str(),
@@ -804,6 +822,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(report["report"]["insomnia"]["rel_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["phy_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(status()["progress"], after_dream["progress"]);
     let sealed_requests = tracked_calls();
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);

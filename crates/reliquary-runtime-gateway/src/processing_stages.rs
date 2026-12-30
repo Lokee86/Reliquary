@@ -98,6 +98,16 @@ pub(crate) fn run_import_stages(
             LiveStage::Dream,
             endpoint.clone(),
         ));
+        let observe = || {
+            status.native_dream_progress(instance.import_dream_counts_for(
+                owner,
+                destination,
+                import_id,
+                &routed,
+            )?);
+            Ok::<_, GatewayError>(())
+        };
+        observe()?;
         let mut count = 0;
         let run = FixedDreamRun {
             scope: FixedDreamRun::live_scope(
@@ -125,12 +135,13 @@ pub(crate) fn run_import_stages(
                     stopped,
                     || Ok(()),
                     now_ns,
+                    observe,
                 )?
             {
                 break;
             }
             count += page.len();
-            status.committed(LiveStage::Dream, None);
+            observe()?;
         }
         Ok(count)
     };
@@ -178,6 +189,19 @@ pub(crate) fn run_import_stages(
             } else {
                 ProcessingState::Incomplete
             });
+        }
+        live.rel.running(LiveStage::Dream);
+        live.rel
+            .native_dream_progress(instance.import_dream_counts_for(
+                owner,
+                owner,
+                import_id,
+                &targets[0].1,
+            )?);
+        if let Some(destination) = phy {
+            live.owner(false, LiveStage::Dream).native_dream_progress(
+                instance.import_dream_counts_for(owner, destination, import_id, &routed)?,
+            );
         }
         if let Some(destination) = routed_phy {
             let settled = instance.with_entity_phy_writer(destination, |writer| {
@@ -349,6 +373,24 @@ pub(crate) fn run_import_stages(
                         )
                     })?;
                     let memories = &targets[0].1;
+                    live.rel.running(LiveStage::Dream);
+                    let observe = || {
+                        live.rel.native_dream_progress(
+                            instance.import_dream_counts_for(owner, owner, import_id, memories)?,
+                        );
+                        Ok::<_, GatewayError>(())
+                    };
+                    observe()?;
+                    if let Some(destination) = phy {
+                        live.owner(false, LiveStage::Dream).native_dream_progress(
+                            instance.import_dream_counts_for(
+                                owner,
+                                destination,
+                                import_id,
+                                &routed,
+                            )?,
+                        );
+                    }
                     if memories.is_empty() && routed_phy.is_none() {
                         return Ok(0);
                     }
@@ -383,11 +425,12 @@ pub(crate) fn run_import_stages(
                             stopped,
                             || Ok(()),
                             now_ns,
+                            observe,
                         )?;
                         if !complete {
                             return Err(GatewayError::HostStatusUnknown);
                         }
-                        live.rel.committed(LiveStage::Dream, None);
+                        observe()?;
                         count += page.len();
                     }
                     Ok(count + settle_phy(profile, endpoint)?)
