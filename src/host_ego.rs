@@ -106,6 +106,45 @@ impl Instance {
         runtime: &ConfiguredRuntime,
         count_tokens: impl Fn(&str) -> u64 + Send + Sync + 'static,
     ) -> Result<EgoWorkerHandle, ProductError> {
+        self.start_ego_worker_inner(
+            phy,
+            source_rels,
+            protected_profile_dir,
+            runtime,
+            count_tokens,
+            false,
+        )
+    }
+
+    /// Explicit import drain: refresh the PHY even when fewer than five
+    /// distinct Memories changed. Does not change routine managed cadence.
+    pub fn start_ego_import_worker(
+        &self,
+        phy: OwnerId,
+        source_rels: &[OwnerId],
+        protected_profile_dir: &Path,
+        runtime: &ConfiguredRuntime,
+        count_tokens: impl Fn(&str) -> u64 + Send + Sync + 'static,
+    ) -> Result<EgoWorkerHandle, ProductError> {
+        self.start_ego_worker_inner(
+            phy,
+            source_rels,
+            protected_profile_dir,
+            runtime,
+            count_tokens,
+            true,
+        )
+    }
+
+    fn start_ego_worker_inner(
+        &self,
+        phy: OwnerId,
+        source_rels: &[OwnerId],
+        protected_profile_dir: &Path,
+        runtime: &ConfiguredRuntime,
+        count_tokens: impl Fn(&str) -> u64 + Send + Sync + 'static,
+        refresh_phy_below_cadence: bool,
+    ) -> Result<EgoWorkerHandle, ProductError> {
         self.require(OwnerGrant::OperatePhylactery(phy))?;
         for &owner in source_rels {
             self.require_rel_read(owner)?;
@@ -127,7 +166,7 @@ impl Instance {
             )
         })?;
         let binding = runtime.processing_route_identity();
-        Ok(self.gateway.inner.start_ego_worker_with_perception(
+        Ok(self.gateway.inner.start_ego_worker_with_phy_refresh(
             self.inner.clone(),
             phy.into(),
             source_rels.iter().copied().map(Into::into).collect(),
@@ -140,6 +179,7 @@ impl Instance {
                 count_tokens: Arc::new(count_tokens),
             },
             Some(&self.gateway.perception),
+            refresh_phy_below_cadence,
         )?)
     }
 
