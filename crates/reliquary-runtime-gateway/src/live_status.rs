@@ -824,6 +824,23 @@ where
         self.endpoint.borrow().model()
     }
 
+    fn input_privacy_policy(&self) -> u32 {
+        self.endpoint.borrow().input_privacy_policy()
+    }
+    fn embed_archive_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.work
+            .borrow()
+            .call_provider(self.stage, self.route, || {
+                let endpoint = self.endpoint.borrow();
+                let rows = endpoint.embed_archive_bounded(mode, inputs, max)?;
+                self.checked_embedding_rows(endpoint, inputs.len(), rows)
+            })
+    }
     fn dimensions(&self) -> u32 {
         self.endpoint.borrow().dimensions()
     }

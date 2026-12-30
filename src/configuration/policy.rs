@@ -72,9 +72,121 @@ pub const SYSTEMS: &[&str] = &[
     "retrieval",
     "memory_context",
 ];
+/// Optional outbound redaction, inherited from the all-systems policy unless overridden.
+/// Provider selectors use exact, lowercase hostnames. Unknown downstream recipients fail closed.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RedactionSettings {
+    pub credentials: bool,
+    pub pii: bool,
+    pub include_providers: Vec<String>,
+    pub exclude_providers: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "distinct",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub provider_overrides: BTreeMap<String, RedactionCategoryOverride>,
+}
+
+/// Override one or both categories for a particular selected provider.
+/// Missing categories inherit the enclosing redaction policy.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RedactionCategoryOverride {
+    pub credentials: Option<bool>,
+    pub pii: Option<bool>,
+}
+impl RedactionSettings {
+    fn validate(&self) -> Result<(), Error> {
+        let valid = |name: &str| {
+            !name.is_empty()
+                && !name.ends_with('.')
+                && name.len() <= 253
+                && name.bytes().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-' | b':')
+                })
+        };
+        let valid_list = |names: &[String]| {
+            names.len() <= 128
+                && names.iter().all(|n| valid(n))
+                && names.iter().collect::<BTreeSet<_>>().len() == names.len()
+        };
+        range(
+            valid_list(&self.include_providers)
+                && valid_list(&self.exclude_providers)
+                && self.provider_overrides.len() <= 128
+                && self.provider_overrides.keys().all(|name| valid(name)),
+            "invalid redaction provider filters",
+        )
+    }
+    fn eligible(&self, host: &str) -> bool {
+        !self.exclude_providers.iter().any(|p| p == host)
+            && (self.include_providers.is_empty()
+                || self.include_providers.iter().any(|p| p == host))
+    }
+    fn direct(&self, host: &str) -> (bool, bool) {
+        if !self.eligible(host) {
+            return (false, false);
+        }
+        let selected = self.provider_overrides.get(host);
+        (
+            selected
+                .and_then(|p| p.credentials)
+                .unwrap_or(self.credentials),
+            selected.and_then(|p| p.pii).unwrap_or(self.pii),
+        )
+    }
+    /// Determine the actual required categories before transmission. For an
+    /// unattributed host or a known aggregator, take the union over possible
+    /// recipients. An absent provider identity can never select an exemption.
+    pub(crate) fn effective(&self, host: Option<&str>) -> Option<Self> {
+        let normalized = host.map(|h| {
+            h.trim_matches(['[', ']'])
+                .trim_end_matches('.')
+                .to_ascii_lowercase()
+        });
+        let host = normalized.as_deref().filter(|h| !h.is_empty());
+        let (credentials, pii) = match host {
+            Some(host) if !matches!(host, "openrouter.ai" | "api.openrouter.ai") => {
+                self.direct(host)
+            }
+            _ => {
+                let mut categories = if self.include_providers.is_empty() {
+                    (self.credentials, self.pii)
+                } else {
+                    (false, false)
+                };
+                for possible in self
+                    .include_providers
+                    .iter()
+                    .chain(self.provider_overrides.keys())
+                {
+                    let (credentials, pii) = self.direct(possible);
+                    categories.0 |= credentials;
+                    categories.1 |= pii;
+                }
+                // The immediate router is itself a possible recipient.
+                if let Some(host) = host {
+                    let (credentials, pii) = self.direct(host);
+                    categories.0 |= credentials;
+                    categories.1 |= pii;
+                }
+                categories
+            }
+        };
+        (credentials || pii).then(|| Self {
+            credentials,
+            pii,
+            ..Default::default()
+        })
+    }
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SystemSettings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redaction: Option<RedactionSettings>,
     pub mode: Option<SystemMode>,
     pub workers: Option<usize>,
     pub pool_size: Option<usize>,
@@ -135,6 +247,8 @@ pub struct OwnerPolicy {
 #[serde(deny_unknown_fields)]
 pub struct RuntimePolicy {
     pub format_version: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redaction: Option<RedactionSettings>,
     #[serde(default)]
     pub limits: InferenceLimits,
     #[serde(default, deserialize_with = "distinct")]
@@ -157,6 +271,7 @@ impl Default for RuntimePolicy {
     fn default() -> Self {
         Self {
             format_version: 1,
+            redaction: None,
             limits: Default::default(),
             systems: Default::default(),
             operations: Default::default(),
@@ -171,6 +286,7 @@ impl Default for RuntimePolicy {
 
 #[derive(Clone)]
 pub(crate) struct Resolved {
+    pub redaction: Option<RedactionSettings>,
     pub systems: BTreeMap<String, SystemSettings>,
     pub operations: BTreeMap<String, OperationSettings>,
     pub retrieval: RetrievalConfig,
@@ -180,6 +296,12 @@ pub(crate) struct Resolved {
 }
 
 impl Resolved {
+    pub fn redaction(&self, system: &str) -> Option<&RedactionSettings> {
+        self.systems
+            .get(system)
+            .and_then(|s| s.redaction.as_ref())
+            .or(self.redaction.as_ref())
+    }
     pub fn mode(&self, name: &str) -> SystemMode {
         self.systems
             .get(name)
@@ -277,7 +399,7 @@ impl RuntimePolicy {
         "insomnia":{"max_episodes":[1,1024],"lease_duration_ms":[1000,86400000]},
         "archive":{"turns":8,"overlap":2,"passage_bytes":12000},
         "limits":{"inference_in_flight":[1,1024],"background_in_flight":[1,1024],"max_requests":"per runtime","wait_timeout_ms":[1,3600000]},
-        "max_preset_bytes":MAX_PRESET_BYTES})
+        "redaction":{"scope":["all_systems","system"],"categories":["credentials","pii"],"provider_filters":["include_providers","exclude_providers"],"provider_overrides":true},"max_preset_bytes":MAX_PRESET_BYTES})
     }
     pub fn effective(
         &self,
@@ -308,6 +430,17 @@ impl RuntimePolicy {
                     v["workers"] = json!(r.workers(s));
                     v["workers_origin"] = json!(origin(|o| o.workers.is_some()));
                 }
+                v["redaction"] = json!(r.redaction(s));
+                v["redaction_origin"] =
+                    json!(
+                        if self.systems.get(s).is_some_and(|s| s.redaction.is_some()) {
+                            "system"
+                        } else if self.redaction.is_some() {
+                            "all_systems"
+                        } else {
+                            "legacy_default"
+                        }
+                    );
                 let settings = r.systems.get(s).cloned().unwrap_or_default();
                 if s == "dream" {
                     v["pool_size"] = json!(settings.pool_size.unwrap_or(128));
@@ -379,6 +512,10 @@ impl RuntimePolicy {
         local: Option<&OwnerPolicy>,
         base: RetrievalConfig,
     ) -> Result<Resolved, Error> {
+        let redaction = self.redaction.clone();
+        if let Some(settings) = &redaction {
+            settings.validate()?;
+        }
         let mut systems = self.systems.clone();
         let mut operations = self.operations.clone();
         let mut archive = self.archive.clone();
@@ -388,6 +525,10 @@ impl RuntimePolicy {
         }
         if let Some(local) = local {
             for (name, s) in &local.systems {
+                range(
+                    s.redaction.is_none(),
+                    "redaction is a profile/system policy, not an owner override",
+                )?;
                 let target = systems.entry(name.clone()).or_default();
                 inherit!(
                     target,
@@ -427,6 +568,9 @@ impl RuntimePolicy {
         }
         for (name, s) in &systems {
             range(SYSTEMS.contains(&name.as_str()), "unknown system")?;
+            if let Some(settings) = &s.redaction {
+                settings.validate()?;
+            }
             range(
                 name != "relationships" || s.mode != Some(SystemMode::Automatic),
                 "automatic Relationships requires a proposal source",
@@ -484,6 +628,7 @@ impl RuntimePolicy {
         reliquary_retrieval::validate_hybrid_request("policy", retrieval)
             .map_err(|_| bad("invalid retrieval weights or limits"))?;
         Ok(Resolved {
+            redaction,
             systems,
             operations,
             retrieval,

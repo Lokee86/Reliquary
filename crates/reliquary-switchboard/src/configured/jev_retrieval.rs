@@ -13,6 +13,15 @@ pub(super) fn uses_jev(route: &DecisionModelEndpoint) -> bool {
 }
 
 impl DecisionEndpoint for JevRetrieval {
+    fn recipient_host_for(&self, state: &Value, questions: &Value) -> Option<&str> {
+        if questions.get("schema").is_some()
+            && state["operation"].as_str() == Some("refine_query_rewrite")
+        {
+            self.rewrite.as_ref()?.recipient_host_for(state, questions)
+        } else {
+            self.decision.recipient_host_for(state, questions)
+        }
+    }
     fn model(&self) -> &str {
         self.decision.model()
     }
@@ -199,5 +208,53 @@ mod tests {
             *native.calls.lock().unwrap(),
             vec![(probe, probe_questions)]
         );
+    }
+}
+
+#[cfg(test)]
+mod recipient_tests {
+    use super::*;
+    struct Named(&'static str);
+    impl DecisionEndpoint for Named {
+        fn model(&self) -> &str {
+            "fixture"
+        }
+        fn recipient_host(&self) -> Option<&str> {
+            Some(self.0)
+        }
+        fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+            Ok(json!({"recipient":self.0}))
+        }
+    }
+    #[test]
+    fn chooses_recipient_with_the_same_dispatch_rule() {
+        let endpoint = JevRetrieval {
+            decision: Arc::new(Named("openrouter.ai")),
+            rewrite: Some(Arc::new(Named("localhost"))),
+        };
+        let state = json!({"operation":"refine_query_rewrite"});
+        let question = json!({"schema":{}});
+        assert_eq!(
+            endpoint.recipient_host_for(&state, &question),
+            Some("localhost")
+        );
+        assert_eq!(
+            endpoint.evaluate(&state, &question).unwrap()["recipient"],
+            "localhost"
+        );
+        let ordinary = json!({});
+        assert_eq!(
+            endpoint.recipient_host_for(&state, &ordinary),
+            Some("openrouter.ai")
+        );
+        assert_eq!(
+            endpoint.evaluate(&state, &ordinary).unwrap()["recipient"],
+            "openrouter.ai"
+        );
+        let unknown = JevRetrieval {
+            decision: Arc::new(Named("openrouter.ai")),
+            rewrite: None,
+        };
+        assert_eq!(unknown.recipient_host_for(&state, &question), None);
     }
 }

@@ -139,6 +139,8 @@ Owner admission emits a content-free diagnostic after the actual open path resol
 
 Initial Dream settlement uses the current active duplicate-peer cut, not historical graph membership alone. Archived-only peers do not prevent a still-active source from promoting through empty settlement. REL and PHY publication exercise the same eligibility predicate; archived history is retained unchanged.
 
+Archive vector publication and copied-conversation vector preparation use the pinned profile's verified whole-turn redaction semantics. Owner publication checks compatibility rather than mixing vector rows produced by a different outbound privacy policy. This does not rewrite Archive source material.
+
 ## Code map and tests
 
 - Public ownership surface: [`crates/reliquary-owner-session/src/lib.rs`](../../crates/reliquary-owner-session/src/lib.rs), [`session.rs`](../../crates/reliquary-owner-session/src/session.rs), and [`session/rel_writer.rs`](../../crates/reliquary-owner-session/src/session/rel_writer.rs).

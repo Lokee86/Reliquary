@@ -385,6 +385,10 @@ impl EgoWorker {
                 status.committed(LiveStage::Discovery, None);
                 return Ok(true);
             }
+            PhyPhase::Waiting if self.refresh_phy_below_cadence => PhyPhase::Refresh {
+                position: 0,
+                page: None,
+            },
             PhyPhase::Waiting => {
                 self.observe_phy_cadence_hold(run);
                 return Ok(false);
@@ -397,7 +401,7 @@ impl EgoWorker {
                 walk.changes.sort_unstable_by_key(|change| change.memory);
                 walk.changes.dedup_by_key(|change| change.memory);
                 if page.next == PhyAuditCursor::from(walk.cut) {
-                    if walk.changes.len() < PHY_REFRESH_CHANGES {
+                    if walk.changes.len() < PHY_REFRESH_CHANGES && !self.refresh_phy_below_cadence {
                         PhyPhase::Waiting
                     } else {
                         PhyPhase::Refresh {

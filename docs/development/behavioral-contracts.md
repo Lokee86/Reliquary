@@ -169,3 +169,7 @@ Cargo package edges and supported semantic imports can be checked statically. Th
 ## Notes
 
 `External` means `tests/external-consumer/tests/`; `retained-host` means its `retained_host/` module. This separate workspace depends only on the public Root crate and is mandatory in the final gate.
+
+### Outbound inference privacy contracts
+
+Enabled system/recipient policy applies before configured General, Decision, embedding and local tool-result transmission. The original exact evidence is locally authoritative, and redaction does not rewrite durable source data. A distinct vector input policy requires a distinct compatible profile. Provider rejection remains a terminal/held provider result, not an automatic routing or policy change. See the synthetic redaction tests in Root's configured runtime and Archive redaction tests.

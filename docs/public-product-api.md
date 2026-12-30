@@ -283,6 +283,8 @@ Persistent-agent hosts call `ego_context_with_options` with `EgoIdentityPolicy::
 
 Authorized summary inspection returns current or retained revisions with exact source coordinates. REL summary edits append changes on the same topic or point ID and require an expected summary and item revision. The package ranks and packs from current authorized evidence without changing source Freshness. [Ego design](planning/ego-implementation-spec-2026-11-27.md) · [Product controls test](../tests/ego_controls.rs)
 
+The explicit import Ego worker can publish a fresh PHY cut after a single distinct Memory change. Compatible Perception still completes any already-tracked shared run; idle shared eligibility does not prevent the explicit worker from progressing independently below routine cadence. Routine Ego keeps its five-change threshold.
+
 ## Maintenance and reconciliation boundaries
 
 Rewrite, prune, repair, reclaim, copy, and reconciliation operations create a new destination and never replace an existing source or destination. Quiesce writable owners before preparing copy maintenance, and independently reopen/verify the result. Fresh-history rewrite fails closed when authenticated user Memory correction, retirement, association, or Community naming authority/request history cannot be preserved.
@@ -338,6 +340,8 @@ Use [RuntimePolicy](../src/configuration/policy.rs) with `RuntimePolicy::parse`,
 `configured_runtime()` binds the saved policy. Hosted callers can use `ConfiguredRuntime::with_policy` after installing their endpoints, then clone the result across owners. Use `with_host_policy` on an unbound runtime to enforce trusted `HostRestrictions`. Disabled systems and numerical ceilings survive owner overrides and policy replacement. Inspect `effective_policy` on the bound runtime for the resulting values. `inference_status` reports admissions and peak usage for a bound policy. A host can take a `for_manual_run` view for an authorized operation and discard it immediately afterwards. The view retains the original counters. `replace_policy` validates a replacement before invalidating previous dispatchers. Existing calls retain their permits until return and a response crossing the change is rejected. Do not install a manual view as an unattended runtime. See [settings and limitations](configured-runtime.md#execution-controls).
 
 Entity processing policy bounds independent Extraction batches and individual Resolution mention evaluations to 1–16 workers, with separate Decision and General admission limits under the shared ceilings. The default remains one worker. A local capacity-wait timeout is distinguished from provider rejection or backpressure; completed owner writes are not silently replayed.
+
+Runtime policy exposes optional profile-wide and per-system outbound credential/PII redaction, with canonical provider inclusion/exclusion and category overrides. The selected endpoint, operation contract and effective policy are checked at dispatch; unsupported owner-specific redaction overrides are rejected. The controls do not modify accepted local source records.
 
 ## Related docs
 

@@ -101,6 +101,7 @@ pub(crate) fn phy_ego_status(
     phy: &PhyWriter,
     route: [u8; 32],
     run: Option<EgoRun>,
+    include_idle: bool,
 ) -> Result<(bool, bool), OwnerSessionError> {
     let Some(row) = phy.observation_progress() else {
         return Ok((run.is_none(), false));
@@ -108,7 +109,7 @@ pub(crate) fn phy_ego_status(
     let progress = progress::Progress::decode(&row.bytes, phy.phy_observation_cut())?;
     Ok(match run {
         Some(run) => (progress.tracks_ego(run), progress.closed_ego(run)),
-        None => (progress.expects_ego(phy, route), false),
+        None => (progress.expects_ego(phy, route, include_idle), false),
     })
 }
 

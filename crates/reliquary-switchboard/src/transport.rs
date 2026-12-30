@@ -155,6 +155,9 @@ impl ConfiguredEmbeddingEndpoint {
 }
 
 impl EmbeddingEndpoint for ConfiguredEmbeddingEndpoint {
+    fn recipient_host(&self) -> Option<&str> {
+        self.url.host_str()
+    }
     fn model(&self) -> Option<&str> {
         Some(&self.model)
     }
@@ -703,6 +706,9 @@ impl ConfiguredGeneralEndpoint {
 }
 
 impl GeneralEndpoint for ConfiguredGeneralEndpoint {
+    fn recipient_host(&self) -> Option<&str> {
+        self.url.host_str()
+    }
     fn configured(
         &self,
         options: crate::CompletionOptions,
@@ -1212,6 +1218,9 @@ impl ConfiguredDecisionEndpoint {
 impl DecisionEndpoint for ConfiguredDecisionEndpoint {
     fn supports_choice_probabilities(&self) -> bool {
         true
+    }
+    fn recipient_host(&self) -> Option<&str> {
+        self.url.host_str()
     }
     fn model(&self) -> &str {
         &self.model
