@@ -63,7 +63,7 @@ pub fn prepare_external_memory<E: GeneralEndpoint>(
             content: message.content.clone(),
         })
         .collect();
-    let extractor = InsomniaModelExtractor::new(endpoint);
+    let extractor = InsomniaModelExtractor::new(endpoint).with_complete_batch_repair();
     let stage = extractor
         .start(&window, &turns)
         .map_err(|_| ExternalSourceError::Unavailable)?;
@@ -245,6 +245,83 @@ mod tests {
                 other => panic!("unexpected model call {other}"),
             })
         }
+    }
+
+    #[test]
+    fn external_mixed_wording_repairs_all_candidates_without_repeating_ledger() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct MixedFixture<'a>(&'a AtomicUsize);
+        impl GeneralEndpoint for MixedFixture<'_> {
+            fn model(&self) -> &str {
+                "external-mixed-fixture"
+            }
+            fn complete_json(
+                &self,
+                prompt: &str,
+                input: &str,
+                name: &str,
+                schema: &Value,
+            ) -> Result<Value, GeneralEndpointError> {
+                let call = self.0.fetch_add(1, Ordering::SeqCst);
+                let mut value = Fixture.complete_json(prompt, input, name, schema)?;
+                match call {
+                    0 => {
+                        assert_eq!(name, "insomnia_authority_disposition_ledger");
+                        let mut other = value["turns"]["u1"].clone();
+                        other[0]["proposition"] = json!("The user prefers clear labels.");
+                        value["turns"]["u2"] = other;
+                    }
+                    1 | 2 => {
+                        assert_eq!(name, "insomnia_memory_wording");
+                        let mut other = value["candidates"][0].clone();
+                        other["source_node_id"] = json!("u2");
+                        other["source_quote"] = if call == 1 {
+                            json!("Invented quote.")
+                        } else {
+                            json!("I prefer clear labels.")
+                        };
+                        other["title"] = json!("Clear labels");
+                        other["content"] = json!("The user prefers clear labels.");
+                        value["candidates"].as_array_mut().unwrap().push(other);
+                    }
+                    _ => panic!("unexpected additional inference"),
+                }
+                Ok(value)
+            }
+        }
+
+        let messages: Vec<_> = [
+            ("u1", "I prefer concise answers."),
+            ("u2", "I prefer clear labels."),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, text))| {
+            let descriptor = ExternalMessageDescriptor {
+                reference: ExternalMessageRef {
+                    source_namespace: "host".into(),
+                    conversation_id: "thread".into(),
+                    message_id: id.into(),
+                    content_hash: Sha256::digest(text.as_bytes()).into(),
+                },
+                role: "user".into(),
+                principal_id: Some("alice".into()),
+                timestamp_ns: 17 + index as i64,
+                active: true,
+            };
+            HydratedExternalMessage {
+                descriptor,
+                content: text.into(),
+            }
+        })
+        .collect();
+        let descriptors: Vec<_> = messages.iter().map(|m| m.descriptor.clone()).collect();
+        let calls = AtomicUsize::new(0);
+        let result =
+            prepare_external_memory(MixedFixture(&calls), "host", &descriptors, &messages).unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[1].authority.message.message_id, "u2");
     }
 
     #[test]

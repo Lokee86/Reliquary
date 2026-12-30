@@ -385,6 +385,22 @@ fn milliseconds(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
+pub(super) fn report_insomnia_validation(
+    operation: &'static str,
+    phase: &'static str,
+    reason: &'static str,
+    count: usize,
+) {
+    if tracing::enabled!(target: TARGET, Level::WARN) {
+        let reference = OperationReference::current_or_new().to_string();
+        tracing::warn!(
+            target: TARGET,
+            operation, phase, outcome = "rejected", operation_ref = reference.as_str(),
+            reason, count,
+        );
+    }
+}
+
 pub fn report_failure(operation: &'static str, phase: &'static str, detail: &DiagnosticDetail) {
     report_problem(operation, phase, "failed", detail, None, None);
 }
