@@ -134,6 +134,15 @@ pub(crate) fn stage(family: &str, args: &[String]) -> Result<Value, ProductError
                 .collect::<Vec<_>>();
             Ok(json!({"operation":"freshness_status","due":due}))
         }
+        ("dream", "status") if option(args, "--import").is_some() => {
+            validate_options(args, 2, &[("--import", false), ("--phy", false)])?;
+            let id = required_option(args, "--import")?;
+            let host = LocalHost::open(&args[1], option(args, "--phy"), RelAccess::View)?;
+            let progress = host
+                .instance
+                .native_import_dream_progress(host.rel, id, host.phy)?;
+            Ok(json!({"operation":"stage_status","stage":"dream","progress":progress}))
+        }
         ("dream" | "entity-resolution", "status") if option(args, "--import").is_none() => {
             validate_options(args, 2, &[("--phy", false)])?;
             let host = LocalHost::open(&args[1], option(args, "--phy"), RelAccess::View)?;
@@ -262,6 +271,30 @@ fn run_selected_processing(
     retry_episode: Option<reliquary_memory::EpisodeId>,
     live_status: bool,
 ) -> Result<Value, ProductError> {
+    run_selected_processing_with_progress(
+        host,
+        configured,
+        import_id,
+        max_episodes,
+        target,
+        selection,
+        retry_episode,
+        live_status,
+        &mut std::io::stderr(),
+    )
+}
+
+pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
+    host: &LocalHost,
+    configured: &ConfiguredRuntime,
+    import_id: Option<&str>,
+    max_episodes: usize,
+    target: &str,
+    selection: Option<LiveProcessingSelection>,
+    retry_episode: Option<reliquary_memory::EpisodeId>,
+    live_status: bool,
+    progress_output: &mut W,
+) -> Result<Value, ProductError> {
     use std::time::{Duration, Instant};
     let interrupt = crate::interruption::InterruptGuard::install()?;
     let options = ProcessOptions {
@@ -292,11 +325,21 @@ fn run_selected_processing(
             ));
         }
     };
-    let emit_live_status = || {
-        if live_status && let Ok(status) = job.live_status() {
-            eprintln!("{}", json!({"operation":"live_status","status":status}));
+    let emit_live_status = |event, output: &mut W| -> Result<(), ProductError> {
+        if live_status {
+            let status = job.live_status()?;
+            let destination_status = job.live_destination_status()?;
+            write_progress_line(
+                output,
+                &json!({
+                    "operation":"live_status", "event":event, "status":status,
+                    "destination_status":destination_status,
+                }),
+            )?;
         }
+        Ok(())
     };
+    emit_live_status("start", progress_output)?;
     let mut last_report = None;
     let mut next_report = Instant::now();
     while !job.is_finished() {
@@ -304,17 +347,17 @@ fn run_selected_processing(
             job.request_stop();
         }
         if Instant::now() >= next_report {
-            emit_live_status();
+            emit_live_status("heartbeat", progress_output)?;
             let progress = json!({"operation":"processing_progress","report":job.poll()?});
-            if last_report.as_ref() != Some(&progress) {
-                eprintln!("{progress}");
+            if live_status || last_report.as_ref() != Some(&progress) {
+                write_progress_line(progress_output, &progress)?;
                 last_report = Some(progress);
             }
             next_report = Instant::now() + Duration::from_secs(1);
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    emit_live_status();
+    emit_live_status("terminal", progress_output)?;
     let report = job.join()?;
     let entity_complete = target == "entity-resolution"
         && report.state == ProcessingState::Incomplete
@@ -326,4 +369,17 @@ fn run_selected_processing(
         || entity_complete
         || target == "idle" && report.state == ProcessingState::Idle;
     Ok(json!({"operation":"process","until":target,"ok":ok,"report":report}))
+}
+
+/// Write one complete JSON record and immediately flush redirected stderr.
+fn write_progress_line(out: &mut impl std::io::Write, value: &Value) -> Result<(), ProductError> {
+    let line = format!("{value}\n");
+    out.write_all(line.as_bytes())
+        .and_then(|_| out.flush())
+        .map_err(|error| {
+            ProductError::new(
+                ProductErrorKind::Io,
+                format!("could not write processing progress: {}", error.kind()),
+            )
+        })
 }

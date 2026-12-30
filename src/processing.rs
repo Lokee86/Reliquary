@@ -47,6 +47,17 @@ impl OwnerProcessingJob {
         Ok(self.inner.live_status()?)
     }
 
+    /// The owner-local PHY job snapshot, gated by both existing grants.
+    pub fn live_destination_status(
+        &self,
+    ) -> Result<Option<crate::LiveStatusSnapshot>, ProductError> {
+        self.instance.require(OwnerGrant::OperateRel(self.owner))?;
+        if let Some(phy) = self.destination {
+            self.instance.require(OwnerGrant::OperatePhylactery(phy))?;
+        }
+        Ok(self.inner.live_destination_status()?)
+    }
+
     pub fn poll(&self) -> Result<ProcessingReport, ProductError> {
         self.instance.require(OwnerGrant::OperateRel(self.owner))?;
         let mut report = self.inner.poll()?;
@@ -171,6 +182,24 @@ impl Instance {
         self.inner
             .retry_held_import_episode(owner.into(), import_id, episode)
             .map_err(Into::into)
+    }
+
+    /// Read only the named native import, not unrelated LIVE targets.
+    pub fn native_import_dream_progress(
+        &self,
+        owner: OwnerId,
+        import: &str,
+        destination: Option<OwnerId>,
+    ) -> Result<crate::NativeImportDreamProgress, ProductError> {
+        self.require_rel_read(owner)?;
+        if let Some(phy) = destination {
+            self.require_phy_read(phy)?;
+        }
+        Ok(self.inner.native_import_dream_progress(
+            owner.into(),
+            import,
+            destination.map(Into::into),
+        )?)
     }
 
     pub fn live_stage_status(

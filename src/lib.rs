@@ -102,5 +102,6 @@ pub use reliquary_runtime_gateway::{
 };
 pub use reliquary_runtime_gateway::{
     LiveCounts, LiveRoute, LiveStage, LiveState, LiveStatusItem, LiveStatusSnapshot,
-    LiveWaitReason, LiveWorkflow,
+    LiveWaitReason, LiveWorkflow, NativeDreamCounts, NativeDreamPairCounts,
+    NativeImportDreamProgress,
 };

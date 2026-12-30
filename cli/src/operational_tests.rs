@@ -32,6 +32,7 @@ enum ProcessingFault {
     None,
     RecoverableReplies,
     Backpressure,
+    SlowInsomnia,
 }
 
 struct Provider {
@@ -142,6 +143,12 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
         calls.push(schema.to_owned());
         first
     };
+    if fault == ProcessingFault::SlowInsomnia
+        && schema == "insomnia_authority_disposition_ledger"
+        && first
+    {
+        thread::sleep(Duration::from_millis(2200));
+    }
     let response = match (fault, schema, first) {
         (ProcessingFault::RecoverableReplies, "insomnia_memory_entity_mentions", true) => {
             "503 Service Unavailable"
@@ -643,7 +650,7 @@ fn only(items: &Value) -> &Value {
 
 #[test]
 fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
-    let provider = Provider::start();
+    let provider = Provider::with_fault(ProcessingFault::SlowInsomnia);
     let cli = Cli::new(provider.addr.port());
     let (rel, phy, config, input, commands) = (
         "./project.rel",
@@ -745,9 +752,79 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         "--max-episodes",
         "1",
     ];
+    let status = || {
+        cli.json(&[
+            "rel", "dream", "status", rel, "--import", import_id, "--phy", phy,
+        ])
+    };
+    let before_dream = status();
+    assert_eq!(before_dream["progress"]["import_id"], import_id);
+    assert!(before_dream["progress"]["rel"].is_null());
+    assert!(before_dream["progress"]["phy"].is_null());
     let mut through_entity = process;
     through_entity[6] = "entity-resolution";
-    let entity = cli.json(&through_entity);
+    // The dispatcher uses this exact runner with stderr; direct its output
+    // through a buffered file and verify a heartbeat is readable *before*
+    // the intentionally slow provider call/process finishes.
+    let progress_file = cli.root.join("redirected-progress.jsonl");
+    let mut output = std::io::BufWriter::new(fs::File::create(&progress_file).unwrap());
+    let done = AtomicBool::new(false);
+    let entity = thread::scope(|scope| {
+        let seen = scope.spawn(|| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < deadline && !done.load(Ordering::Acquire) {
+                let lines = fs::read_to_string(&progress_file).unwrap_or_default();
+                if lines
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|value| {
+                        value["operation"] == "live_status"
+                            && value["event"] == "heartbeat"
+                            && value["status"]["items"].as_array().is_some_and(|rows| {
+                                rows.iter().any(|row| {
+                                    row["stage"] == "insomnia" && row["state"] == "waiting"
+                                })
+                            })
+                    })
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            false
+        });
+        let runtime = super::operational::runtime(config).unwrap();
+        let host = super::local_host::LocalHost::open(
+            rel,
+            Some(phy),
+            super::local_host::RelAccess::Operate,
+        )
+        .unwrap();
+        let result = super::operational::run_selected_processing_with_progress(
+            &host,
+            &runtime,
+            Some(import_id),
+            1,
+            "entity-resolution",
+            None,
+            None,
+            true,
+            &mut output,
+        );
+        done.store(true, Ordering::Release);
+        assert!(
+            seen.join().unwrap(),
+            "redirected heartbeat was not visible during slow inference"
+        );
+        result.unwrap()
+    });
+    let progress_events = fs::read_to_string(&progress_file).unwrap();
+    let events: Vec<Value> = progress_events
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["event"], "start");
+    assert_eq!(events.last().unwrap()["event"], "terminal");
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
@@ -764,6 +841,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(stages[0]["completed"], 2);
     assert_eq!(stages[2]["completed"], 2);
     assert_eq!(stages[3]["completed"], 1);
+    let after_dream = status();
+    for owner in ["rel", "phy"] {
+        assert_eq!(after_dream["progress"][owner]["source_total"], 1);
+        assert_eq!(after_dream["progress"][owner]["settled"], 1);
+        assert_eq!(after_dream["progress"][owner]["remaining"], 0);
+        assert!(after_dream["progress"][owner]["capture_pairs"].is_null());
+    }
+    let no_phy = cli.json(&["rel", "dream", "status", rel, "--import", import_id]);
+    assert!(no_phy["progress"]["phy"].is_null());
     let settled_phy = cli.json(&["phy", "memory", "list", phy]);
     assert!(matches!(
         only(&settled_phy["page"]["items"])["value"]["lifecycle_state"].as_str(),
@@ -804,6 +890,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     assert_eq!(report["report"]["insomnia"]["rel_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["phy_memories"], 1);
     assert_eq!(report["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(status()["progress"], after_dream["progress"]);
     let sealed_requests = tracked_calls();
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);
