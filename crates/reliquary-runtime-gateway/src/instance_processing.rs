@@ -847,8 +847,6 @@ impl Instance {
     ) -> Result<InsomniaProgress, GatewayError> {
         if !(1..=MAX_PROCESS_EPISODES).contains(&options.max_episodes)
             || options.lease_duration_ns <= 0
-            || !(1..=16).contains(&entity_options.extraction_workers)
-            || !(1..=16).contains(&entity_options.resolution_workers)
         {
             return Err(GatewayError::HostAdapter(
                 "invalid processing bounds".into(),
