@@ -658,7 +658,13 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
         assert_eq!(input.settlement_cut, 1);
         assert_eq!(writer.read_session().rel_turn_count(), 2);
         settle_native_import(&mut writer, &a.import_id).unwrap();
-        writer.complete_native_import(&a.import_id, 33).unwrap();
+        let completed_at = native_import_status(writer.read_session(), &a.import_id)
+            .unwrap()
+            .started_at_ns
+            + 1;
+        writer
+            .complete_native_import(&a.import_id, completed_at)
+            .unwrap();
     }
     {
         let mut writer = RelWriter::open_path_current(&path).unwrap();
@@ -719,7 +725,13 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
                 .all(|r| r.admitted_at_turn == Some(1))
         );
         settle_native_import(&mut writer, &b.import_id).unwrap();
-        writer.complete_native_import(&b.import_id, 42).unwrap();
+        let completed_at = native_import_status(writer.read_session(), &b.import_id)
+            .unwrap()
+            .started_at_ns
+            + 1;
+        writer
+            .complete_native_import(&b.import_id, completed_at)
+            .unwrap();
     }
     {
         let writer = RelWriter::open_path_current(&path).unwrap();
