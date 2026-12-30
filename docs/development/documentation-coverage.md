@@ -141,3 +141,5 @@ Coverage is a routing obligation, not an assertion that every possible behavior 
 
 
 Native managed-stage operator commands: [CLI](../reference/cli.md#managed-perception-and-ego), [maintainer map](../architecture/maintainer-map.md), and [behavioral contracts](behavioral-contracts.md). Coverage includes read-only durable metadata, scoped worker admission, native checkpoint reuse, and refusal of absent/invalid owner inputs.
+
+Configurable outbound privacy: [Configured runtime](../configured-runtime.md#outbound-inference-redaction). Root dispatch synthetic all-system, Decision, tool-continuation, provider-filter and embedding-profile tests; Archive original-turn redaction regressions.

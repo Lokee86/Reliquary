@@ -15,6 +15,17 @@ impl fmt::Display for EmbeddingEndpointError {
 impl std::error::Error for EmbeddingEndpointError {}
 
 pub trait EmbeddingEndpoint {
+    fn embed_archive_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.embed_bounded(mode, inputs, max_response_bytes)
+    }
+    fn input_privacy_policy(&self) -> u32 {
+        0
+    }
     fn supports_bounded_embedding(&self) -> bool {
         false
     }
@@ -50,6 +61,19 @@ impl SwitchboardEmbeddingEndpoint {
 }
 
 impl EmbeddingEndpoint for SwitchboardEmbeddingEndpoint {
+    fn embed_archive_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.inner
+            .embed_archive_bounded(switchboard_mode(mode), inputs, max_response_bytes)
+            .map_err(Into::into)
+    }
+    fn input_privacy_policy(&self) -> u32 {
+        self.inner.input_privacy_policy()
+    }
     fn supports_bounded_embedding(&self) -> bool {
         self.inner.supports_bounded_embedding()
     }

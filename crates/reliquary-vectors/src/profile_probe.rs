@@ -16,6 +16,12 @@ pub const DOCUMENT_PROBES: [&str; 2] = [
 pub fn profile_from_endpoint(
     endpoint: &impl EmbeddingEndpoint,
 ) -> Result<CompatibilityProfile, ProbeError> {
+    let privacy_policy = endpoint.input_privacy_policy();
+    if privacy_policy > 15 {
+        return Err(ProbeError::InvalidProfile(
+            "unknown embedding privacy policy",
+        ));
+    }
     let dimensions = endpoint.dimensions();
     if dimensions == 0 {
         return Err(ProbeError::InvalidProfile("zero dimensions"));
@@ -40,7 +46,7 @@ pub fn profile_from_endpoint(
         dimensions,
         normalization,
         probe_suite_version: COMPATIBILITY_PROBE_SUITE_VERSION,
-        compatibility_policy_version: COMPATIBILITY_POLICY_VERSION,
+        compatibility_policy_version: COMPATIBILITY_POLICY_VERSION + privacy_policy,
         references,
     };
     profile.id = compatibility_profile_id(&profile);
@@ -59,6 +65,10 @@ pub fn compare_profiles(
     if expected.dimensions != observed.dimensions
         || expected.normalization != observed.normalization
         || expected.probe_suite_version != observed.probe_suite_version
+        // The legacy v2 and v3 policies used the same input. New privacy policies
+        // change input semantics and therefore require an exact policy match.
+        || (expected.compatibility_policy_version > COMPATIBILITY_POLICY_VERSION || observed.compatibility_policy_version > COMPATIBILITY_POLICY_VERSION)
+            && expected.compatibility_policy_version != observed.compatibility_policy_version
         || expected.references.len() != observed.references.len()
     {
         return CompatibilityReport {
@@ -103,6 +113,24 @@ pub fn embed_batch_bounded(
     inputs: &[String],
     max_response_bytes: usize,
 ) -> Result<Vec<Vec<f32>>, ProbeError> {
+    embed_bounded_kind(endpoint, mode, inputs, max_response_bytes, false)
+}
+
+pub fn embed_archive_batch_bounded(
+    endpoint: &impl EmbeddingEndpoint,
+    mode: EmbeddingMode,
+    inputs: &[String],
+    max_response_bytes: usize,
+) -> Result<Vec<Vec<f32>>, ProbeError> {
+    embed_bounded_kind(endpoint, mode, inputs, max_response_bytes, true)
+}
+fn embed_bounded_kind(
+    endpoint: &impl EmbeddingEndpoint,
+    mode: EmbeddingMode,
+    inputs: &[String],
+    max_response_bytes: usize,
+    archive: bool,
+) -> Result<Vec<Vec<f32>>, ProbeError> {
     if !endpoint.supports_bounded_embedding() {
         return Err(
             EmbeddingEndpointError::InvalidConfiguration("bounded embedding unsupported").into(),
@@ -118,7 +146,11 @@ pub fn embed_batch_bounded(
     if expected_bytes > max_response_bytes {
         return Err(EmbeddingEndpointError::InvalidResponse("bounded output exceeded").into());
     }
-    let vectors = endpoint.embed_bounded(mode, inputs, max_response_bytes)?;
+    let vectors = if archive {
+        endpoint.embed_archive_bounded(mode, inputs, max_response_bytes)?
+    } else {
+        endpoint.embed_bounded(mode, inputs, max_response_bytes)?
+    };
     validate_vectors(
         endpoint.dimensions(),
         endpoint.normalization(),

@@ -58,6 +58,14 @@ pub struct CompatibilityProfile {
     pub references: Vec<CompatibilityProbeReference>,
 }
 
+impl CompatibilityProfile {
+    /// Stored Archive input-redaction flags: bit 0 credentials, bit 1 PII.
+    /// v2/v3 profile records retain the original always-redacted Archive semantics.
+    pub fn archive_redaction_flags(&self) -> u32 {
+        3 ^ ((self.compatibility_policy_version.saturating_sub(3) >> 2) & 3)
+    }
+}
+
 #[derive(
     Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize,
 )]

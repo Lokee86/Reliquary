@@ -315,3 +315,262 @@ fn preview_apply_retry_reopen_stale_writer_and_rollback() {
     std::fs::write(&path, downgraded).unwrap();
     assert!(ReliquaryConfig::inspect(path).is_err());
 }
+
+struct PrivacyRecorder {
+    host: Option<&'static str>,
+    seen: std::sync::Mutex<Vec<Value>>,
+}
+impl GeneralEndpoint for PrivacyRecorder {
+    fn recipient_host(&self) -> Option<&str> {
+        self.host
+    }
+    fn model(&self) -> &str {
+        "script"
+    }
+    fn complete_json(
+        &self,
+        prompt: &str,
+        input: &str,
+        _: &str,
+        schema: &Value,
+    ) -> Result<Value, Failure> {
+        let value = serde_json::from_str::<Value>(input).unwrap();
+        self.seen
+            .lock()
+            .unwrap()
+            .push(json!([prompt, value, schema]));
+        Ok(value)
+    }
+    fn complete_json_with_tool(
+        &self,
+        prompt: &str,
+        input: &str,
+        _: &str,
+        schema: &Value,
+        tool: GeneralTool<'_>,
+        run: &mut dyn FnMut(Value) -> Result<Value, Failure>,
+    ) -> Result<Value, Failure> {
+        let input: Value = serde_json::from_str(input).unwrap();
+        let result = run(input.clone())?;
+        self.seen
+            .lock()
+            .unwrap()
+            .push(json!([prompt, input, schema, tool.schema, result]));
+        Ok(result)
+    }
+}
+impl DecisionEndpoint for PrivacyRecorder {
+    fn recipient_host(&self) -> Option<&str> {
+        self.host
+    }
+    fn model(&self) -> &str {
+        "decision"
+    }
+    fn evaluate(&self, state: &Value, questions: &Value) -> Result<Value, DecisionEndpointError> {
+        self.seen.lock().unwrap().push(json!([state, questions]));
+        Ok(state.clone())
+    }
+}
+impl EmbeddingEndpoint for PrivacyRecorder {
+    fn recipient_host(&self) -> Option<&str> {
+        self.host
+    }
+    fn model(&self) -> Option<&str> {
+        Some("embed")
+    }
+    fn dimensions(&self) -> u32 {
+        2
+    }
+    fn normalization(&self) -> EmbeddingNormalization {
+        EmbeddingNormalization::L2
+    }
+    fn supports_bounded_embedding(&self) -> bool {
+        true
+    }
+    fn embed_bounded(
+        &self,
+        mode: Mode,
+        inputs: &[String],
+        _: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.embed(mode, inputs)
+    }
+    fn embed(&self, _: Mode, inputs: &[String]) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.seen.lock().unwrap().push(json!(inputs));
+        Ok(vec![vec![1., 0.]; inputs.len()])
+    }
+}
+fn recorder(host: Option<&'static str>) -> Arc<PrivacyRecorder> {
+    Arc::new(PrivacyRecorder {
+        host,
+        seen: Default::default(),
+    })
+}
+#[test]
+fn redaction_global_policy_covers_all_general_systems_and_preserves_input() {
+    let r = runtime(parse(
+        json!({"format_version":1,"redaction":{"credentials":true,"pii":true},"systems":{"relationships":{"mode":"manual"}}}),
+    ));
+    let r = r.for_manual_run("relationships").unwrap();
+    let target = recorder(Some("api.example.test"));
+    let payload = json!({"contact":"alice@example.test","password":"sample-secret-value", "context":"password=sample-secret-value"});
+    let input = payload.to_string();
+    for &system in crate::configuration::policy::SYSTEMS {
+        let endpoint = r.general(Some(target.clone()), system).unwrap();
+        assert_eq!(
+            endpoint
+                .complete_json("fixture", &input, "unknown_schema", &json!({}))
+                .unwrap(),
+            payload,
+            "system {system}"
+        );
+    }
+    let seen = target.seen.lock().unwrap();
+    assert_eq!(seen.len(), crate::configuration::policy::SYSTEMS.len());
+    for request in seen.iter() {
+        assert!(!request.to_string().contains("alice@example.test"));
+        assert!(!request.to_string().contains("sample-secret-value"));
+    }
+}
+#[test]
+fn redaction_system_and_provider_filters_cover_decisions_and_tool_results() {
+    let r = runtime(parse(
+        json!({"format_version":1,"systems":{"entity_resolution":{"redaction":{"pii":true,"include_providers":["api.example.test"], "exclude_providers":["private.example.test"]}},"memory_context":{"redaction":{"credentials":true,"pii":true}}}}),
+    ));
+    let state = json!({"title":"Contact","candidates":[{"email":"alice@example.test"}]});
+    let questions = json!({"data":"alice@example.test"});
+    let included = recorder(Some("api.example.test"));
+    let excluded = recorder(Some("private.example.test"));
+    let unknown = recorder(None);
+    for (target, redacted) in [(&included, true), (&excluded, false), (&unknown, true)] {
+        let decision = r.decision(target.clone(), DecisionConsumer::EntityResolution);
+        assert_eq!(decision.evaluate(&state, &questions).unwrap(), state);
+        assert_eq!(
+            !target.seen.lock().unwrap()[0]
+                .to_string()
+                .contains("alice@example.test"),
+            redacted
+        );
+    }
+    let tool_target = recorder(Some("api.example.test"));
+    let endpoint = r
+        .general(Some(tool_target.clone()), "memory_context")
+        .unwrap();
+    let input = json!({"user":"alice@example.test"});
+    let result = json!({"credential":"sample-secret-value","note":"password=sample-secret-value"});
+    let mut run = |args| {
+        assert_eq!(args, input);
+        Ok(result.clone())
+    };
+    let schema = json!({});
+    let tool = GeneralTool {
+        name: "lookup",
+        schema: &schema,
+        max_results: 1,
+        max_input_bytes: 8000,
+    };
+    let received = endpoint
+        .complete_json_with_tool(
+            "fixture",
+            &input.to_string(),
+            "fixture",
+            &schema,
+            tool,
+            &mut run,
+        )
+        .unwrap();
+    assert_eq!(received, result);
+    let sent = tool_target.seen.lock().unwrap()[0].to_string();
+    assert!(!sent.contains("alice@example.test"));
+    assert!(!sent.contains("sample-secret-value"));
+}
+#[test]
+fn redaction_embedding_versions_prevent_silent_profile_mixing() {
+    let r = runtime(parse(
+        json!({"format_version":1,"systems":{"vectors":{"redaction":{"credentials":true,"pii":true}}}}),
+    ));
+    let target = recorder(Some("api.example.test"));
+    let protected = r.embeddings(target.clone());
+    assert_eq!(protected.input_privacy_policy(), 3);
+    let values = [
+        "alice@example.test".into(),
+        "password=sample-secret-value".into(),
+    ];
+    protected
+        .embed_bounded(Mode::Document, &values, 100)
+        .unwrap();
+    assert_eq!(
+        target.seen.lock().unwrap()[0],
+        json!(["[EMAIL]", "password=[SECRET]"])
+    );
+    let ordinary = reliquary_vectors::SwitchboardEmbeddingEndpoint::new(target.clone());
+    let redacted = reliquary_vectors::SwitchboardEmbeddingEndpoint::new(protected);
+    let p1 = reliquary_vectors::profile_from_endpoint(&ordinary).unwrap();
+    let p2 = reliquary_vectors::profile_from_endpoint(&redacted).unwrap();
+    assert_ne!(p1.id, p2.id);
+    assert!(!reliquary_vectors::compare_profiles(&p1, &p2).compatible);
+}
+
+#[test]
+fn redaction_archive_policy_is_independent_of_memory_vectors() {
+    let r = runtime(parse(json!({"format_version":1,
+        "systems":{"vectors":{"redaction":{"pii":true}},"archive":{"redaction":{"credentials":true,"include_providers":["api.example.test"]}}}
+    })));
+    let target = recorder(Some("api.example.test"));
+    let endpoint = r.embeddings(target.clone());
+    let adapter = reliquary_vectors::SwitchboardEmbeddingEndpoint::new(endpoint.clone());
+    let profile = reliquary_vectors::profile_from_endpoint(&adapter).unwrap();
+    assert_eq!(profile.archive_redaction_flags(), 1);
+    assert_eq!(endpoint.input_privacy_policy(), 10);
+    let source = "Contact alice@example.test, password=fictional-secret";
+    let prepared =
+        reliquary_archive::redact_embedding_text_with_policy(source, true, false).into_owned();
+    endpoint
+        .embed_archive_bounded(Mode::Document, &[prepared], 100)
+        .unwrap();
+    let seen = target.seen.lock().unwrap();
+    let archive = seen.last().unwrap().to_string();
+    assert!(archive.contains("alice@example.test"));
+    assert!(!archive.contains("fictional-secret"));
+}
+
+#[test]
+fn redaction_provider_overrides_and_router_union_preserve_stage_precedence() {
+    let policy = parse(
+        json!({"format_version":1,"redaction":{"credentials":true,"provider_overrides":{"remote.example.test":{"pii":true}}},
+        "systems":{"entity_resolution":{"redaction":{"credentials":false,"pii":false,"include_providers":["remote.example.test","other.example.test","excluded.example.test"],
+        "exclude_providers":["excluded.example.test"],"provider_overrides":{"remote.example.test":{"pii":true},"other.example.test":{"credentials":true},"excluded.example.test":{"credentials":true,"pii":true}}}}}}),
+    );
+    let r = runtime(policy);
+    let payload = json!({"contact":"alice@example.test","password":"fictional-secret","note":"password=fictional-secret"});
+    for (host, pii, credentials) in [
+        (Some("remote.example.test"), true, false),
+        (Some("other.example.test"), false, true),
+        (Some("excluded.example.test"), false, false),
+        (Some("openrouter.ai"), true, true),
+        (None, true, true),
+    ] {
+        let target = recorder(host);
+        let endpoint = r
+            .general(Some(target.clone()), "entity_resolution")
+            .unwrap();
+        assert_eq!(
+            endpoint
+                .complete_json("fixture", &payload.to_string(), "fixture", &json!({}))
+                .unwrap(),
+            payload
+        );
+        let sent = target.seen.lock().unwrap()[0].to_string();
+        assert_eq!(!sent.contains("alice@example.test"), pii);
+        assert_eq!(!sent.contains("fictional-secret"), credentials);
+    }
+    let report = r.effective_policy(None).unwrap();
+    assert_eq!(
+        report["systems"]["entity_resolution"]["redaction_origin"],
+        "system"
+    );
+    assert_eq!(
+        report["systems"]["dream"]["redaction_origin"],
+        "all_systems"
+    );
+}

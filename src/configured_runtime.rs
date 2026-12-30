@@ -5,6 +5,7 @@ use reliquary_switchboard::{
 };
 use reliquary_vectors::SwitchboardEmbeddingEndpoint;
 mod dispatch;
+mod redaction;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
