@@ -463,12 +463,16 @@ fn evaluate_ordered(
     inputs: Vec<Option<(PreparedEntityMention, EvidenceCut)>>,
     evaluate: &(impl Fn(PreparedEntityMention) -> Result<EntityResolutionProposal, GatewayError> + Sync),
 ) -> Vec<EvaluatedMention> {
+    let admission = reliquary_switchboard::ProviderWave::default();
     std::thread::scope(|scope| {
         inputs
             .into_iter()
             .map(|input| {
                 input.map(|(input, cut)| {
-                    scope.spawn(move || evaluate(input).map(|proposal| Some((proposal, cut))))
+                    let admission = admission.clone();
+                    scope.spawn(move || {
+                        admission.enter(|| evaluate(input).map(|proposal| Some((proposal, cut))))
+                    })
                 })
             })
             .collect::<Vec<_>>()

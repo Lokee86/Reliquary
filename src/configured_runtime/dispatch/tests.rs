@@ -838,3 +838,68 @@ fn ego_rejection_digest_changes_with_byte_limit_without_changing_accepted_contra
         corrected.rejection_digest("ego.rel_verify")
     );
 }
+
+#[test]
+fn hard_entity_refusal_stops_waiting_sibling_before_provider_call() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Refuse {
+        calls: AtomicUsize,
+        entered: Barrier,
+        release: Barrier,
+    }
+    impl GeneralEndpoint for Refuse {
+        fn model(&self) -> &str {
+            "script"
+        }
+        fn complete_json(&self, _: &str, _: &str, _: &str, _: &Value) -> Result<Value, Failure> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.entered.wait();
+            self.release.wait();
+            Err(Failure::HttpStatus(403))
+        }
+    }
+    let endpoint = Arc::new(Refuse {
+        calls: AtomicUsize::new(0),
+        entered: Barrier::new(2),
+        release: Barrier::new(2),
+    });
+    let id = HostedInferenceIdentity::new(
+        "host",
+        "script",
+        "host",
+        "embed",
+        2,
+        HostedEmbeddingInputSemantics::Shared,
+        EmbeddingNormalization::L2,
+    )
+    .unwrap();
+    let r = ConfiguredRuntime::hosted(endpoint.clone(), Arc::new(Provider), id)
+        .unwrap()
+        .with_policy(parse(
+            json!({"format_version":1, "limits":{"inference_in_flight":1}}),
+        ))
+        .unwrap();
+    let route = r.worker_endpoint("entity_resolution").unwrap();
+    let wave = reliquary_switchboard::ProviderWave::default();
+    std::thread::scope(|scope| {
+        let first =
+            scope.spawn(|| wave.enter(|| route.complete_json("p", "i", "synthetic", &Value::Null)));
+        endpoint.entered.wait();
+        let second =
+            scope.spawn(|| wave.enter(|| route.complete_json("p", "i", "synthetic", &Value::Null)));
+        endpoint.release.wait();
+        assert!(matches!(
+            first.join().unwrap(),
+            Err(Failure::HttpStatus(403))
+        ));
+        assert!(matches!(
+            second.join().unwrap(),
+            Err(Failure::LocalCapacityTimeout)
+        ));
+    });
+    assert_eq!(endpoint.calls.load(Ordering::SeqCst), 1);
+    assert!(!reliquary_switchboard::ProviderWave::stopped());
+}

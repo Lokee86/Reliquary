@@ -1059,3 +1059,50 @@ fn invalid(message: &'static str) -> DecisionEndpointError {
 
 #[cfg(test)]
 mod tests;
+
+/// A scoped wave can drain already-admitted requests while preventing siblings
+/// from entering the provider after a hard refusal. Context is thread-local to
+/// the actual worker so unrelated owners and stages never share cancellation.
+#[derive(Clone, Default)]
+pub struct ProviderWave(Arc<std::sync::atomic::AtomicBool>);
+thread_local! {
+    static PROVIDER_WAVE: std::cell::RefCell<Option<ProviderWave>> = const { std::cell::RefCell::new(None) };
+}
+impl ProviderWave {
+    pub fn enter<T>(&self, work: impl FnOnce() -> T) -> T {
+        struct Restore(Option<ProviderWave>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                PROVIDER_WAVE.with(|slot| slot.replace(self.0.take()));
+            }
+        }
+        let previous = PROVIDER_WAVE.with(|slot| slot.replace(Some(self.clone())));
+        let _restore = Restore(previous);
+        work()
+    }
+    pub fn stopped() -> bool {
+        PROVIDER_WAVE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|wave| wave.0.load(std::sync::atomic::Ordering::Acquire))
+        })
+    }
+    /// Mark before releasing the permit, so waiting siblings cannot race into
+    /// the provider after the refused request has completed.
+    pub fn observe(failure: RuntimeEndpointFailure) {
+        let hard = match failure {
+            RuntimeEndpointFailure::HttpStatus(status) => matches!(status, 401 | 403 | 404 | 405),
+            RuntimeEndpointFailure::ProviderRejected(rejection) => {
+                matches!(rejection.status, 401 | 403 | 404 | 405)
+            }
+            _ => false,
+        };
+        if hard {
+            PROVIDER_WAVE.with(|slot| {
+                if let Some(wave) = slot.borrow().as_ref() {
+                    wave.0.store(true, std::sync::atomic::Ordering::Release);
+                }
+            });
+        }
+    }
+}
