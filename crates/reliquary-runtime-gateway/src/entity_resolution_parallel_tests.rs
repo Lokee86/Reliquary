@@ -1,12 +1,12 @@
 use super::*;
 use crate::entity_processing::{EntityStages, EntityTargets};
-use reliquary_container::{Container, ReliquaryScope};
-use reliquary_memory_core::{
-    MemoryDraft, MemoryRoutingField, MemoryRoutingMention, MemoryRoutingMetadata, MemoryStore,
-};
 use reliquary_owner_session::{
     GraphAdmission, RelWriter,
-    model::{MemoryEntityMentionKey, MemoryEntityResolutionStatus, MemoryId, MemoryTextField},
+    model::{
+        EpisodeBoundary, MemoryDraft, MemoryEntityMentionKey, MemoryEntityResolutionStatus,
+        MemoryId, MemoryRoutingField, MemoryRoutingMention, MemoryRoutingMetadata, MemorySourceRef,
+        MemoryTextField,
+    },
 };
 use reliquary_switchboard::{
     DecisionEndpoint, DecisionEndpointError, GeneralEndpointError, RuntimeEndpointFailure,
@@ -32,64 +32,119 @@ impl Fixture {
             .join(uuid::Uuid::new_v4().to_string());
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("parallel-entity.rel");
-        drop(RelWriter::create_path(&path, ReliquaryScope::Project, [84; 16]).unwrap());
-        let routes = {
-            let mut container = Container::open_writer(&path).unwrap();
-            let mut memories = MemoryStore::open(&container).unwrap();
-            rows.iter()
-                .enumerate()
-                .map(|(index, (text, mentions))| {
-                    let published = memories
-                        .publish_versioned_creation(
-                            &mut container,
+        drop(RelWriter::create_current_path(&path, [84; 16]).unwrap());
+        let gateway = Gateway::new();
+        let owner = gateway
+            .mount_writable_reliquary(
+                &path,
+                &GraphAdmission::for_replay([84; 16], [], [], [], [], []),
+                [],
+                [],
+            )
+            .unwrap();
+        let actor = gateway.instance("fixture", [owner], []).unwrap();
+        let mut queue = actor
+            .open_conversation_queue(&root.join("queue"), owner)
+            .unwrap();
+        let routes = rows
+            .iter()
+            .enumerate()
+            .map(|(index, (text, mentions))| {
+                let conversation = format!("parallel-{index}");
+                let submission = crate::SubmissionId::new("accepted").unwrap();
+                let id = crate::ConversationSubmissionId::new(&conversation, submission.clone())
+                    .unwrap();
+                actor
+                    .submit_conversation(&mut queue, &conversation, submission, *text, 0)
+                    .unwrap();
+                let revision = queue.conversation_revision(&conversation);
+                actor
+                    .finalize_conversation_submission(
+                        &mut queue,
+                        &id,
+                        revision,
+                        crate::FinalizeCapture {
+                            branch_id: "main".into(),
+                            parent_node_id: None,
+                            committed_timestamp_ns: 1,
+                            verified_principal_id: "fixture".into(),
+                        },
+                    )
+                    .unwrap();
+                let episode = actor
+                    .finalize_conversation_episode(
+                        owner,
+                        &conversation,
+                        "accepted",
+                        "accepted",
+                        EpisodeBoundary::Explicit,
+                        2,
+                    )
+                    .unwrap();
+                let record = actor
+                    .with_rel_writer(owner, |writer| {
+                        writer.publish_direct_memory(
+                            "fixture",
                             MemoryDraft {
                                 title: format!("fixture {index}"),
                                 content: (*text).into(),
                                 category: "fact".into(),
                                 memory_type: "semantic".into(),
-                                authority_kind: "user".into(),
+                                authority_kind: "direct".into(),
                                 temporal_status: "current".into(),
                                 scope: "project".into(),
                                 lifecycle_state: "accepted".into(),
                                 archived: false,
                                 parent_id: None,
                                 superseded_by: None,
-                                source_node_id: None,
-                                content_source_conversation_id: None,
-                                content_source_node_id: None,
+                                source_node_id: Some("accepted".into()),
+                                content_source_conversation_id: Some(conversation.clone()),
+                                content_source_node_id: Some("accepted".into()),
                                 grounding_source_conversation_id: None,
                                 grounding_source_node_id: None,
                                 source_episode_id: None,
-                                source_ref: None,
+                                source_ref: Some(MemorySourceRef {
+                                    owner_id: crate::hex(&[84; 16]),
+                                    principal_id: Some("fixture".into()),
+                                    source_episode_id: episode.0,
+                                    source_node_id: "accepted".into(),
+                                    content_source_conversation_id: Some(conversation.clone()),
+                                    content_source_node_id: Some("accepted".into()),
+                                    grounding_source_conversation_id: None,
+                                    grounding_source_node_id: None,
+                                }),
                                 source_time_ns: Some(1),
                                 temporal_inference: None,
-                                mutation_id: format!("parallel-{index}"),
+                                mutation_id: conversation,
                                 created_at_ns: 1,
                                 updated_at_ns: 1,
                             },
-                            1,
                         )
-                        .unwrap();
-                    let record = published.revision.record;
-                    MemoryRoutingMetadata {
-                        memory_id: record.id,
-                        body_id: record.body_id,
-                        mentions: mentions
-                            .iter()
-                            .map(|&name| {
-                                let start = text.find(name).unwrap();
-                                MemoryRoutingMention {
-                                    field: MemoryRoutingField::Content,
-                                    start_byte: start.try_into().unwrap(),
-                                    end_byte: (start + name.len()).try_into().unwrap(),
-                                    text: name.into(),
-                                }
-                            })
-                            .collect(),
-                    }
-                })
-                .collect::<Vec<_>>()
-        };
+                    })
+                    .unwrap()
+                    .unwrap()
+                    .record;
+                MemoryRoutingMetadata {
+                    memory_id: record.id,
+                    body_id: record.body_id,
+                    mentions: mentions
+                        .iter()
+                        .map(|&name| {
+                            let start = text.find(name).unwrap();
+                            MemoryRoutingMention {
+                                field: MemoryRoutingField::Content,
+                                start_byte: start.try_into().unwrap(),
+                                end_byte: (start + name.len()).try_into().unwrap(),
+                                text: name.into(),
+                            }
+                        })
+                        .collect(),
+                }
+            })
+            .collect::<Vec<_>>();
+        drop(queue);
+        drop(actor);
+        drop(gateway);
         let keys = routes
             .iter()
             .flat_map(|route| {
