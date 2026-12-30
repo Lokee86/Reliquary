@@ -1226,7 +1226,7 @@ mod tests {
             for field in ["authority_kind", "category", "type", "lifecycle"] {
                 clause[field] = json!("none");
             }
-            let missing = ledger_repair::missing_clause_fields(&response, &turns).unwrap();
+            let missing = ledger_repair::missing_clause_fields(&response, &turns, false).unwrap();
             assert_eq!(missing.len(), 1);
             let repair = ledger_repair::clause_field_schema(&turns, &[], &missing);
             let fields = &repair["properties"]["repairs"]["properties"]["r000"]["properties"];
