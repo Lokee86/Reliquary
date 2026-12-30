@@ -50,6 +50,9 @@ pub struct ManagedAuditStatus {
     pub phy_ego_revision: Option<u64>,
     pub rel_ego_current: bool,
     pub phy_ego_current: bool,
+    /// The accepted Ego summary covers the shared audit frontier, and any
+    /// newer distinct-memory changes were fully counted below cadence.
+    pub phy_ego_shared_idle: bool,
 }
 
 impl Instance {
@@ -85,12 +88,13 @@ impl Instance {
             macro_rules! status {
                 ($session:expr) => {{
                     let session = $session;
-                    let phy_perception = phy::progress_status(
-                        session.observation_progress(),
-                        session.phy_observation_cut(),
-                    )?;
                     let rel_summary = session.ego_rel_summary(rel.0);
                     let phy_summary = session.ego_phy_summary();
+                    let (phy_perception, phy_ego_shared_idle) = phy::progress_status(
+                        session.observation_progress(),
+                        session.phy_observation_cut(),
+                        phy_summary.map(|summary| &summary.completion),
+                    )?;
                     let phy_cut = session.perception_source_cut();
                     Ok::<_, OwnerSessionError>(ManagedAuditStatus {
                         rel_perception,
@@ -116,6 +120,7 @@ impl Instance {
                             .is_some_and(|completion| ego_current(completion, &rel_cut)),
                         phy_ego_current: phy_summary
                             .is_some_and(|summary| ego_current(&summary.completion, &phy_cut)),
+                        phy_ego_shared_idle,
                     })
                 }};
             }
@@ -323,13 +328,19 @@ impl Drop for PerceptionLifecycle {
     }
 }
 
+struct ReviewRetry {
+    at: Instant,
+    stage: LiveStage,
+    detail: DiagnosticDetail,
+}
+
 #[derive(Default)]
 struct WorkerState {
     recurring_audit_first: bool,
     review_after: Option<ObservationId>,
     review_cut: Option<(u64, u64, u64, u64, u64)>,
     review_exhausted: bool,
-    review_deferred: BTreeMap<ObservationId, Instant>,
+    review_deferred: BTreeMap<ObservationId, ReviewRetry>,
     malformed_reviews: BTreeMap<ObservationId, (u64, u64, u64, u64, u64)>,
     malformed_contribution: Option<[u8; 32]>,
     malformed_creation: Option<([u8; 32], u32)>,
@@ -441,7 +452,22 @@ fn run(control: &Arc<Control>) {
                             state.retry_at = None;
                             progress |= changed;
                             if !changed {
-                                status.idle();
+                                // An exhausted scan may still contain reviews whose
+                                // retry deadline has not arrived. Preserve the safe
+                                // failure diagnostic until those reviews settle or
+                                // their pending standing is no longer current.
+                                if let Some(retry) =
+                                    state.review_deferred.values().min_by_key(|retry| retry.at)
+                                {
+                                    status.begin(
+                                        retry.stage,
+                                        retry.detail.operation_reference(),
+                                        None,
+                                    );
+                                    status.retry(retry.stage, retry.detail, retry.at);
+                                } else {
+                                    status.idle();
+                                }
                             }
                         }
                         Err(error) => {

@@ -686,3 +686,135 @@ fn managed_ego_refreshes_read_only_rel_without_perception_routes() {
     assert!(source.observation_progress().is_none());
     fs::remove_file(profile_dir.join("ego-pending.sqlite3")).unwrap();
 }
+
+#[test]
+fn shared_phy_managed_status_distinguishes_one_change_and_fifth_change() {
+    struct CadenceScript;
+    impl GeneralEndpoint for CadenceScript {
+        fn model(&self) -> &str {
+            EgoScript.model()
+        }
+        fn complete_json(
+            &self,
+            instruction: &str,
+            payload: &str,
+            schema: &str,
+            output: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            let mut reply = EgoScript.complete_json(instruction, payload, schema, output)?;
+            if schema == "memory_web_audit_v3" {
+                let input: Value = serde_json::from_str(payload).unwrap();
+                if input["active"]["ego"] == false {
+                    reply["ego"] = json!({"candidates":[],"lookups":[]});
+                }
+            }
+            Ok(reply)
+        }
+    }
+
+    let fixture = Fixture::new();
+    let phy_path = fixture.path.with_extension("phy");
+    drop(PhyWriter::create_path(&phy_path, AUDIT_PHY).unwrap());
+    {
+        let mut container = Container::open_writer(&phy_path).unwrap();
+        publish_accepted_phy_memory(&mut container, 0);
+    }
+    let profile = fixture.path.with_extension("sqlite");
+    fs::create_dir(&profile).unwrap();
+    let run = |expected_revision: u64, exact_current: bool| {
+        let gateway = Gateway::new();
+        let rel = gateway
+            .mount_writable_reliquary_current(&fixture.path)
+            .unwrap();
+        let phy = gateway
+            .mount_writable_phylactery_current(&phy_path)
+            .unwrap();
+        let instance = Arc::new(gateway.instance("alice", [rel], [phy]).unwrap());
+        let lifecycle = gateway.perception_lifecycle();
+        let endpoint = Arc::new(CadenceScript);
+        let decision = Arc::new(Script {
+            phase: 4,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        });
+        let route = [33; 32];
+        lifecycle
+            .set_routes(Some(PerceptionRoutes {
+                general: endpoint.clone(),
+                contribution: decision.clone(),
+                verification: decision.clone(),
+                embedding: decision,
+                identity: route,
+                embedding_identity: [34; 32],
+            }))
+            .unwrap();
+        let registration = gateway
+            .ego_audit_registry
+            .admit(
+                &instance,
+                phy,
+                &[],
+                &profile.join("ego-pending.sqlite3"),
+                route,
+            )
+            .unwrap();
+        let mut perception = gateway
+            .start_phy_perception(&lifecycle, instance.clone(), phy)
+            .unwrap();
+        let mut ego = gateway
+            .start_ego_worker_with_perception(
+                instance.clone(),
+                phy,
+                vec![],
+                &profile,
+                EgoRoutes {
+                    general: endpoint,
+                    embedding: None,
+                    identity: route,
+                    embedding_profile: [34; 32],
+                    count_tokens: Arc::new(|text| text.len() as u64),
+                },
+                Some(&lifecycle),
+            )
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = instance.managed_audit_status(rel, phy).unwrap();
+            if status.phy_ego_revision == Some(expected_revision)
+                && status.phy_ego_shared_idle
+                && status.phy_perception.bootstrap_complete
+                && !status.phy_perception.active_work
+            {
+                assert_eq!(status.phy_ego_current, exact_current);
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "managed shared PHY did not settle: {status:?}"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+        ego.stop().unwrap();
+        perception.stop().unwrap();
+        drop(perception);
+        drop(registration);
+        drop(lifecycle);
+        drop(instance);
+        drop(gateway);
+    };
+
+    run(1, true);
+    {
+        let mut container = Container::open_writer(&phy_path).unwrap();
+        publish_accepted_phy_memory(&mut container, 1);
+    }
+    run(1, false);
+    {
+        let mut container = Container::open_writer(&phy_path).unwrap();
+        for index in 2..=5 {
+            publish_accepted_phy_memory(&mut container, index);
+        }
+    }
+    run(2, true);
+    fs::remove_file(profile.join("ego-pending.sqlite3")).unwrap();
+}

@@ -13,15 +13,19 @@ mod progress;
 pub(super) fn progress_status(
     row: Option<&reliquary_owner_session::observation::ObservationAuditProgress>,
     cut: reliquary_owner_session::PhyObservationCut,
-) -> Result<super::PerceptionProgressStatus, OwnerSessionError> {
+    completion: Option<&reliquary_owner_session::EgoCompletion>,
+) -> Result<(super::PerceptionProgressStatus, bool), OwnerSessionError> {
     let Some(row) = row else {
-        return Ok(super::PerceptionProgressStatus::default());
+        return Ok((super::PerceptionProgressStatus::default(), false));
     };
     let progress = progress::Progress::decode(&row.bytes, cut)?;
-    Ok(super::PerceptionProgressStatus {
-        bootstrap_complete: progress.bootstrap_complete(),
-        active_work: progress.has_active_work(),
-    })
+    Ok((
+        super::PerceptionProgressStatus {
+            bootstrap_complete: progress.bootstrap_complete(),
+            active_work: progress.has_active_work(),
+        },
+        progress.shared_ego_idle(cut, completion),
+    ))
 }
 
 pub struct PhyPerceptionWorker {

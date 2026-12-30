@@ -197,5 +197,108 @@ fn scheduled_idle(
             || (status.rel_ego_revision.is_some()
                 && status.phy_ego_revision.is_some()
                 && workflow_idle(rel, LiveWorkflow::Ego, false)
-                && workflow_idle(phy, LiveWorkflow::Ego, perception && status.phy_ego_current)))
+                && workflow_idle(
+                    phy,
+                    LiveWorkflow::Ego,
+                    perception && status.phy_ego_shared_idle,
+                )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reliquary_memory::{LiveStatusItem, PerceptionProgressStatus};
+
+    fn item(
+        workflow: LiveWorkflow,
+        state: LiveState,
+        waiting_on: Option<LiveWaitReason>,
+    ) -> LiveStatusItem {
+        LiveStatusItem {
+            workflow,
+            state,
+            stage: None,
+            operation_ref: None,
+            attempt: None,
+            route: None,
+            waiting_on,
+            queued_for_ms: None,
+            stage_elapsed_ms: None,
+            last_progress_at_ms: None,
+            counts: None,
+            diagnostic: None,
+            retry_in_ms: None,
+        }
+    }
+
+    fn snapshot(items: Vec<LiveStatusItem>) -> LiveStatusSnapshot {
+        LiveStatusSnapshot {
+            schema_version: 1,
+            observed_at_ms: 0,
+            owner_kind: "fixture",
+            owner_id: String::new(),
+            workflows: items.iter().map(|item| item.workflow).collect(),
+            items,
+            truncated: false,
+        }
+    }
+
+    #[test]
+    fn quiescence_distinguishes_shared_cadence_from_a_retry() {
+        let settled = PerceptionProgressStatus {
+            bootstrap_complete: true,
+            active_work: false,
+        };
+        let mut durable = ManagedAuditStatus {
+            rel_perception: settled,
+            phy_perception: settled,
+            rel_ego_revision: Some(1),
+            phy_ego_revision: Some(1),
+            rel_ego_current: true,
+            phy_ego_current: true,
+            phy_ego_shared_idle: true,
+        };
+        let mut rel = snapshot(vec![
+            item(LiveWorkflow::Perception, LiveState::Idle, None),
+            item(LiveWorkflow::Audit, LiveState::Idle, None),
+            item(LiveWorkflow::Ego, LiveState::Idle, None),
+        ]);
+        let phy = snapshot(vec![
+            item(LiveWorkflow::Perception, LiveState::Idle, None),
+            item(LiveWorkflow::Audit, LiveState::Idle, None),
+            item(
+                LiveWorkflow::Ego,
+                LiveState::Waiting,
+                Some(LiveWaitReason::Audit),
+            ),
+        ]);
+        assert!(scheduled_idle(&durable, &rel, &phy, true, true));
+        durable.phy_ego_current = false;
+        assert!(
+            scheduled_idle(&durable, &rel, &phy, true, true),
+            "below cadence"
+        );
+        durable.phy_ego_shared_idle = false;
+        assert!(
+            !scheduled_idle(&durable, &rel, &phy, true, true),
+            "audit still required"
+        );
+        durable.phy_ego_shared_idle = true;
+        rel.items[0].state = LiveState::Retrying;
+        rel.items[0].retry_in_ms = Some(10_000);
+        assert!(
+            !scheduled_idle(&durable, &rel, &phy, true, true),
+            "review retry must block success"
+        );
+        rel.items[0].retry_in_ms = None;
+        rel.items[0].state = LiveState::Idle;
+        assert!(
+            scheduled_idle(&durable, &rel, &phy, true, true),
+            "retry settled"
+        );
+        assert!(
+            !scheduled_idle(&durable, &rel, &phy, false, true),
+            "independent Ego must not treat shared audit wait as idle"
+        );
+    }
 }

@@ -1168,6 +1168,82 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         again["durable"], result["durable"],
         "completed publications must not repeat"
     );
+    // Route one accepted synthetic private Memory through the normal CLI
+    // import pipeline after bootstrap. Five distinct changes are required
+    // for a routine Ego refresh, so current=false is not failure here.
+    cli.set_route(
+        config,
+        "entity-extraction",
+        "extraction-fixture",
+        &base,
+        &["--provider", "openai-ready"],
+    );
+    cli.set_route(
+        config,
+        "entity-resolution",
+        "fixture",
+        &base,
+        &["--provider", "openai-ready"],
+    );
+    let input = "managed-new-import.json";
+    fs::write(
+        input,
+        json!([{
+            "id":"managed-chat","current_node":"accepted","mapping":{
+                "accepted":{"id":"accepted","parent":null,"children":[],"message":{
+                    "id":"accepted","author":{"role":"user"},"create_time":1000,
+                    "content":{"content_type":"text","parts":[format!("{PROJECT} {PRIVATE}")]}
+                }}
+            }
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let imported = cli.json(&[
+        "rel", "import", rel, "--source", input, "--format", "chatgpt",
+    ]);
+    let import_id = imported["import_id"].as_str().unwrap();
+    assert_eq!(
+        cli.json(&[
+            "rel",
+            "process",
+            rel,
+            "--config",
+            config,
+            "--until",
+            "ready",
+            "--import",
+            import_id,
+            "--phy",
+            phy,
+            "--max-episodes",
+            "1",
+        ])["ok"],
+        true
+    );
+    assert_eq!(cli.json(&["phy", "info", phy])["owner"]["memory_count"], 1);
+    let below_cadence = cli.json(&[
+        "rel",
+        "managed",
+        "run",
+        rel,
+        "--phy",
+        phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+    ]);
+    assert_eq!(below_cadence["status"], "quiescent");
+    assert_eq!(below_cadence["durable"]["phy_ego_current"], false);
+    assert_eq!(below_cadence["durable"]["phy_ego_shared_idle"], true);
+    assert_eq!(
+        below_cadence["durable"]["phy_ego_revision"],
+        result["durable"]["phy_ego_revision"],
+    );
+
     let separate_rel = "separate-managed.rel";
     let separate_phy = "separate-managed.phy";
     cli.json(&["rel", "create", separate_rel]);
