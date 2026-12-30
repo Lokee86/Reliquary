@@ -661,10 +661,20 @@ mod tests {
                 ResolutionDecision::Unresolved
             );
         }
+        struct MustNotCallDecision;
+        impl DecisionEndpoint for MustNotCallDecision {
+            fn model(&self) -> &str {
+                "unneeded-decision-test"
+            }
+
+            fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+                panic!("Decision has no admissible same-surface candidate")
+            }
+        }
         let mut unrelated = candidate();
         unrelated.exact_surface = false;
         let evaluator = EntityModelEvaluator::new(Stub(Mutex::new(vec![fallback])))
-            .with_decision_endpoint(Some(Arc::new(DecisionStub(Some(response(0.99, 0.0))))));
+            .with_decision_endpoint(Some(Arc::new(MustNotCallDecision)));
         assert_eq!(
             evaluator
                 .resolve(&body(), &mention(), &[unrelated])

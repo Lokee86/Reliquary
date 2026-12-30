@@ -8,7 +8,10 @@ pub(crate) fn try_fast_path(
     state: &Value,
     candidates: &[EntityCandidate],
 ) -> Result<Option<ResolutionOutcome>, DecisionEndpointError> {
-    if candidates.is_empty() {
+    if !candidates
+        .iter()
+        .any(|candidate| candidate.exact_surface || candidate.normalized_surface)
+    {
         return Ok(None);
     }
     let mut criteria = Map::new();
