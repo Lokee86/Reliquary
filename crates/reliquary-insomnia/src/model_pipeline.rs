@@ -1075,6 +1075,36 @@ mod tests {
     }
 
     #[test]
+    fn fixed_disposition_repair_schema_excludes_omit_sentinels() {
+        let (_, turns) = source();
+        for disposition in ["retain", "superseded"] {
+            let mut response = ledger(json!([]));
+            let clause = &mut response["turns"]["u1"][0];
+            clause["disposition"] = json!(disposition);
+            for field in ["authority_kind", "category", "type", "lifecycle"] {
+                clause[field] = json!("none");
+            }
+            let missing = ledger_repair::missing_clause_fields(&response, &turns).unwrap();
+            assert_eq!(missing.len(), 1);
+            let repair = ledger_repair::clause_field_schema(&turns, &[], &missing);
+            let fields = &repair["properties"]["repairs"]["properties"]["r000"]["properties"];
+            for field in ["authority_kind", "category", "type", "lifecycle"] {
+                assert!(
+                    fields[field]["enum"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|v| v != "none")
+                );
+            }
+            assert_eq!(
+                fields["authority_kind"]["enum"],
+                json!(["direct", "correction", "adoption", "retention"])
+            );
+        }
+    }
+
+    #[test]
     fn attribution_schema_is_scoped_to_each_user_turn_in_ledger_and_repairs() {
         let (_, turns, evidence) = chronological_source();
         let schema = ledger_schema(&turns, &evidence, false);
