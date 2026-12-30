@@ -155,11 +155,7 @@ pub fn prepare_routed_user_proofs(
     prepared: &PreparedIngest,
     principal: &str,
 ) -> Result<Vec<RoutedUserMemoryProof>, IngestPublicationError> {
-    validate_prepared_episode(rel, prepared)?;
-    let turns = rel
-        .archive_evidence_episode(prepared.episode_id())
-        .map_err(|error| IngestPublicationError::OwnerSession(error.to_string()))?
-        .ok_or(IngestPublicationError::MissingSourceTurn)?;
+    let turns = read_prepared_episode(rel, prepared)?;
     let mut ids = HashSet::new();
     prepared
         .user_memories()
@@ -188,10 +184,10 @@ pub fn prepare_routed_user_proofs(
         .collect()
 }
 
-fn validate_prepared_episode(
+fn read_prepared_episode(
     rel: &RelSession,
     prepared: &PreparedIngest,
-) -> Result<(), IngestPublicationError> {
+) -> Result<Vec<ResolvedTurn>, IngestPublicationError> {
     if rel.owner_id() != prepared.owner_id {
         return Err(IngestPublicationError::OwnerMismatch);
     }
@@ -201,15 +197,18 @@ fn validate_prepared_episode(
     if episode.conversation_id != prepared.conversation_id {
         return Err(IngestPublicationError::EpisodeMismatch);
     }
-    if let Some((claimed_episode, claimed_turns)) = &prepared.claim_snapshot {
-        let archived_turns = rel
-            .archive_evidence_episode(prepared.episode_id)
-            .map_err(|error| IngestPublicationError::OwnerSession(error.to_string()))?;
-        if episode != claimed_episode || archived_turns.as_ref() != Some(claimed_turns) {
-            return Err(IngestPublicationError::EpisodeMismatch);
-        }
+    // Authoritative source turns follow the accepted Episode limit, including
+    // singleton native imports. Supplemental authority stays independently bounded.
+    let turns = rel
+        .archive_evidence_episode(prepared.episode_id())
+        .map_err(|error| IngestPublicationError::OwnerSession(error.to_string()))?
+        .ok_or(IngestPublicationError::MissingSourceTurn)?;
+    if let Some((claimed_episode, claimed_turns)) = &prepared.claim_snapshot
+        && (episode != claimed_episode || &turns != claimed_turns)
+    {
+        return Err(IngestPublicationError::EpisodeMismatch);
     }
-    Ok(())
+    Ok(turns)
 }
 
 /// Publish Project-owned candidates from one prepared Episode to the same REL
@@ -326,7 +325,7 @@ fn commit_prepared_scoped_ingest(
         .iter()
         .map(RoutedUserMemoryReceipt::external_ref)
         .collect();
-    validate_prepared_episode(writer.read_session(), prepared)?;
+    let turns = read_prepared_episode(writer.read_session(), prepared)?;
     if work.episode_id.0 != prepared.episode_id.0 {
         return Err(IngestPublicationError::EpisodeMismatch);
     }
@@ -359,10 +358,9 @@ fn commit_prepared_scoped_ingest(
         .zip(routed)
         .zip(&external_memory_refs)
     {
-        let turn = writer
-            .read_session()
-            .archive_evidence_turn(prepared.conversation_id(), &candidate.source_node_id)
-            .map_err(|error| IngestPublicationError::OwnerSession(error.to_string()))?
+        let turn = turns
+            .iter()
+            .find(|turn| turn.node_id == candidate.source_node_id)
             .ok_or(IngestPublicationError::MissingSourceTurn)?;
         let principal = turn
             .principal_id
@@ -372,7 +370,7 @@ fn commit_prepared_scoped_ingest(
             writer.read_session(),
             prepared,
             candidate,
-            &turn,
+            turn,
             principal,
         )?;
         if !external_ids.insert(reference.memory_id) || !receipt.matches_draft(&draft) {
@@ -405,10 +403,9 @@ fn commit_prepared_scoped_ingest(
         .filter(|candidate| candidate.ownership == InsomniaOwnership::Project)
         .enumerate()
     {
-        let source = writer
-            .read_session()
-            .archive_evidence_turn(&prepared.conversation_id, &candidate.source_node_id)
-            .map_err(|error| IngestPublicationError::OwnerSession(error.to_string()))?
+        let source = turns
+            .iter()
+            .find(|turn| turn.node_id == candidate.source_node_id)
             .ok_or(IngestPublicationError::MissingSourceTurn)?;
         let body_id = memory_body_id(&candidate.title, &candidate.content);
         let mutation_id = format!(
@@ -469,7 +466,7 @@ fn commit_prepared_scoped_ingest(
             source_time_ns: Some(candidate_source_time(
                 writer.read_session(),
                 candidate,
-                &source,
+                source,
             )?),
             temporal_inference: None,
             mutation_id,
