@@ -939,7 +939,7 @@ impl GeneralEndpoint for Completion {
         let _permit = self
             .scope
             .admit(self.inner.model(), false)
-            .map_err(Failure::InvalidConfiguration)?;
+            .map_err(AdmissionFailure::general)?;
         let mut privacy = Redaction::new(
             self.scope.settings().redaction(self.system),
             self.inner.recipient_host(),
