@@ -158,10 +158,13 @@ fn snapshot(
                 .collect()
         })
         .collect();
-    let source_has_duplicate = common
-        .graph
-        .duplicate_members(source_id.0)
-        .any(|id| id != source_id.0);
+    let source_has_duplicate = common.graph.duplicate_members(source_id.0).any(|id| {
+        id != source_id.0
+            && common
+                .memories
+                .record_at_cut(MemoryId(id), memory_cut)
+                .is_some_and(super::dream_maintenance::active_for_dream)
+    });
     let duplicate_origin = common
         .dream_pairs
         .duplicate_origin(source_id, begin.graph_version_before);

@@ -8,8 +8,9 @@ pub use probe_error::{
     EmbeddingEndpoint, EmbeddingEndpointError, ProbeError, SwitchboardEmbeddingEndpoint,
 };
 pub use profile_probe::{
-    DOCUMENT_PROBES, QUERY_PROBES, compare_profiles, compatibility_profile_id, embed_batch_bounded,
-    profile_from_endpoint, validate_embedding_batch, verify_endpoint,
+    DOCUMENT_PROBES, QUERY_PROBES, compare_profiles, compatibility_profile_id,
+    embed_archive_batch_bounded, embed_batch_bounded, profile_from_endpoint,
+    validate_embedding_batch, verify_endpoint,
 };
 pub use reliquary_vector_store::{
     CompatibilityProbeReference, CompatibilityProfile, CompatibilityProfileId,

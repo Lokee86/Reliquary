@@ -134,9 +134,12 @@ Save as `policy.json`, replace the example ID and model, and configure the Gener
 | `systems.<name>.mode` | `automatic` admits configured work. `manual` requires a manual runtime view. `off` blocks that system even in a manual view. Owner overrides apply after profile settings. Existing grants, pause, route and source requirements still apply. |
 | `systems.dream` | `workers` 1–8, `pool_size` 1–128, `candidates_per_source` 1–12 and `maintenance_interval_ms` 250–86400000. Quotas affect new captures. Existing captures keep their ordered work. |
 | `systems.insomnia` | `workers` 1–8, `max_episodes` 1–1024 per drain and `lease_duration_ms` 1000–86400000. The caller can request fewer Episodes. Concurrent claims use separate worker IDs. |
+| `systems.entity_extraction` / `systems.entity_resolution` | `workers` 1–16 (default 1). Profile and owner settings select the smaller limit for a REL with a routed PHY. Each worker performs independent calls, subject to shared model, total and background admission limits. |
 | `limits` | Share `inference_in_flight`, `background_in_flight`, per-model `models`, `wait_timeout_ms` and `max_requests` across one bound runtime and its clones. Default wait is 60 seconds. The request budget counts admitted endpoint calls, including failures. |
 | `archive` | `turns` 1–1024, `overlap` 0 to turns minus one, `passage_bytes` 256–12000. Defaults are 8, 2 and 12000. Run Archive publication after editing. Source turns remain intact. |
 | `retrieval` | Override `candidate_limit`, `result_limit`, `lexical_weight` and `semantic_weight`. Inherit unspecified fields from existing retrieval settings. Existing request validation and caller result caps remain in force. |
+
+Entity Resolution can use an explicitly configured dedicated Entity Decision route, or the explicit shared Decision route if no dedicated route is available. Without an explicit Decision route it uses only the configured General Entity evaluator. Incomplete or ambiguous decisions fall back to that General evaluator when configured; a provider throttle or unavailable route does not grant permission to bypass stage admission.
 
 Configured processing gates Insomnia, Dream, entity extraction and resolution, vector building and Archive publication. Identity controls cross-REL entity comparison. Perception and Ego control their workers. Retrieval and Memory Context gate configured reads and investigation. Disabled stages can leave imports pending. A required stage with no usable endpoint can return unavailable. A processing invocation can admit its other automatic stages too. Relationships has no automatic proposer. With a runtime installed on the Gateway or governing service, `relationships.off` blocks new management-created Relationships. Existing grants still apply. Retirement and historical inspection stay available. Policy does not withdraw source access, disable maintenance needed for consistency or erase existing results.
 
@@ -213,6 +216,12 @@ Credential values are encrypted in the config and redacted from readiness/invent
 - Invalid route or product object: correct it using `config model` or a known-good config backup; keep the original before edits.
 - Provider unavailable: distinguish offline readiness from an online probe failure; inspect the reported route category and retry only after correcting its configured endpoint or credential.
 
+### Insomnia wording repair
+
+When a parsed wording reply is malformed, disagrees with the retained ledger, or has no candidates that pass source-grounding validation, Insomnia makes at most one wording-only repair call. External all-or-nothing preparation also opts into one repair of mixed accepted and rejected groups. It preserves the accepted ledger and ownership, uses the same route and response contract, and does not send the rejected reply back. The repair must pass the same local validation. Transport failures do not trigger a wording repair; normal retry policy still applies. A reply with all candidates rejected is not treated as successful empty extraction. Intentionally omitted ledger entries still produce no memory.
+
+Validation diagnostics distinguish an extraction error from a completed extraction with all candidates rejected. Diagnostic reasons are allowlisted and never contain raw model replies, quoted archive text, or episode identifiers.
+
 A configured worker can record the missing route or projected provider failure in its native profile log. The route binding remains governed by configured selection and owner admission. [Runtime diagnostics](operator-workflow.md#read-runtime-diagnostics)
 
 ## Related docs
@@ -227,3 +236,39 @@ A configured worker can record the missing route or projected provider failure i
 ## Notes
 
 Root defaults and product-object validation are in [src/configuration.rs](../src/configuration.rs); fragment and retrieval limits are defined in [archive fragment](../crates/reliquary-archive/src/fragment.rs) and [retrieval policy](../crates/reliquary-retrieval/src/lib.rs). Persisted framing is in [Switchboard's config document](../crates/reliquary-switchboard/src/config_document.rs), while route binding, credential encryption and key migration live in [Switchboard protected configuration](../crates/reliquary-switchboard/src/protected_config.rs). `ConfigObject` is a Switchboard implementation type and is not exported as a Root configuration API. Historical OC02 records and disposable-copy checks are evidence, not current provider availability claims.
+
+### Outbound inference redaction
+
+The versioned runtime policy supports optional `redaction` at the profile (all systems) and individual `systems.<system>.redaction` levels. A system object replaces the inherited redaction object for that system. Privacy settings are profile/system scoped rather than owner overrides because a model request can combine source and destination owner evidence. The existing system names, including Entity Extraction, Entity Resolution (including its Decision fast path), Insomnia, Dream, Identity, Perception, Ego, retrieval, Memory Context, vectors and Archive, are used; the Decision consumer selects the system rather than the shared model slot.
+
+Example policy (merge into the existing preset; do not replace unrelated route settings):
+
+```json
+{
+  "format_version": 1,
+  "redaction": {
+    "credentials": true,
+    "pii": true,
+    "include_providers": [],
+    "exclude_providers": ["localhost", "127.0.0.1"]
+  },
+  "systems": {
+    "vectors": {
+      "redaction": {
+        "credentials": true,
+        "pii": false,
+        "include_providers": ["api.example.test"],
+        "exclude_providers": []
+      }
+    }
+  }
+}
+```
+
+The filter names are canonical lowercase recipient hostnames without a trailing DNS root dot, not model names or credential IDs. An empty include list includes all providers; for known direct recipients, exclusion wins. A `provider_overrides` object maps exact hostnames to optional `credentials` and `pii` flags, inheriting missing flags from the enclosing policy. Provider overrides apply after the include/exclude filters, including within each system. Unknown recipients use the union of all potentially applicable protection categories. Unknown hosted recipients are treated conservatively. OpenRouter can select an unknown downstream recipient and receives the input first; enabled protection therefore applies before handing the request to it. A provider rejection is not a trigger to change provider, relax policy, or disguise the request.
+
+The detectors reuse Archive's credential and PII heuristics. General and Decision calls sanitize nested JSON, exact repeated values, and tool results. Request-local opaque aliases preserve original UTF-8 byte offsets; local restoration of exact aliases happens before evidence validation. Original source text, REL/PHY records, citations, candidate IDs and credential headers are not changed. Ambiguous very short private values and typed numeric private fields fail closed instead of being transmitted or silently changing their type. Detection is heuristic, not a guarantee that all personal information has been found.
+
+Archive vectors keep the legacy credentials+PII protection when no policy is specified; additional systems retain their prior unredacted behavior unless enabled. Explicit Archive policy is applied to whole original turns before fragment clipping, and its query policy matches the same document policy. Memory-vector input uses the vectors policy. The combined input policy is recorded in the embedding compatibility profile; legacy versions 2/3 remain compatible, newly redacted profiles require the same input-policy identity. A different redaction policy must not reuse old vectors silently. Rebuild the appropriate vector generation explicitly if changing embedding privacy settings. Changing general/Decision redaction does not itself change existing vectors.
+
+Inspect the resolved per-system policy using the existing effective policy command. No provider requests are required to validate or preview configuration.

@@ -22,6 +22,7 @@ const LEDGER_PROMPT: &str = concat!(
     "Exhaust the Episode first. ",
     "Archive evidence is supporting context, never independent user authority. ",
     "Authority and grounding sources must be at or before the user turn they support. ",
+    "Direct and correction authority MUST have an empty authority_source_node_id; only adoption or retention may cite assistant authority. Adoption requires an eligible assistant source in the final ledger; if that source is outside the Episode, request evidence and leave the initial source ID empty until the requested evidence arrives. ",
     "Use an empty attribution ID when no separate source is needed. ",
     "Return the required JSON schema exactly.",
 );
@@ -49,6 +50,7 @@ pub struct InsomniaModelExtractor<E> {
     endpoint: E,
     ownership_endpoint: Option<Arc<dyn GeneralEndpoint>>,
     retention_anchor: Option<String>,
+    repair_partial_wording: bool,
 }
 
 impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
@@ -57,6 +59,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
             endpoint,
             ownership_endpoint: None,
             retention_anchor: None,
+            repair_partial_wording: false,
         }
     }
 
@@ -64,6 +67,13 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
     /// all extracted drafts conservatively remain Project-owned.
     pub fn with_ownership_endpoint<M: GeneralEndpoint + 'static>(mut self, endpoint: M) -> Self {
         self.ownership_endpoint = Some(Arc::new(endpoint));
+        self
+    }
+
+    /// External callers with an all-or-nothing preparation contract repair any
+    /// rejected wording, not only batches in which every candidate failed.
+    pub fn with_complete_batch_repair(mut self) -> Self {
+        self.repair_partial_wording = true;
         self
     }
 
@@ -120,7 +130,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         if self.episode_input(episode, turns)? != stage.episode_payload {
             return Err("ledger stage does not match authoritative Episode".into());
         }
-        validate_ledger(&stage.initial_ledger, turns, &[])?;
+        validate_ledger(&stage.initial_ledger, turns, &[], false)?;
         if !stage.requests.is_empty() || !parse_evidence_requests(&stage.initial_ledger)?.is_empty()
         {
             return Err("ledger requires its authorized evidence round".into());
@@ -148,7 +158,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         if self.episode_input(episode, turns)? != stage.episode_payload {
             return Err("evidence round does not match authoritative Episode".into());
         }
-        validate_ledger(&stage.initial_ledger, turns, &[])?;
+        validate_ledger(&stage.initial_ledger, turns, &[], true)?;
         if stage.requests.is_empty()
             || parse_evidence_requests(&stage.initial_ledger)? != stage.requests
         {
@@ -214,7 +224,10 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
             )?;
             ledger_repair::merge_turn_repair(&mut response, repair, &missing, allow_requests)?;
         }
-        let missing_fields = ledger_repair::missing_clause_fields(&response, turns)?;
+        let provisional_adoption =
+            allow_requests && !parse_evidence_requests(&response)?.is_empty();
+        let missing_fields =
+            ledger_repair::missing_clause_fields(&response, turns, provisional_adoption)?;
         if !missing_fields.is_empty() {
             if missing_fields.len() > 64 {
                 return Err("ledger has too many incomplete clauses to repair".into());
@@ -225,7 +238,7 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
             }).collect::<Result<Vec<_>, String>>()?;
             let repair_payload = serde_json::to_string(&json!({"authoritative_input":payload,"repair_targets":targets,"instruction":"Replace only each target's listed missing or invalid fields. Preserve all other fields and meanings. Return one repair object per repair_id and only requested fields."})).map_err(|e| e.to_string())?;
             let prompt = format!(
-                "{LEDGER_PROMPT}\n\nCLAUSE-FIELD REPAIR MODE: Infer only the requested repair fields from authoritative input and partial clauses. Do not revise any unlisted field."
+                "{LEDGER_PROMPT}\n\nCLAUSE-FIELD REPAIR MODE: Infer only the requested repair fields from authoritative input and partial clauses. Do not revise any unlisted field. When authority_kind and authority_source_node_id are both requested, repair them as a consistent pair: direct/correction require an empty authority source, adoption requires eligible earlier assistant authority, and retention may use it only with actual user retention. Do not reclassify authority without evidence from the user turn; preserve the proposition."
             );
             let schema = ledger_repair::clause_field_schema(turns, evidence, &missing_fields);
             let repair = self.complete(
@@ -235,11 +248,13 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
                 &schema,
             )?;
             ledger_repair::merge_clause_field_repairs(&mut response, &missing_fields, repair)?;
-            if !ledger_repair::missing_clause_fields(&response, turns)?.is_empty() {
+            if !ledger_repair::missing_clause_fields(&response, turns, provisional_adoption)?
+                .is_empty()
+            {
                 return Err("ledger clause-field repair remained incomplete".into());
             }
         }
-        validate_ledger(&response, turns, evidence)?;
+        validate_ledger(&response, turns, evidence, allow_requests)?;
         Ok(response)
     }
 
@@ -263,27 +278,51 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         }
         let input = serde_json::to_string(&json!({"authoritative_episode":payload,"synthesis_groups":retained,"supporting_evidence":evidence.iter().map(evidence_turn_json).collect::<Vec<_>>()})).map_err(|e| e.to_string())?;
         let schema = candidate_schema(&retained);
-        let response = self.complete(WORDING_PROMPT, &input, "insomnia_memory_wording", &schema)?;
-        let array = response
-            .get("candidates")
-            .and_then(Value::as_array)
-            .ok_or("wording response requires candidates array")?;
-        if array.len() > MAX_INSOMNIA_CANDIDATES {
-            return Err("candidate count exceeds maximum".into());
-        }
-        let raw = array
-            .iter()
-            .map(parse_candidate)
-            .collect::<Result<Vec<_>, _>>()?;
-        if raw.len() != retained.len()
-            || raw
-                .iter()
-                .zip(&retained)
-                .any(|(candidate, group)| !matches_retained_clause(candidate, group))
-        {
-            return Err("wording response differs from retained ledger clauses".into());
-        }
-        validate_candidates(episode, turns, evidence, raw)
+        let prompt = if self.repair_partial_wording {
+            format!(
+                "{WORDING_PROMPT} External quote ranges must be unique; expand repeated verbatim quotes to uniquely occurring contiguous spans."
+            )
+        } else {
+            WORDING_PROMPT.to_owned()
+        };
+        let response = self.complete(&prompt, &input, "insomnia_memory_wording", &schema)?;
+        let first = validate_wording(
+            episode,
+            turns,
+            evidence,
+            &retained,
+            &response,
+            self.repair_partial_wording,
+        );
+        let feedback = match &first {
+            Ok(extraction)
+                if !extraction.rejected.is_empty()
+                    && (self.repair_partial_wording || extraction.candidates.is_empty()) =>
+            {
+                "One or more candidates failed source grounding. Copy exact contiguous quotes from the referenced source turns and bind any routing spans to exact UTF-8 bytes."
+            }
+            Ok(_) => return first.map_err(WordingError::message),
+            Err(WordingError::Shape) => {
+                "The response did not have the required candidate fields. Use exactly the requested response schema."
+            }
+            Err(WordingError::LedgerMismatch) => {
+                "The candidate count, order, or fixed ledger fields differed. Copy the fixed fields exactly from each synthesis group, in order."
+            }
+            Err(WordingError::InvalidEvidence(_)) => return first.map_err(WordingError::message),
+        };
+        // One repair only. Reuse the accepted ledger and ownership, and never send
+        // the rejected response back or relax grounding to make a retry pass.
+        let prompt = format!("{prompt}\n\nREPAIR MODE: {feedback}");
+        let repaired = self.complete(&prompt, &input, "insomnia_memory_wording", &schema)?;
+        validate_wording(
+            episode,
+            turns,
+            evidence,
+            &retained,
+            &repaired,
+            self.repair_partial_wording,
+        )
+        .map_err(WordingError::message)
     }
 
     fn complete(
@@ -306,6 +345,115 @@ impl<E: GeneralEndpoint> InsomniaModelExtractor<E> {
         }
         Ok(value)
     }
+}
+
+enum WordingError {
+    Shape,
+    LedgerMismatch,
+    InvalidEvidence(String),
+}
+
+impl WordingError {
+    fn message(self) -> String {
+        match self {
+            Self::Shape => "wording response does not match candidate schema".into(),
+            Self::LedgerMismatch => "wording response differs from retained ledger clauses".into(),
+            Self::InvalidEvidence(reason) => reason,
+        }
+    }
+}
+
+fn validate_wording(
+    episode: &Episode,
+    turns: &[ResolvedTurn],
+    evidence: &[EvidenceTurn],
+    retained: &[Value],
+    response: &Value,
+    unique_external_quotes: bool,
+) -> Result<InsomniaExtraction, WordingError> {
+    let array = response
+        .get("candidates")
+        .and_then(Value::as_array)
+        .ok_or(WordingError::Shape)?;
+    if array.len() > MAX_INSOMNIA_CANDIDATES {
+        return Err(WordingError::Shape);
+    }
+    let raw = array
+        .iter()
+        .map(parse_candidate)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| WordingError::Shape)?;
+    if raw.len() != retained.len()
+        || raw
+            .iter()
+            .zip(retained)
+            .any(|(candidate, group)| !matches_retained_clause(candidate, group))
+    {
+        return Err(WordingError::LedgerMismatch);
+    }
+    let count = raw.len();
+    let mut extraction = validate_candidates(episode, turns, evidence, raw)
+        .map_err(WordingError::InvalidEvidence)?;
+    if unique_external_quotes {
+        // The base validator returns accepted candidates in original order.
+        // Match each accepted candidate to its original ledger group index.
+        let rejected: std::collections::HashSet<_> = extraction
+            .rejected
+            .iter()
+            .map(|row| row.candidate_index)
+            .collect();
+        let accepted_indices = (0..count).filter(|index| !rejected.contains(index));
+        let candidates = std::mem::take(&mut extraction.candidates);
+        for (index, candidate) in accepted_indices.zip(candidates) {
+            if external_quotes_unique(episode, turns, evidence, &candidate) {
+                extraction.candidates.push(candidate);
+            } else {
+                extraction.rejected.push(InsomniaRejection {
+                    candidate_index: index,
+                    reason: "external wording quote is not uniquely bound".into(),
+                });
+            }
+        }
+        extraction.rejected.sort_by_key(|row| row.candidate_index);
+    }
+    Ok(extraction)
+}
+
+fn external_quotes_unique(
+    episode: &Episode,
+    turns: &[ResolvedTurn],
+    evidence: &[EvidenceTurn],
+    candidate: &InsomniaCandidate,
+) -> bool {
+    let unique = |conversation_id: &str, node_id: &str, quote: &str| {
+        let text = (conversation_id == episode.conversation_id)
+            .then(|| {
+                turns
+                    .iter()
+                    .find(|turn| turn.node_id == node_id)
+                    .map(|turn| turn.content.as_str())
+            })
+            .flatten()
+            .or_else(|| {
+                evidence
+                    .iter()
+                    .find(|turn| turn.conversation_id == conversation_id && turn.node_id == node_id)
+                    .map(|turn| turn.content.as_str())
+            });
+        !quote.is_empty()
+            && text.is_some_and(|text| {
+                text.find(quote)
+                    .is_some_and(|first| text.rfind(quote) == Some(first))
+            })
+    };
+    unique(
+        &episode.conversation_id,
+        &candidate.source_node_id,
+        &candidate.source_quote,
+    ) && [&candidate.authority_source, &candidate.grounding_source]
+        .into_iter()
+        .flatten()
+        .all(|source| unique(&source.conversation_id, &source.node_id, &source.quote))
 }
 
 fn validate_episode_turns(episode: &Episode, turns: &[ResolvedTurn]) -> Result<(), String> {
@@ -357,7 +505,9 @@ fn validate_ledger(
     value: &Value,
     turns: &[ResolvedTurn],
     evidence: &[EvidenceTurn],
+    allow_requests: bool,
 ) -> Result<(), String> {
+    let provisional_adoption = allow_requests && !parse_evidence_requests(value)?.is_empty();
     let map = value
         .get("turns")
         .and_then(Value::as_object)
@@ -382,6 +532,9 @@ fn validate_ledger(
         let grounding =
             ledger_repair::eligible_attribution_ids(turns, evidence, turn.timestamp_ns, false);
         for clause in clauses.iter().filter(|c| c["disposition"] == "retain") {
+            if ledger_repair::authority_pair_requires_repair(clause, provisional_adoption) {
+                return Err("ledger authority kind and assistant provenance conflict".into());
+            }
             if !clause["authority_source_node_id"]
                 .as_str()
                 .is_some_and(|id| authority.contains(&id))
@@ -609,7 +762,7 @@ fn parse_candidate(v: &Value) -> Result<RawCandidate, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    Ok(RawCandidate {
+    let mut candidate = RawCandidate {
         authority_kind: s("authority_kind")?,
         category: s("category")?,
         memory_type: s("memory_type")?,
@@ -626,7 +779,37 @@ fn parse_candidate(v: &Value) -> Result<RawCandidate, String> {
         authority_source: attribution("authority_source")?,
         grounding_source: attribution("grounding_source")?,
         routing_mentions: mentions,
-    })
+    };
+    rebind_model_routing_mentions(&mut candidate);
+    Ok(candidate)
+}
+
+// The model chooses the literal mention and its field; byte arithmetic is
+// deterministic. Only correct an invalid span when the literal has exactly
+// one occurrence in that same final, trimmed field. Never change its text,
+// field, or count, or guess between repeated (including overlapping) matches.
+// The ordinary candidate validator still checks every resulting byte span.
+fn rebind_model_routing_mentions(candidate: &mut RawCandidate) {
+    for mention in &mut candidate.routing_mentions {
+        let field = match mention.field {
+            TextField::Title => candidate.title.trim(),
+            TextField::Content => candidate.content.trim(),
+        };
+        if mention.text.trim().is_empty()
+            || field.get(mention.start_byte..mention.end_byte) == Some(mention.text.as_str())
+        {
+            continue;
+        }
+        let Some(start) = field.find(&mention.text) else {
+            continue;
+        };
+        let next = start + mention.text.chars().next().unwrap().len_utf8();
+        if field[next..].contains(&mention.text) {
+            continue;
+        }
+        mention.start_byte = start;
+        mention.end_byte = start + mention.text.len();
+    }
 }
 
 fn evidence_turn_json(t: &EvidenceTurn) -> Value {
@@ -724,8 +907,174 @@ mod tests {
     fn ledger(request: Value) -> Value {
         json!({"turns":{"u1":[{"disposition":"retain","authority_kind":"direct","category":"preference","type":"communication","lifecycle":"current","proposition":"The user prefers concise answers.","authority_source_node_id":"","grounding_source_node_id":"","reason":"direct assertion"}]},"evidence_requests":request})
     }
+    #[test]
+    fn model_routing_mentions_rebind_unique_utf8_in_trimmed_field() {
+        let (ep, turns) = source();
+        let mut response = wording();
+        let candidate = &mut response["candidates"][0];
+        candidate["title"] = json!("  Caf\u{e9} concise answers  ");
+        candidate["routing_mentions"] = json!([
+            {"field":"title","start_byte":5,"end_byte":12,"text":"concise"},
+            {"field":"content","start_byte":0,"end_byte":7,"text":"concise"}
+        ]);
+        let parsed = parse_candidate(candidate).unwrap();
+        assert_eq!(parsed.routing_mentions[0].start_byte, 6);
+        assert_eq!(parsed.routing_mentions[0].end_byte, 13);
+        assert_eq!(parsed.routing_mentions[1].start_byte, 17);
+        assert_eq!(parsed.routing_mentions[1].end_byte, 24);
+        let result = validate_candidates(&ep, &turns, &[], vec![parsed]).unwrap();
+        assert_eq!(result.candidates.len(), 1);
+        assert!(result.rejected.is_empty());
+    }
+
+    #[test]
+    fn model_routing_mentions_never_guess_missing_or_ambiguous_occurrences() {
+        let mut response = wording();
+        let candidate = &mut response["candidates"][0];
+        candidate["title"] = json!("banana");
+        candidate["routing_mentions"] = json!([
+            {"field":"title","start_byte":0,"end_byte":3,"text":"ana"},
+            {"field":"title","start_byte":3,"end_byte":6,"text":"ana"},
+            {"field":"title","start_byte":0,"end_byte":3,"text":"not"},
+            {"field":"title","start_byte":0,"end_byte":1,"text":" "}
+        ]);
+        let parsed = parse_candidate(candidate).unwrap();
+        assert_eq!(parsed.routing_mentions[0].start_byte, 0);
+        assert_eq!(parsed.routing_mentions[0].end_byte, 3);
+        assert_eq!(parsed.routing_mentions[1].start_byte, 3);
+        assert_eq!(parsed.routing_mentions[1].end_byte, 6);
+        assert_eq!(parsed.routing_mentions[2].start_byte, 0);
+        assert_eq!(parsed.routing_mentions[3].start_byte, 0);
+        let (ep, turns) = source();
+        assert!(
+            validate_candidates(&ep, &turns, &[], vec![parsed])
+                .unwrap()
+                .candidates
+                .is_empty()
+        );
+    }
     fn wording() -> Value {
         json!({"candidates":[{"authority_kind":"direct","category":"preference","memory_type":"communication","temporal_status":"current","ownership":"project","title":"Concise answers","content":"The user prefers concise answers.","source_node_id":"u1","source_quote":"I prefer concise answers.","authority_source":null,"grounding_source":null,"routing_mentions":[]}]})
+    }
+
+    #[test]
+    fn ledger_repairs_incompatible_authority_pair_before_wording() {
+        let (mut episode, mut turns) = source();
+        turns.insert(
+            0,
+            ResolvedTurn {
+                node_id: "a0".into(),
+                role: "assistant".into(),
+                principal_id: None,
+                timestamp_ns: 0,
+                content: "Concise replies are possible.".into(),
+            },
+        );
+        episode.start_node_id = "a0".into();
+        let mut incompatible = ledger(json!([]));
+        incompatible["turns"]["u1"][0]["authority_source_node_id"] = json!("a0");
+        assert_eq!(
+            validate_ledger(&incompatible, &turns, &[], false),
+            Err("ledger authority kind and assistant provenance conflict".into())
+        );
+        let missing = ledger_repair::missing_clause_fields(&incompatible, &turns, false).unwrap();
+        assert_eq!(missing.len(), 1);
+        assert_eq!(
+            missing[0].fields,
+            vec!["authority_kind", "authority_source_node_id"]
+        );
+
+        let repair =
+            json!({"repairs":{"r000":{"authority_kind":"direct","authority_source_node_id":""}}});
+        let extractor = InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![
+            wording(),
+            repair,
+            incompatible.clone(),
+        ])));
+        let stage = extractor.start(&episode, &turns).unwrap();
+        assert_eq!(
+            stage.initial_ledger["turns"]["u1"][0]["authority_source_node_id"],
+            json!("")
+        );
+        assert_eq!(
+            stage.initial_ledger["turns"]["u1"][0]["proposition"],
+            incompatible["turns"]["u1"][0]["proposition"]
+        );
+        let settled = extractor
+            .finish_without_evidence(&episode, &turns, stage)
+            .unwrap();
+        assert_eq!(settled.candidates.len(), 1);
+        assert!(settled.rejected.is_empty());
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+
+        let bad_repair =
+            json!({"repairs":{"r000":{"authority_kind":"direct","authority_source_node_id":"a0"}}});
+        let extractor =
+            InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![bad_repair, incompatible])));
+        assert_eq!(
+            extractor.start(&episode, &turns),
+            Err("ledger clause-field repair remained incomplete".into())
+        );
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn invalid_authority_kind_can_repair_the_constraining_source_together() {
+        let (mut episode, mut turns) = source();
+        turns.insert(
+            0,
+            ResolvedTurn {
+                node_id: "a0".into(),
+                role: "assistant".into(),
+                principal_id: None,
+                timestamp_ns: 0,
+                content: "Concise replies are possible.".into(),
+            },
+        );
+        episode.start_node_id = "a0".into();
+        let mut invalid = ledger(json!([]));
+        invalid["turns"]["u1"][0]["authority_kind"] = json!("none");
+        invalid["turns"]["u1"][0]["authority_source_node_id"] = json!("a0");
+        let missing = ledger_repair::missing_clause_fields(&invalid, &turns, false).unwrap();
+        assert_eq!(
+            missing[0].fields,
+            vec!["authority_kind", "authority_source_node_id"]
+        );
+        let repair =
+            json!({"repairs":{"r000":{"authority_kind":"direct","authority_source_node_id":""}}});
+        let extractor =
+            InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![wording(), repair, invalid])));
+        let stage = extractor.start(&episode, &turns).unwrap();
+        let result = extractor
+            .finish_without_evidence(&episode, &turns, stage)
+            .unwrap();
+        assert_eq!(result.candidates.len(), 1);
+        assert!(result.rejected.is_empty());
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn authority_pair_repair_does_not_reclassify_valid_or_omitted_clauses() {
+        let (_, turns) = source();
+        let mut disposition = ledger(json!([]));
+        let clause = &mut disposition["turns"]["u1"][0];
+        clause["authority_kind"] = json!("adoption");
+        assert!(ledger_repair::authority_pair_requires_repair(clause, false));
+        clause["authority_source_node_id"] = json!("a0");
+        assert!(!ledger_repair::authority_pair_requires_repair(
+            clause, false
+        ));
+        clause["authority_kind"] = json!("correction");
+        assert!(ledger_repair::authority_pair_requires_repair(clause, false));
+        clause["disposition"] = json!("omit");
+        assert!(!ledger_repair::authority_pair_requires_repair(
+            clause, false
+        ));
+        assert!(
+            ledger_repair::missing_clause_fields(&disposition, &turns, false)
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[test]
@@ -868,6 +1217,36 @@ mod tests {
     }
 
     #[test]
+    fn fixed_disposition_repair_schema_excludes_omit_sentinels() {
+        let (_, turns) = source();
+        for disposition in ["retain", "superseded"] {
+            let mut response = ledger(json!([]));
+            let clause = &mut response["turns"]["u1"][0];
+            clause["disposition"] = json!(disposition);
+            for field in ["authority_kind", "category", "type", "lifecycle"] {
+                clause[field] = json!("none");
+            }
+            let missing = ledger_repair::missing_clause_fields(&response, &turns).unwrap();
+            assert_eq!(missing.len(), 1);
+            let repair = ledger_repair::clause_field_schema(&turns, &[], &missing);
+            let fields = &repair["properties"]["repairs"]["properties"]["r000"]["properties"];
+            for field in ["authority_kind", "category", "type", "lifecycle"] {
+                assert!(
+                    fields[field]["enum"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|v| v != "none")
+                );
+            }
+            assert_eq!(
+                fields["authority_kind"]["enum"],
+                json!(["direct", "correction", "adoption", "retention"])
+            );
+        }
+    }
+
+    #[test]
     fn attribution_schema_is_scoped_to_each_user_turn_in_ledger_and_repairs() {
         let (_, turns, evidence) = chronological_source();
         let schema = ledger_schema(&turns, &evidence, false);
@@ -892,7 +1271,7 @@ mod tests {
         let mut ledger = ledger(json!([]));
         ledger["turns"]["u2"] = ledger["turns"]["u1"].clone();
         ledger["turns"]["u2"][0]["grounding_source_node_id"] = Value::Null;
-        let missing = ledger_repair::missing_clause_fields(&ledger, &turns).unwrap();
+        let missing = ledger_repair::missing_clause_fields(&ledger, &turns, false).unwrap();
         let repair = ledger_repair::clause_field_schema(&turns, &evidence, &missing);
         assert_eq!(
             repair["properties"]["repairs"]["properties"]["r000"]["properties"]["grounding_source_node_id"]
@@ -908,7 +1287,7 @@ mod tests {
         ledger["turns"]["u2"] = ledger["turns"]["u1"].clone();
         ledger["turns"]["u1"][0]["grounding_source_node_id"] = json!("u1");
         ledger["turns"]["u2"][0]["grounding_source_node_id"] = json!("a1");
-        validate_ledger(&ledger, &turns, &evidence).unwrap();
+        validate_ledger(&ledger, &turns, &evidence, false).unwrap();
         let schema = candidate_schema(&retained_groups(&ledger, &turns).unwrap());
         let props = &schema["properties"]["candidates"]["items"]["properties"];
         assert_eq!(
@@ -959,7 +1338,11 @@ mod tests {
         let mut changed = wording();
         changed["candidates"][0]["temporal_status"] = json!("future");
         for response in [json!({"candidates": []}), added, changed] {
-            let endpoint = FakeEndpoint(Mutex::new(vec![response, ledger(json!([]))]));
+            let endpoint = FakeEndpoint(Mutex::new(vec![
+                response.clone(),
+                response,
+                ledger(json!([])),
+            ]));
             let extractor = InsomniaModelExtractor::new(endpoint);
             let stage = extractor.start(&episode, &turns).unwrap();
             assert_eq!(
@@ -967,6 +1350,42 @@ mod tests {
                 Err("wording response differs from retained ledger clauses".into())
             );
         }
+    }
+
+    #[test]
+    fn wording_repair_reuses_the_ledger_and_keeps_exact_quote_validation() {
+        let (episode, turns) = source();
+        let mut invalid_quote = wording();
+        invalid_quote["candidates"][0]["source_quote"] = json!("Invented words.");
+        for original in [invalid_quote.clone(), json!({"candidates":[]}), json!({})] {
+            let endpoint = FakeEndpoint(Mutex::new(vec![wording(), original, ledger(json!([]))]));
+            let extractor = InsomniaModelExtractor::new(endpoint);
+            let stage = extractor.start(&episode, &turns).unwrap();
+            let repaired = extractor
+                .finish_without_evidence(&episode, &turns, stage)
+                .unwrap();
+            assert_eq!(
+                repaired.candidates[0].source_quote,
+                "I prefer concise answers."
+            );
+            assert!(repaired.rejected.is_empty());
+            assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+        }
+
+        let endpoint = FakeEndpoint(Mutex::new(vec![
+            wording(), // Must not be consumed: there is at most one repair.
+            invalid_quote.clone(),
+            invalid_quote,
+            ledger(json!([])),
+        ]));
+        let extractor = InsomniaModelExtractor::new(endpoint);
+        let stage = extractor.start(&episode, &turns).unwrap();
+        let rejected = extractor
+            .finish_without_evidence(&episode, &turns, stage)
+            .unwrap();
+        assert!(rejected.candidates.is_empty());
+        assert_eq!(rejected.rejected.len(), 1);
+        assert_eq!(extractor.endpoint.0.lock().unwrap().len(), 1);
     }
 
     #[test]
@@ -1021,6 +1440,58 @@ mod tests {
             .finish_evidence(&episode, &turns, stage, &[result], &[fact])
             .unwrap();
         assert_eq!(extraction.candidates.len(), 1);
+    }
+
+    #[test]
+    fn provisional_adoption_resolves_after_the_authorized_evidence_round() {
+        let (episode, mut turns) = source();
+        turns[0].content = "Yes, use concise answers.".into();
+        let request = json!([{"kind":"turn","conversation_id":"c","node_id":"old","start_node_id":"","end_node_id":"","query":"proposal","limit":1}]);
+        let mut initial = ledger(request);
+        initial["turns"]["u1"][0]["authority_kind"] = json!("adoption");
+        let mut final_ledger = initial.clone();
+        final_ledger["evidence_requests"] = json!([]);
+        final_ledger["turns"]["u1"][0]["authority_source_node_id"] = json!("old");
+        let mut candidate = wording();
+        candidate["candidates"][0]["authority_kind"] = json!("adoption");
+        candidate["candidates"][0]["source_quote"] = json!("Yes, use concise answers.");
+        candidate["candidates"][0]["authority_source"] =
+            json!({"conversation_id":"c","node_id":"old","quote":"Maybe use concise answers."});
+        let extractor = InsomniaModelExtractor::new(FakeEndpoint(Mutex::new(vec![
+            candidate,
+            final_ledger,
+            initial.clone(),
+        ])));
+        let stage = extractor.start(&episode, &turns).unwrap();
+        assert_eq!(stage.requests.len(), 1);
+        assert!(
+            extractor
+                .finish_without_evidence(&episode, &turns, stage.clone())
+                .is_err()
+        );
+        let fact = EvidenceTurn {
+            conversation_id: "c".into(),
+            node_id: "old".into(),
+            role: "assistant".into(),
+            principal_id: None,
+            timestamp_ns: 0,
+            content: "Maybe use concise answers.".into(),
+        };
+        let result = EvidenceResult {
+            kind: "turn".into(),
+            turns: vec![fact.clone()],
+            error: None,
+            truncated: false,
+        };
+        let extraction = extractor
+            .finish_evidence(&episode, &turns, stage, &[result], &[fact])
+            .unwrap();
+        assert_eq!(extraction.candidates.len(), 1);
+        assert!(extraction.rejected.is_empty());
+        assert!(extractor.endpoint.0.lock().unwrap().is_empty());
+        assert!(validate_ledger(&initial, &turns, &[], false).is_err());
+        initial["evidence_requests"] = json!([]);
+        assert!(validate_ledger(&initial, &turns, &[], true).is_err());
     }
 
     #[test]

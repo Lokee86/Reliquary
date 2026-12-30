@@ -134,11 +134,23 @@ pub(crate) fn run_live_stages(
         let result = (|| -> Result<(), GatewayError> {
             match stage {
                 ImportStage::EntityExtraction => {
-                    progress =
-                        entities.extract(&targets, routes.entity_extraction.as_ref(), limit)?;
+                    progress = entities.extract(
+                        &targets,
+                        routes.entity_extraction.as_ref(),
+                        limit,
+                        routes.entity_options.extraction_workers,
+                    )?;
                 }
                 ImportStage::Entity => {
-                    progress = entities.resolve(&targets, routes.entity.as_ref(), limit)?.0;
+                    progress = entities
+                        .resolve(
+                            &targets,
+                            routes.entity.as_ref(),
+                            routes.entity_options.decision.as_ref(),
+                            limit,
+                            routes.entity_options.resolution_workers,
+                        )?
+                        .0;
                 }
                 ImportStage::Vectors => {
                     live.rel.running(crate::LiveStage::Vectors);

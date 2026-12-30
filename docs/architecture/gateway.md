@@ -123,6 +123,20 @@ Owner processing retains the safe diagnostic from a failed endpoint call in the 
 
 Live and native owner processing retry a failed transient inference request twice with a short delay. HTTP 429 defers the current attempt immediately with its provider retry interval when supplied. After a retryable dependency failure, the job reports `deferred` with a content-free diagnostic. Insomnia stores the next eligible time with the current attempt so an automatic or reopened worker can claim it, and `Gateway::start_insomnia_workers` acquires owner worker leases with rollback on spawn failure. Primary REL/PHY writer scopes, Insomnia claim/checkpoint/commit paths, and host dispatch/reconcile/cancel hold `credential_publication.read()` across the revocation fence; `Gateway` identities use monotonic `AtomicU64` IDs; `CapabilityRouter::refresh()` preserves concurrent ownership debt; `stable_host_operation_id` hashes length-prefixed inputs with SHA-256; `ConversationQueue` validates frames in place without cloning the projection and handles 0-byte crash recovery; and background worker loops hold their mutex around Condvar wakeups and restart exited handles. Revoked access, invalid accepted evidence, and uncertain durable publication without a safe retry remain blockers.
 
+Native import vector preparation and seal verification inspect the authenticated current owner record for each routed PHY Memory. Exclude records that are already archived from the vector coverage requirement; a missing routed ID remains an error, and Dream coverage still applies to every copied routed ID.
+
+A fresh hold during PHY Ego stage publication is deferred under the existing worker backoff. Polling retries only the recorded null synthesis or verification receipt; it never clears a valid receipt or bypasses the final publication check.
+
+A concurrent Insomnia drain retains the provider diagnostic that actually stopped admission, even if another in-flight claim succeeds. A hard block wins over a retryable pause; among pauses, the latest absolute retry deadline ranks first. Unmodified provider retry hints remain in the diagnostic. The queue's earliest retry remains distinct from the selected provider pause; the terminal report exposes its remaining time as provider_retry_ms and the live countdown uses that same deadline.
+
+Insomnia extraction errors and all-rejected candidate batches emit allowlisted, content-free validation reason codes, never raw provider replies or source text. The existing retry and hold dispositions remain distinct.
+
+Entity Extraction and Resolution run independent bounded waves with one durable owner writer. Extraction retains successfully validated siblings; Resolution publishes only the settled prefix before a gap, and rechecks candidate evidence before committing. Concurrent failures prioritize authorization and provider blocks, then nonretryable provider rejections and provider pauses above local capacity waits. A provider 429 or rejection without a hint cannot be masked by a local permit timeout.
+
+Explicit import Ego mode resumes a saved PHY refresh or starts a fresh subthreshold one. Sharing with Perception retains actual tracked bootstrap/refresh checkpoints; compatible but idle shared eligibility does not force the independent explicit import worker to wait for five changes.
+
+The configured runtime sends sanitized General and Decision payloads and tool results using system and provider policy. Request-local aliases are restored before product validation; ambiguous sensitive spans fail closed. The live diagnostic retains typed provider rejection without raw response content or credentials. Provider refusals never implicitly change route or privacy settings.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.

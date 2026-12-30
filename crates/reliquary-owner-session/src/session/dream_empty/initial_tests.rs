@@ -80,6 +80,96 @@ fn cut(
 }
 
 #[test]
+fn archived_duplicate_peer_does_not_block_initial_promotion() {
+    for rel in [true, false] {
+        let (path, owner, older, source) = fixture_state(rel, true);
+        let mut duplicate = cut(owner, source, older);
+        duplicate.change.kind = RelationKind::DuplicateOf;
+        let archive = crate::DreamBatchCut {
+            owner,
+            publication_id: [91; 32],
+            graph_version: 1,
+            observed: vec![source, older],
+            pairs: vec![],
+            changes: vec![],
+            lifecycles: vec![crate::DreamLifecyclePublication {
+                memory_id: older.id,
+                lifecycle_state: "archived".into(),
+                archived: true,
+                superseded_by: None,
+            }],
+            updated_at_ns: 10,
+        };
+        if rel {
+            let mut w = RelWriter::open_path(&path.0, graph(owner), [], []).unwrap();
+            w.begin_initial_dream_pass("initial".into(), source, 4)
+                .unwrap();
+            w.commit_dream_grouped_relation(duplicate).unwrap();
+            assert!(
+                w.initial_dream_snapshot("initial")
+                    .unwrap()
+                    .source_has_duplicate
+            );
+            w.commit_dream_batch(archive).unwrap();
+            assert!(
+                !w.initial_dream_snapshot("initial")
+                    .unwrap()
+                    .source_has_duplicate
+            );
+            w.commit_initial_dream_pass("initial", source, 1, 4, BTreeMap::new(), true)
+                .unwrap();
+            assert_eq!(
+                w.session
+                    .common
+                    .memories
+                    .current(source.id)
+                    .unwrap()
+                    .record
+                    .lifecycle_state,
+                "knowledge"
+            );
+            assert!(
+                w.session
+                    .common
+                    .memories
+                    .current(older.id)
+                    .unwrap()
+                    .record
+                    .archived
+            );
+        } else {
+            let mut w = PhyWriter::open_path(&path.0, &graph(owner), []).unwrap();
+            w.begin_initial_dream_pass("initial".into(), source, 4)
+                .unwrap();
+            w.commit_dream_grouped_relation(duplicate).unwrap();
+            assert!(
+                w.initial_dream_snapshot("initial")
+                    .unwrap()
+                    .source_has_duplicate
+            );
+            w.commit_dream_batch(archive).unwrap();
+            assert!(
+                !w.initial_dream_snapshot("initial")
+                    .unwrap()
+                    .source_has_duplicate
+            );
+            w.commit_initial_dream_pass("initial", source, 1, 4, BTreeMap::new(), true)
+                .unwrap();
+            assert_eq!(
+                w.common
+                    .memories
+                    .current(source.id)
+                    .unwrap()
+                    .record
+                    .lifecycle_state,
+                "knowledge"
+            );
+            assert!(w.common.memories.current(older.id).unwrap().record.archived);
+        }
+    }
+}
+
+#[test]
 fn initial_relation_sync_recovers_roots_birth_admission_and_exactly_one_event() {
     for rel in [true, false] {
         let (path, owner, older, source) = fixture(rel);

@@ -16,6 +16,8 @@ Application is the product-policy composition layer. It does not own physical fo
 
 Native file import can admit a single turn of up to 256 KiB as its own Episode. Insomnia reads that complete turn for extraction, and publication revalidates the exact Archive evidence. Owner Session checks the Episode before leasing work. Supplemental reads and multi-turn Episodes use the 128 KiB evidence bound.
 
+Publication resolves candidate source turns from the accepted Episode itself. It does not reread primary sources through the smaller supplemental turn budget. Supplemental evidence keeps its existing 128 KiB bound.
+
 A typical workflow reads a current owner snapshot, prepares bounded work, validates source identity and provenance, and then commits through an owner-session writer. For instance, native ingest binds extracted candidates to an accepted Archive episode and its turns, checks evidence bounds and identity, and routes candidates by ownership. Publication revalidates the accepted source before committing through owner-session. Retrieval returns selected evidence to the caller. Delivery or Memory mutation requires its own workflow.
 
 PHY Ego captures the accepted audit references, changed source bodies and reopened support for affected paragraphs through the mounted PHY's settled evidence reader. It sends structured draft and verification requests outside the owner lease. When the evidence exceeds the route budget, Application analyzes bounded packets and carries exact source excerpts and verified findings into the final request. A fitting draft bypasses the local tokenizer continuation. The workflow returns a revision-bound publication proposal only after the whole replacement verifies. Under the final writer lease, it checks the prior summary revision, exact source evidence and affected source standing. Unrelated Memory changes can proceed to a later cut. [PHY preparation](../../crates/reliquary-application/src/ego_phy.rs) · [Scripted workflow tests](../../crates/reliquary-application/src/ego_phy_tests.rs)
@@ -89,6 +91,14 @@ Copied-source preparation binds explicit retention to the verified completed use
 The key invariants are: no semantic output is treated as truth without validation; source evidence must match the owner’s accepted records; mutation is explicit and owner-local; bounded inputs are rejected before expensive reads or provider work where possible; and durable publication goes through a typed owner-session method. Recovery is performed by rereading/replaying owner state and retrying the same stable workflow identity, not by rewriting store files in Application.
 
 Audit discovery and draft preparation retain a content-free provider failure through Application. Observation draft failures identify synthesis, receptor generation, embedding or verification from the relevant stage. Gateway uses these facts when the existing scheduler defers a page. Memory Context investigations enforce bounded iteration, per-step lookup, and serialized prompt-size limits; agentic traversal bounds concurrent anchor evaluation with a fixed worker pool; rewrite closure expansion runs in linear BFS/worklist order; and fixed-pool Dream slot guards recover cleanly from poisoned mutexes. [Observation draft workflow](../../crates/reliquary-application/src/observation_drafts.rs)
+
+A held PHY Ego synthesis or verification stage is represented by a null receipt. Reopening a sealed same-owner source cut retries that exact pending stage rather than replaying a permanent idle result. Accepted batches and non-null receipts remain bound to the original cut.
+
+External Memory preparation opts into bounded wording repair when any candidate is rejected, using the same previously accepted ledger. A verbatim but repeated quote triggers that same repair to obtain a unique contiguous range. The batch must still be entirely valid and each quote uniquely bound to the hydrated host evidence before a proposal can be returned.
+
+Entity evaluation may run on bounded owner-specific snapshots concurrently. Proposals are invalidated and recomputed when newly committed candidate evidence changes their source cut, and a recommendation to create a new Entity is never interpreted as proof of identity. The coordinator preserves the existing validation on every publication.
+
+Application prepares Archive vectors using the whole-turn policy bound into the accepted profile, independently from the Memory-vector dispatch transformation. A changed profile or incompatible redaction semantics is a compatibility error, not a reason to weaken publication checks or alter stored evidence.
 
 ## Code map and protecting tests
 

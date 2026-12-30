@@ -56,7 +56,7 @@ impl IdentityComparison {
                 let endpoint = endpoint.ok_or(unavailable)?;
                 // A provider's raw error or response can contain private evidence.
                 evaluate_identity_pair(&self.evidence, endpoint).map_err(|error| match error {
-                    EntityResolverError::Endpoint(_) => {
+                    EntityResolverError::Endpoint(_) | EntityResolverError::DecisionEndpoint(_) => {
                         ManagementError::Unavailable("Entity identity endpoint unavailable")
                     }
                     EntityResolverError::InvalidOutput(_) => {

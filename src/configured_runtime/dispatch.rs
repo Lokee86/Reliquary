@@ -71,6 +71,35 @@ pub(super) struct Scope {
     owner: Option<[u8; 16]>,
     manual: Option<String>,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum AdmissionFailure {
+    CapacityTimeout,
+    Unavailable(&'static str),
+}
+
+impl AdmissionFailure {
+    fn general(self) -> Failure {
+        match self {
+            Self::CapacityTimeout => Failure::LocalCapacityTimeout,
+            Self::Unavailable(reason) => Failure::InvalidConfiguration(reason),
+        }
+    }
+
+    fn decision(self) -> DecisionEndpointError {
+        match self {
+            Self::CapacityTimeout => DecisionEndpointError::LocalCapacityTimeout,
+            Self::Unavailable(reason) => DecisionEndpointError::InvalidConfiguration(reason),
+        }
+    }
+
+    fn embedding(self) -> EmbeddingEndpointError {
+        match self {
+            Self::CapacityTimeout => EmbeddingEndpointError::LocalCapacityTimeout,
+            Self::Unavailable(reason) => EmbeddingEndpointError::InvalidConfiguration(reason),
+        }
+    }
+}
+
 impl Scope {
     fn current(&self) -> Result<(), &'static str> {
         let state = self
@@ -109,7 +138,11 @@ impl Scope {
             ..self.clone()
         }
     }
-    fn admit<'a>(&'a self, model: &'a str, background: bool) -> Result<Permit<'a>, &'static str> {
+    fn admit<'a>(
+        &'a self,
+        model: &'a str,
+        background: bool,
+    ) -> Result<Permit<'a>, AdmissionFailure> {
         let capacity = &self.authority.capacity;
         let limits = &self.authority.policy.limits;
         let max = limits.inference_in_flight.unwrap_or(usize::MAX);
@@ -120,18 +153,20 @@ impl Scope {
         let mut state = capacity
             .state
             .lock()
-            .map_err(|_| "inference coordinator unavailable")?;
+            .map_err(|_| AdmissionFailure::Unavailable("inference coordinator unavailable"))?;
         loop {
             if state.generation != self.authority.generation {
                 state.rejected += 1;
-                return Err("policy superseded");
+                return Err(AdmissionFailure::Unavailable("policy superseded"));
             }
             if limits
                 .max_requests
                 .is_some_and(|limit| state.requests >= limit)
             {
                 state.rejected += 1;
-                return Err("runtime request budget exhausted");
+                return Err(AdmissionFailure::Unavailable(
+                    "runtime request budget exhausted",
+                ));
             }
             if state.active < max
                 && (!background || state.background < bg)
@@ -151,12 +186,12 @@ impl Scope {
             let wait = deadline.saturating_duration_since(Instant::now());
             if wait.is_zero() {
                 state.rejected += 1;
-                return Err("inference capacity timeout");
+                return Err(AdmissionFailure::CapacityTimeout);
             }
             state = capacity
                 .wake
                 .wait_timeout(state, wait)
-                .map_err(|_| "inference coordinator unavailable")?
+                .map_err(|_| AdmissionFailure::Unavailable("inference coordinator unavailable"))?
                 .0;
         }
     }
@@ -516,6 +551,77 @@ struct Completion {
     system: &'static str,
 }
 type Failure = GeneralEndpointError;
+use super::redaction::{Redaction, embedding_text};
+use reliquary_switchboard::{CompletionUsageObserver, GeneralToolDefinition, GeneralToolSession};
+
+/// Dynamic tool metadata is usually static schema text. It must never contain
+/// private values; fail closed if a host attempts to advertise sensitive data.
+struct GuardedToolSession<'a> {
+    inner: &'a mut dyn GeneralToolSession,
+    privacy: &'a mut Redaction,
+}
+impl GuardedToolSession<'_> {
+    fn check_tools(&mut self) -> Result<(), Failure> {
+        if !self.privacy.active() {
+            return Ok(());
+        }
+        for tool in self.inner.tools() {
+            if self
+                .privacy
+                .text(tool.name)
+                .map_err(Failure::InvalidConfiguration)?
+                != tool.name
+                || self
+                    .privacy
+                    .text(tool.description)
+                    .map_err(Failure::InvalidConfiguration)?
+                    != tool.description
+                || self
+                    .privacy
+                    .value(tool.schema)
+                    .map_err(Failure::InvalidConfiguration)?
+                    != *tool.schema
+            {
+                return Err(Failure::InvalidConfiguration(
+                    "sensitive tool metadata cannot be advertised",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+impl GeneralToolSession for GuardedToolSession<'_> {
+    fn tools(&self) -> &[GeneralToolDefinition<'_>] {
+        self.inner.tools()
+    }
+    fn requires_tool(&self) -> bool {
+        self.inner.requires_tool()
+    }
+    fn max_results(&self) -> usize {
+        self.inner.max_results()
+    }
+    fn max_input_bytes(&self) -> usize {
+        self.inner.max_input_bytes()
+    }
+    fn accept_response(&mut self) -> Result<(), Failure> {
+        self.inner.accept_response()?;
+        self.check_tools()
+    }
+    fn invoke(&mut self, name: &str, arguments: Value) -> Result<Value, Failure> {
+        let result = self.inner.invoke(
+            name,
+            self.privacy
+                .restore(arguments)
+                .map_err(Failure::InvalidResponse)?,
+        )?;
+        let private = self
+            .privacy
+            .value(&result)
+            .map_err(Failure::InvalidConfiguration)?;
+        self.check_tools()?;
+        Ok(private)
+    }
+}
 impl Completion {
     fn call(
         &self,
@@ -523,7 +629,13 @@ impl Completion {
         input: &str,
         name: &str,
         schema: &Value,
-        run: impl FnOnce(&dyn GeneralEndpoint, &str, &Value) -> Result<Value, Failure>,
+        run: impl FnOnce(
+            &dyn GeneralEndpoint,
+            &str,
+            &str,
+            &Value,
+            &mut Redaction,
+        ) -> Result<Value, Failure>,
     ) -> Result<Value, Failure> {
         if !self.scope.allowed(self.system) {
             return Err(Failure::InvalidConfiguration("processing disabled"));
@@ -562,8 +674,31 @@ impl Completion {
                 target.model(),
                 !matches!(self.system, "memory_context" | "retrieval"),
             )
+            .map_err(AdmissionFailure::general)?;
+        let mut privacy = Redaction::new(
+            binding.effective.redaction(self.system),
+            target.recipient_host(),
+        );
+        privacy
+            .prime_text(prompt)
             .map_err(Failure::InvalidConfiguration)?;
-        let answer = run(target.as_ref(), prompt, schema)?;
+        privacy
+            .prime_payload(input)
+            .map_err(Failure::InvalidConfiguration)?;
+        privacy
+            .prime(schema)
+            .map_err(Failure::InvalidConfiguration)?;
+        let prompt = privacy
+            .text(prompt)
+            .map_err(Failure::InvalidConfiguration)?;
+        let input = privacy
+            .payload(input)
+            .map_err(Failure::InvalidConfiguration)?;
+        let schema = privacy
+            .value(schema)
+            .map_err(Failure::InvalidConfiguration)?;
+        let answer = run(target.as_ref(), &prompt, &input, &schema, &mut privacy)?;
+        let answer = privacy.restore(answer).map_err(Failure::InvalidResponse)?;
         self.scope
             .current()
             .map_err(Failure::InvalidConfiguration)?;
@@ -630,7 +765,7 @@ impl GeneralEndpoint for Completion {
         name: &str,
         schema: &Value,
     ) -> Result<Value, Failure> {
-        self.call(p, input, name, schema, |endpoint, p, s| {
+        self.call(p, input, name, schema, |endpoint, p, input, s, _| {
             endpoint.complete_json(p, input, name, s)
         })
     }
@@ -643,9 +778,191 @@ impl GeneralEndpoint for Completion {
         tool: GeneralTool<'_>,
         run: &mut dyn FnMut(Value) -> Result<Value, Failure>,
     ) -> Result<Value, Failure> {
-        self.call(p, input, name, schema, |endpoint, p, s| {
-            endpoint.complete_json_with_tool(p, input, name, s, tool, run)
+        self.call(p, input, name, schema, |endpoint, p, input, s, privacy| {
+            if privacy
+                .text(tool.name)
+                .map_err(Failure::InvalidConfiguration)?
+                != tool.name
+            {
+                return Err(Failure::InvalidConfiguration("sensitive tool name"));
+            }
+            let schema = privacy
+                .value(tool.schema)
+                .map_err(Failure::InvalidConfiguration)?;
+            if schema != *tool.schema {
+                return Err(Failure::InvalidConfiguration("sensitive tool schema"));
+            }
+            let tool = GeneralTool {
+                schema: &schema,
+                ..tool
+            };
+            let mut guarded = |arguments| {
+                let result = run(privacy
+                    .restore(arguments)
+                    .map_err(Failure::InvalidResponse)?)?;
+                privacy
+                    .value(&result)
+                    .map_err(Failure::InvalidConfiguration)
+            };
+            endpoint.complete_json_with_tool(p, input, name, s, tool, &mut guarded)
         })
+    }
+    fn complete_json_with_required_tool(
+        &self,
+        p: &str,
+        input: &str,
+        name: &str,
+        schema: &Value,
+        tool: GeneralTool<'_>,
+        description: &str,
+        run: &mut dyn FnMut(Value) -> Result<Value, Failure>,
+    ) -> Result<Value, Failure> {
+        self.call(p, input, name, schema, |endpoint, p, input, s, privacy| {
+            let description = privacy
+                .text(description)
+                .map_err(Failure::InvalidConfiguration)?;
+            let schema = privacy
+                .value(tool.schema)
+                .map_err(Failure::InvalidConfiguration)?;
+            if schema != *tool.schema {
+                return Err(Failure::InvalidConfiguration("sensitive tool schema"));
+            }
+            if privacy
+                .text(tool.name)
+                .map_err(Failure::InvalidConfiguration)?
+                != tool.name
+            {
+                return Err(Failure::InvalidConfiguration("sensitive tool name"));
+            }
+            let tool = GeneralTool {
+                schema: &schema,
+                ..tool
+            };
+            let mut guarded = |arguments| {
+                let result = run(privacy
+                    .restore(arguments)
+                    .map_err(Failure::InvalidResponse)?)?;
+                privacy
+                    .value(&result)
+                    .map_err(Failure::InvalidConfiguration)
+            };
+            endpoint.complete_json_with_required_tool(
+                p,
+                input,
+                name,
+                s,
+                tool,
+                &description,
+                &mut guarded,
+            )
+        })
+    }
+    fn complete_json_with_required_tool_and_usage(
+        &self,
+        p: &str,
+        input: &str,
+        name: &str,
+        schema: &Value,
+        tool: GeneralTool<'_>,
+        description: &str,
+        run: &mut dyn FnMut(Value) -> Result<Value, Failure>,
+        observe: &mut CompletionUsageObserver<'_>,
+    ) -> Result<Value, Failure> {
+        self.call(p, input, name, schema, |endpoint, p, input, s, privacy| {
+            let description = privacy
+                .text(description)
+                .map_err(Failure::InvalidConfiguration)?;
+            let schema = privacy
+                .value(tool.schema)
+                .map_err(Failure::InvalidConfiguration)?;
+            if schema != *tool.schema {
+                return Err(Failure::InvalidConfiguration("sensitive tool schema"));
+            }
+            if privacy
+                .text(tool.name)
+                .map_err(Failure::InvalidConfiguration)?
+                != tool.name
+            {
+                return Err(Failure::InvalidConfiguration("sensitive tool name"));
+            }
+            let tool = GeneralTool {
+                schema: &schema,
+                ..tool
+            };
+            let mut guarded = |arguments| {
+                let result = run(privacy
+                    .restore(arguments)
+                    .map_err(Failure::InvalidResponse)?)?;
+                privacy
+                    .value(&result)
+                    .map_err(Failure::InvalidConfiguration)
+            };
+            endpoint.complete_json_with_required_tool_and_usage(
+                p,
+                input,
+                name,
+                s,
+                tool,
+                &description,
+                &mut guarded,
+                observe,
+            )
+        })
+    }
+    fn complete_json_with_tool_session(
+        &self,
+        p: &str,
+        input: &str,
+        name: &str,
+        schema: &Value,
+        session: &mut dyn GeneralToolSession,
+        observe: Option<&mut CompletionUsageObserver<'_>>,
+    ) -> Result<Value, Failure> {
+        self.call(p, input, name, schema, |endpoint, p, input, s, privacy| {
+            let mut guarded = GuardedToolSession {
+                inner: session,
+                privacy,
+            };
+            guarded.check_tools()?;
+            endpoint.complete_json_with_tool_session(p, input, name, s, &mut guarded, observe)
+        })
+    }
+    fn complete_text_with_usage(
+        &self,
+        p: &str,
+        input: &str,
+        observe: &mut CompletionUsageObserver<'_>,
+    ) -> Result<String, Failure> {
+        if !self.scope.allowed(self.system) {
+            return Err(Failure::InvalidConfiguration("processing disabled"));
+        }
+        let _permit = self
+            .scope
+            .admit(self.inner.model(), false)
+            .map_err(AdmissionFailure::general)?;
+        let mut privacy = Redaction::new(
+            self.scope.settings().redaction(self.system),
+            self.inner.recipient_host(),
+        );
+        privacy
+            .prime_text(p)
+            .map_err(Failure::InvalidConfiguration)?;
+        privacy
+            .prime_payload(input)
+            .map_err(Failure::InvalidConfiguration)?;
+        let prompt = privacy.text(p).map_err(Failure::InvalidConfiguration)?;
+        let input = privacy
+            .payload(input)
+            .map_err(Failure::InvalidConfiguration)?;
+        let answer = privacy.restore_text(
+            &self
+                .inner
+                .complete_text_with_usage(&prompt, &input, observe)?,
+        );
+        self.scope
+            .current()
+            .map_err(Failure::InvalidConfiguration)?;
+        Ok(answer)
     }
     fn complete_text(&self, p: &str, input: &str) -> Result<String, Failure> {
         if !self.scope.allowed(self.system) {
@@ -654,8 +971,22 @@ impl GeneralEndpoint for Completion {
         let _permit = self
             .scope
             .admit(self.inner.model(), false)
+            .map_err(AdmissionFailure::general)?;
+        let mut privacy = Redaction::new(
+            self.scope.settings().redaction(self.system),
+            self.inner.recipient_host(),
+        );
+        privacy
+            .prime_text(p)
             .map_err(Failure::InvalidConfiguration)?;
-        let answer = self.inner.complete_text(p, input)?;
+        privacy
+            .prime_payload(input)
+            .map_err(Failure::InvalidConfiguration)?;
+        let prompt = privacy.text(p).map_err(Failure::InvalidConfiguration)?;
+        let input = privacy
+            .payload(input)
+            .map_err(Failure::InvalidConfiguration)?;
+        let answer = privacy.restore_text(&self.inner.complete_text(&prompt, &input)?);
         self.scope
             .current()
             .map_err(Failure::InvalidConfiguration)?;
@@ -701,6 +1032,13 @@ impl DecisionEndpoint for Decision {
         q: &Value,
         max: usize,
     ) -> Result<Value, DecisionEndpointError> {
+        if self.consumer == DecisionConsumer::EntityResolution
+            && !self.scope.allowed("entity_resolution")
+        {
+            return Err(DecisionEndpointError::InvalidConfiguration(
+                "processing disabled",
+            ));
+        }
         let settings = self.scope.settings().operations.get(self.operation());
         let max = max.min(
             settings
@@ -769,12 +1107,44 @@ impl DecisionEndpoint for Decision {
         let _permit = self
             .scope
             .admit(self.model(), background)
+            .map_err(AdmissionFailure::decision)?;
+        let system = match self.consumer {
+            DecisionConsumer::EntityResolution => "entity_resolution",
+            DecisionConsumer::ObservationContribution
+            | DecisionConsumer::ObservationVerification => "perception",
+            DecisionConsumer::MemoryRetrieval | DecisionConsumer::Chronos => "retrieval",
+        };
+        let recipient = self.inner.recipient_host_for(s, q).map(str::to_owned);
+        let mut privacy = Redaction::new(
+            self.scope.settings().redaction(system),
+            recipient.as_deref(),
+        );
+        privacy
+            .prime(s)
             .map_err(DecisionEndpointError::InvalidConfiguration)?;
+        privacy
+            .prime(q)
+            .map_err(DecisionEndpointError::InvalidConfiguration)?;
+        let s = privacy
+            .value(s)
+            .map_err(DecisionEndpointError::InvalidConfiguration)?;
+        let q = privacy
+            .value(q)
+            .map_err(DecisionEndpointError::InvalidConfiguration)?;
+        // Never let privacy substitution change a composite adapter's selected recipient.
+        if self.inner.recipient_host_for(&s, &q) != recipient.as_deref() {
+            return Err(DecisionEndpointError::InvalidConfiguration(
+                "privacy transformation changed Decision recipient",
+            ));
+        }
         let answer = if max == usize::MAX {
-            self.inner.evaluate(s, q)
+            self.inner.evaluate(&s, &q)
         } else {
-            self.inner.evaluate_bounded(s, q, max)
+            self.inner.evaluate_bounded(&s, &q, max)
         }?;
+        let answer = privacy
+            .restore(answer)
+            .map_err(DecisionEndpointError::InvalidResponse)?;
         self.scope
             .current()
             .map_err(DecisionEndpointError::InvalidConfiguration)?;
@@ -786,7 +1156,33 @@ struct Embeddings {
     scope: Scope,
 }
 impl Embeddings {
-    fn admit(&self, mode: Mode, inputs: &[String]) -> Result<Permit<'_>, EmbeddingEndpointError> {
+    fn privacy_flags(&self, system: &str, default: u32) -> u32 {
+        match self.scope.settings().redaction(system) {
+            None => default,
+            Some(p) => p
+                .effective(self.inner.recipient_host())
+                .map_or(0, |p| u32::from(p.credentials) | (u32::from(p.pii) << 1)),
+        }
+    }
+    fn redact(&self, inputs: &[String]) -> Vec<String> {
+        match self
+            .scope
+            .settings()
+            .redaction("vectors")
+            .and_then(|p| p.effective(self.inner.recipient_host()))
+        {
+            Some(policy) => inputs
+                .iter()
+                .map(|input| embedding_text(&policy, input))
+                .collect(),
+            None => inputs.to_vec(),
+        }
+    }
+    fn check_input_limit(
+        &self,
+        mode: Mode,
+        inputs: &[String],
+    ) -> Result<(), EmbeddingEndpointError> {
         let op = if mode == Mode::Document {
             "embedding.document"
         } else {
@@ -804,12 +1200,34 @@ impl Embeddings {
                 "embedding input exceeds limit",
             ));
         }
+        Ok(())
+    }
+    fn admit(&self, mode: Mode, inputs: &[String]) -> Result<Permit<'_>, EmbeddingEndpointError> {
+        self.check_input_limit(mode, inputs)?;
         self.scope
             .admit(self.model().unwrap_or("embedding"), mode == Mode::Document)
-            .map_err(EmbeddingEndpointError::InvalidConfiguration)
+            .map_err(AdmissionFailure::embedding)
     }
 }
 impl EmbeddingEndpoint for Embeddings {
+    // Archive strings have been sanitized against the entire original turn before
+    // passage slicing. Applying Memory redaction again would change Archive input semantics.
+    fn embed_archive_bounded(
+        &self,
+        mode: Mode,
+        inputs: &[String],
+        max: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        let _permit = self.admit(mode, inputs)?;
+        let answer = self.inner.embed_archive_bounded(mode, inputs, max)?;
+        self.scope
+            .current()
+            .map_err(EmbeddingEndpointError::InvalidConfiguration)?;
+        Ok(answer)
+    }
+    fn input_privacy_policy(&self) -> u32 {
+        self.privacy_flags("vectors", 0) | ((self.privacy_flags("archive", 3) ^ 3) << 2)
+    }
     fn model(&self) -> Option<&str> {
         self.inner.model()
     }
@@ -827,8 +1245,11 @@ impl EmbeddingEndpoint for Embeddings {
         mode: Mode,
         inputs: &[String],
     ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.check_input_limit(mode, inputs)?;
+        let redacted = self.redact(inputs);
+        self.check_input_limit(mode, &redacted)?;
         let _permit = self.admit(mode, inputs)?;
-        let answer = self.inner.embed(mode, inputs)?;
+        let answer = self.inner.embed(mode, &redacted)?;
         self.scope
             .current()
             .map_err(EmbeddingEndpointError::InvalidConfiguration)?;
@@ -840,8 +1261,11 @@ impl EmbeddingEndpoint for Embeddings {
         inputs: &[String],
         max: usize,
     ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.check_input_limit(mode, inputs)?;
+        let redacted = self.redact(inputs);
+        self.check_input_limit(mode, &redacted)?;
         let _permit = self.admit(mode, inputs)?;
-        let answer = self.inner.embed_bounded(mode, inputs, max)?;
+        let answer = self.inner.embed_bounded(mode, &redacted, max)?;
         self.scope
             .current()
             .map_err(EmbeddingEndpointError::InvalidConfiguration)?;

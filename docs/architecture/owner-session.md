@@ -137,6 +137,10 @@ Ordinary 2.1 owner admission replays retained publications and verifies the owni
 
 Owner admission emits a content-free diagnostic after the actual open path resolves. Leased REL admission reports cache acceptance, rejection, or absence and the replay strategy used. Current-format PHY mounts and detached REL opens report full replay. Failures carry a coarse code and elapsed time. The host chooses whether to persist these events. [Checkpoint admission](../../crates/reliquary-owner-session/src/session/checkpoint.rs)
 
+Initial Dream settlement uses the current active duplicate-peer cut, not historical graph membership alone. Archived-only peers do not prevent a still-active source from promoting through empty settlement. REL and PHY publication exercise the same eligibility predicate; archived history is retained unchanged.
+
+Archive vector publication and copied-conversation vector preparation use the pinned profile's verified whole-turn redaction semantics. Owner publication checks compatibility rather than mixing vector rows produced by a different outbound privacy policy. This does not rewrite Archive source material.
+
 ## Code map and tests
 
 - Public ownership surface: [`crates/reliquary-owner-session/src/lib.rs`](../../crates/reliquary-owner-session/src/lib.rs), [`session.rs`](../../crates/reliquary-owner-session/src/session.rs), and [`session/rel_writer.rs`](../../crates/reliquary-owner-session/src/session/rel_writer.rs).
