@@ -675,6 +675,29 @@ mod tests {
     }
 
     #[test]
+    fn decision_fast_path_does_not_switch_providers_after_429_or_refusal() {
+        struct Blocked(u16);
+        impl DecisionEndpoint for Blocked {
+            fn model(&self) -> &str {
+                "restricted-decision-test"
+            }
+
+            fn evaluate(&self, _: &Value, _: &Value) -> Result<Value, DecisionEndpointError> {
+                Err(DecisionEndpointError::HttpStatus(self.0))
+            }
+        }
+        for status in [429, 403] {
+            let evaluator = EntityModelEvaluator::new(Stub(Mutex::new(Vec::new())))
+                .with_decision_endpoint(Some(Arc::new(Blocked(status))));
+            assert!(matches!(
+                evaluator.resolve(&body(), &mention(), &[candidate()]),
+                Err(EntityResolverError::DecisionEndpoint(DecisionEndpointError::HttpStatus(actual)))
+                    if actual == status
+            ));
+        }
+    }
+
+    #[test]
     fn resolution_schema_exposes_only_supported_mention_kinds() {
         let schema = entity_resolution_model_schema();
         let kinds = schema["properties"]["mention_kind"]["enum"]
