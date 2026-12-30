@@ -227,6 +227,7 @@ mod tests {
             last_progress_at_ms: None,
             counts: None,
             native_dream: None,
+            work_unit: None,
             diagnostic: None,
             retry_in_ms: None,
         }
