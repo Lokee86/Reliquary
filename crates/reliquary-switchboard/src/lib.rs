@@ -104,6 +104,14 @@ pub trait EmbeddingEndpoint: Send + Sync {
     fn input_privacy_policy(&self) -> u32 {
         0
     }
+    /// Privacy identity of Memory/derived-text embedding inputs only.
+    fn memory_input_privacy_policy(&self) -> u32 {
+        self.input_privacy_policy()
+    }
+    fn for_owner(&self, _owner: [u8; 16]) -> Option<Arc<dyn EmbeddingEndpoint>> {
+        None
+    }
+
     /// Actual first-hop provider hostname; absent metadata must be treated as unknown.
     fn recipient_host(&self) -> Option<&str> {
         None

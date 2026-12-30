@@ -1249,7 +1249,8 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     assert!(!ok);
     let blocked: Value = serde_json::from_str(&output).unwrap();
     assert_eq!(blocked["stages"]["rel_perception"], "blocked_configuration");
-    assert_eq!(blocked["stages"]["phy_ego"], "blocked_configuration");
+    assert_eq!(blocked["stages"]["rel_ego"], "blocked_configuration");
+    assert_eq!(blocked["stages"]["phy_ego"], "pending");
     assert_eq!(provider.requests.load(Ordering::Relaxed), 0);
     cli.set_route(config, "general-decision", "decision-fixture", &base, &[]);
     cli.set_route(

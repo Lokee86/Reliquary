@@ -1255,6 +1255,16 @@ impl EmbeddingEndpoint for Embeddings {
     fn input_privacy_policy(&self) -> u32 {
         self.privacy_flags("vectors", 0) | ((self.privacy_flags("archive", 3) ^ 3) << 2)
     }
+    fn memory_input_privacy_policy(&self) -> u32 {
+        self.privacy_flags("vectors", 0)
+    }
+    fn for_owner(&self, owner: [u8; 16]) -> Option<Arc<dyn EmbeddingEndpoint>> {
+        Some(Arc::new(Self {
+            inner: self.inner.clone(),
+            scope: self.scope.at(owner),
+        }))
+    }
+
     fn model(&self) -> Option<&str> {
         self.inner.model()
     }

@@ -189,3 +189,5 @@ The command does not create a PHY, select one by name, start Dream or Identity, 
 For an import continuation select `--import-drain` on the managed or Ego run to refresh the shared PHY even below its routine audit cadence. The four owner/stage dispositions distinguish held, pending, completed, and no eligible work. Existing REL eligibility and routine cadence remain unchanged.
 
 The managed continuation checks all selected owner/stage routes and owner policies before starting workers. Missing routes return `blocked_configuration`, disabled/manual policy returns `disabled`, and otherwise available stages remain `pending` rather than silently running a partial operation. The command exits nonzero with a content-free JSON receipt.
+
+Perception stage completion uses durable observation and settlement clocks, including recurring audits. A missing embedding route blocks REL Ego (which embeds topic evidence), but not PHY Ego synthesis itself.

@@ -903,3 +903,22 @@ fn hard_entity_refusal_stops_waiting_sibling_before_provider_call() {
     assert_eq!(endpoint.calls.load(Ordering::SeqCst), 1);
     assert!(!reliquary_switchboard::ProviderWave::stopped());
 }
+
+#[test]
+fn ego_embedding_memory_privacy_is_owner_scoped_and_ignores_archive_flags() {
+    let r = runtime(parse(json!({"format_version":1,
+        "systems":{"archive":{"redaction":{"credentials":false,"pii":false}}},
+        "owners":{(OWNER):{"systems":{"vectors":{"redaction":{"pii":true}}}}}
+    })));
+    let endpoint = r.embedding_endpoint().unwrap();
+    assert_eq!(endpoint.memory_input_privacy_policy(), 0);
+    let selected = endpoint.for_owner([1; 16]).unwrap();
+    assert_eq!(selected.memory_input_privacy_policy(), 2);
+    assert_eq!(
+        endpoint
+            .for_owner([2; 16])
+            .unwrap()
+            .memory_input_privacy_policy(),
+        0
+    );
+}
