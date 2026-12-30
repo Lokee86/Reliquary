@@ -936,7 +936,7 @@ fn processing_retains_provider_stop_after_parallel_success() {
                             2 => GeneralEndpointError::HttpStatus(429),
                             _ => GeneralEndpointError::Backpressure {
                                 message: "synthetic provider hint".into(),
-                            retry_after: Some(Duration::from_millis(100)),
+                                retry_after: Some(Duration::from_millis(100)),
                             },
                         });
                     }
