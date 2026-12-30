@@ -916,3 +916,71 @@ fn option_values_starting_with_dash_and_json_literal_are_preserved() {
     let err: Value = serde_json::from_slice(&bad_reclaim.stderr).unwrap();
     assert_eq!(err["error"]["kind"], "invalid_input");
 }
+
+#[test]
+fn archive_closed_imports_reopen_and_stage_another_batch_without_config() {
+    let temp = Temp::new("close-import");
+    let rel = temp.path("project.rel");
+    let a_path = temp.path("a.json");
+    let b_path = temp.path("b.json");
+    let rel = rel.to_str().unwrap();
+    assert!(command(&["rel", "create", rel]).status.success());
+    for (path, id) in [(&a_path, "batch-a"), (&b_path, "batch-b")] {
+        fs::write(
+            path,
+            serde_json::to_vec(&serde_json::json!([{
+                "id":id, "current_node":"n",
+                "mapping":{"n":{"parent":null,"children":[],"message":{
+                    "id":"n","author":{"role":"user"},"create_time":1,
+                    "content":{"content_type":"text","parts":["synthetic source"]}
+                }}}
+            }]))
+            .unwrap(),
+        )
+        .unwrap();
+    }
+    let stage = |p: &std::path::Path| {
+        let result = command(&[
+            "rel",
+            "import",
+            rel,
+            "--source",
+            p.to_str().unwrap(),
+            "--format",
+            "chatgpt",
+        ]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let a = stage(&a_path);
+    let aid = a["import_id"].as_str().unwrap();
+    let closed = command(&[
+        "rel", "work", "close", rel, "--import", aid, "--stage", "archive",
+    ]);
+    assert!(
+        closed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&closed.stderr)
+    );
+    let closed: Value = serde_json::from_slice(&closed.stdout).unwrap();
+    assert_eq!(closed["import"]["state"], "archive_closed");
+    let b = stage(&b_path);
+    assert_ne!(a["import_id"], b["import_id"]);
+    let status = command(&["rel", "work", "status", rel, "--import", aid]);
+    assert!(status.status.success());
+    let status: Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert_eq!(status["imports"][0]["state"], "archive_closed");
+    assert_eq!(status["insomnia"]["pending"], 1);
+    let list = command(&["rel", "work", "status", rel]);
+    assert!(list.status.success());
+    let list: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(list["imports"].as_array().unwrap().len(), 2);
+    let before = fs::read(rel).unwrap();
+    let repeated = stage(&a_path);
+    assert_eq!(a["import_id"], repeated["import_id"]);
+    assert_eq!(before, fs::read(rel).unwrap());
+}

@@ -47,7 +47,19 @@ impl RelWriter {
             .ok_or_else(|| {
                 OwnerSessionError::Record("native import has no accepted source activity".into())
             })?;
-        let settlement_cut = archive.rel_turn_count();
+        let physical_cut = archive.rel_turn_count();
+        // Deferred archive batches can share one physical REL with later
+        // staged turns. Settle the earlier batch through its original Archive
+        // cut, retaining the original chronological semantic order.
+        let settlement_cut = self
+            .session
+            .native_import_archive_close_cut(import_id)
+            .unwrap_or(physical_cut);
+        if settlement_cut > physical_cut || settlement_cut <= base_cut {
+            return Err(OwnerSessionError::Record(
+                "invalid deferred import activity cut".into(),
+            ));
+        }
         let outputs = self.session.native_import_completed_outputs(import_id)?;
         let cohort = Arc::new(
             outputs
@@ -82,7 +94,10 @@ impl RelWriter {
             if births
                 .get(&FreshnessMemoryId(id.0))
                 .is_none_or(|(birth, _)| {
-                    *position <= base_cut || *position > *birth || *birth > settlement_cut
+                    *position <= base_cut
+                        || *position > *birth
+                        || *birth > physical_cut
+                        || *position > settlement_cut
                 })
             {
                 return Err(OwnerSessionError::Record(
@@ -100,7 +115,14 @@ impl RelWriter {
             .map(|(id, record)| (MemoryId(id.0), record))
             .collect::<BTreeMap<_, _>>();
         for (id, (birth, admitted_at_birth)) in &births {
-            if *birth <= base_cut || *birth > settlement_cut {
+            let effective_birth = archive_births
+                .get(&MemoryId(id.0))
+                .copied()
+                .unwrap_or(*birth);
+            if initial_records.contains_key(&MemoryId(id.0))
+                || effective_birth <= base_cut
+                || effective_birth > settlement_cut
+            {
                 continue;
             }
             let mut record = FreshnessRecord::created();
@@ -117,7 +139,16 @@ impl RelWriter {
             initial_records.insert(MemoryId(id.0), record);
         }
         for (id, admission) in &admissions {
-            if *admission > base_cut && *admission <= settlement_cut {
+            let effective_admission = archive_births
+                .get(&MemoryId(id.0))
+                .copied()
+                .unwrap_or(*admission);
+            if effective_admission > base_cut
+                && effective_admission <= settlement_cut
+                && !initial_records
+                    .get(&MemoryId(id.0))
+                    .is_some_and(|record| record.admitted_at_turn.is_some())
+            {
                 initial_records
                     .get_mut(&MemoryId(id.0))
                     .ok_or_else(|| {
@@ -144,7 +175,7 @@ impl RelWriter {
         for event in self
             .session
             .freshness
-            .accepted_events()
+            .accepted_events_after_snapshot_at(base_cut)
             .into_iter()
             .filter(|event| event.accepted_turn > base_cut && event.accepted_turn <= settlement_cut)
         {
@@ -208,12 +239,13 @@ impl RelWriter {
         }
         historical_events.sort_by_key(|event| (event.position, event.source));
 
-        let authorized: BTreeSet<_> = births.keys().map(|id| MemoryId(id.0)).collect();
+        let authorized: BTreeSet<_> = initial_records.keys().copied().collect();
         let mut availability = BTreeMap::new();
         for id in &authorized {
             let birth = archive_births
                 .get(id)
                 .copied()
+                .or_else(|| initial_records[id].admitted_at_turn)
                 .unwrap_or(births[&FreshnessMemoryId(id.0)].0);
             let value = match self.session.common.memories.history(*id) {
                 Ok(history)

@@ -83,7 +83,7 @@ Full replay validates the completed import or preceding rewind head at the publi
 
 Live Hermes copied receipts optionally carry the source-time PHY owner ID. The same receipt identifies the exact source message, and the Archive turn carries the verified principal. Older receipts decode without a destination and retain their original digest. Reading the new attributed receipts requires a Core revision that supports this field.
 
-An open native import fences new copied-source change publication. A fully staged import can finish from its durable REL data using the import ID. Interrupted partial staging must resume with the same copied source input and Echo before completing. The reporting host retains its pending change until publication succeeds.
+An open or archive-closed native import fences new copied-source change publication. An explicit archive-only close releases the ingest lock for another file batch, but retains its original source receipt and pending semantic work. Resume in Archive order, preserving each original source activity cut. A fully staged import can finish from its durable REL data using the import ID. Interrupted partial staging must resume with the same copied source input and Echo before completing. The reporting host retains its pending change until publication succeeds.
 
 Native Archive import receipts retain compact source mappings and verified physical references. Replay checks each raw receipt at its physical position against the owning import epoch and Archive history; a receipt without its epoch or substituted across epochs fails admission. Checkpoint restore and suffix replay preserve the same receipt positions. Verified reads check the backing frame and digest before returning source mappings.
 

@@ -93,6 +93,7 @@ impl RelWriter {
         import_id: &str,
     ) -> Result<(), OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.require_import_processing_order(import_id)?;
         let start = self.session.imports.open_epoch().expect("scope checked");
         let key = decode_import_key(&start.import_key)
             .ok_or_else(|| OwnerSessionError::Record("invalid native import key".into()))?;

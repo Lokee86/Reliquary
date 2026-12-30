@@ -26,8 +26,8 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
-const MAGIC: &[u8; 8] = b"RELCP020";
-const PROTECTED_MAGIC: &[u8; 8] = b"RELCPE01";
+const MAGIC: &[u8; 8] = b"RELCP021";
+const PROTECTED_MAGIC: &[u8; 8] = b"RELCPE02";
 const STATE_START: u64 = 16;
 const MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const REFRESH_BYTES: u64 = 16 * 1024 * 1024;
