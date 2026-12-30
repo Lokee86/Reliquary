@@ -1294,6 +1294,20 @@ impl Instance {
             if progress.import_complete {
                 return Ok((progress, None));
             }
+            // Persisted refusal survives a host restart; the operator may retry
+            // the exact held Episode after repairing authentication or the route.
+            if let Some(detail) = progress
+                .provider_block
+                .and_then(DiagnosticDetail::restored_insomnia_block)
+            {
+                return Ok((
+                    progress,
+                    Some(InsomniaProviderStop {
+                        detail,
+                        deadline_ns: None,
+                    }),
+                ));
+            }
             self.with_rel_writer(owner, |writer| {
                 writer.normalize_native_insomnia_recovery(id, now_ns(), |snapshot| {
                     snapshot

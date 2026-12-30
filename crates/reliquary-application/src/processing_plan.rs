@@ -168,6 +168,9 @@ pub struct InsomniaProgress {
     pub due: usize,
     /// Held after consuming the durable native automatic retry budget.
     pub retry_exhausted: usize,
+    /// A confirmed, durable route-wide refusal requires explicit review or retry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_block: Option<InsomniaProviderBlock>,
     /// Bounded content-free inspection of outstanding Episodes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outstanding: Vec<InsomniaOutstandingEpisode>,
@@ -186,6 +189,12 @@ pub struct InsomniaProgress {
     pub import_complete: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub personal_attribution_held: bool,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct InsomniaProviderBlock {
+    pub diagnostic_code: &'static str,
+    pub provider_status: Option<u16>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -319,13 +328,25 @@ pub fn inspect_insomnia_work(
         if retry_exhausted && episode.state == InsomniaWorkState::Held {
             progress.retry_exhausted += 1;
         }
+        let (diagnostic_code, provider_status) =
+            safe_insomnia_diagnostic(episode.last_error.as_deref());
+        if import_id.is_some()
+            && episode.state == InsomniaWorkState::Held
+            && let Some(diagnostic_code) = diagnostic_code
+            && (diagnostic_code == "route_unconfigured"
+                || matches!(provider_status, Some(401 | 403 | 404 | 405)))
+            && progress.provider_block.is_none()
+        {
+            progress.provider_block = Some(InsomniaProviderBlock {
+                diagnostic_code,
+                provider_status,
+            });
+        }
         if episode.state != InsomniaWorkState::Complete
             && progress.incomplete_ids.len() < MAX_STATUS_IDS
         {
             let episode_id: String = episode.id.0.iter().map(|b| format!("{b:02x}")).collect();
             progress.incomplete_ids.push(episode_id.clone());
-            let (diagnostic_code, provider_status) =
-                safe_insomnia_diagnostic(episode.last_error.as_deref());
             progress.outstanding.push(InsomniaOutstandingEpisode {
                 episode_id,
                 state: episode.state,

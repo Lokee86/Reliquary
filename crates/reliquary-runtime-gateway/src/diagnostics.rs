@@ -487,6 +487,17 @@ impl DiagnosticDetail {
     }
 
     /// Only the stable diagnostic code and numeric response status enter the durable receipt.
+    pub(crate) fn restored_insomnia_block(
+        block: reliquary_application::processing_plan::InsomniaProviderBlock,
+    ) -> Option<Self> {
+        let diagnostic = if block.diagnostic_code == "route_unconfigured" {
+            Self::new(DiagnosticCode::RouteUnconfigured)
+        } else {
+            Self::inference(RuntimeEndpointFailure::HttpStatus(block.provider_status?))
+        };
+        diagnostic.blocks_provider().then_some(diagnostic)
+    }
+
     pub(crate) fn durable_insomnia_reason(self) -> String {
         format!(
             "insomnia_diagnostic:{}:{}",
