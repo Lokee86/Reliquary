@@ -129,6 +129,8 @@ A fresh hold during PHY Ego stage publication is deferred under the existing wor
 
 A concurrent Insomnia drain retains the provider diagnostic that actually stopped admission, even if another in-flight claim succeeds. A hard block wins over a retryable pause; among pauses, the latest absolute retry deadline ranks first. Unmodified provider retry hints remain in the diagnostic. The queue's earliest retry remains distinct from the selected provider pause; the terminal report exposes its remaining time as provider_retry_ms and the live countdown uses that same deadline.
 
+Insomnia extraction errors and all-rejected candidate batches emit allowlisted, content-free validation reason codes, never raw provider replies or source text. The existing retry and hold dispositions remain distinct.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.
