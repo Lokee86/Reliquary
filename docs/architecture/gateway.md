@@ -127,6 +127,8 @@ Native import vector preparation and seal verification inspect the authenticated
 
 A fresh hold during PHY Ego stage publication is deferred under the existing worker backoff. Polling retries only the recorded null synthesis or verification receipt; it never clears a valid receipt or bypasses the final publication check.
 
+A concurrent Insomnia drain retains the provider diagnostic that actually stopped admission, even if another in-flight claim succeeds. A hard block wins over a retryable pause; among pauses, the largest scheduled local delay ranks first. Unmodified provider retry hints remain in the diagnostic, while the durable Insomnia queue and live retry countdown expose scheduler timing separately.
+
 ## Code map and tests
 
 - Mounts and grants: [`crates/reliquary-runtime-gateway/src/gateway_mounts.rs`](../../crates/reliquary-runtime-gateway/src/gateway_mounts.rs), `instance_owner.rs`, and `instance_management.rs`.
