@@ -39,6 +39,10 @@ pub struct NativeImportStageResult {
     pub parent_mappings: Vec<NativeImportParentMapping>,
     pub already_staged: bool,
     pub already_completed: bool,
+    pub turns_imported: usize,
+    pub turns_already_present: usize,
+    pub echo_imported: usize,
+    pub echo_already_present: usize,
 }
 
 #[derive(Debug)]
@@ -241,8 +245,39 @@ impl NativeImportPlan {
         let revoked = Cell::new(false);
         let echo = match self.source {
             NativeSource::HermesCopy { echo, .. } => echo,
-            NativeSource::File(_) => Vec::new(),
+            NativeSource::File { echo, .. } => echo,
         };
+        // Count unique accepted nodes, rather than repeated branch advancement
+        // actions. Inspect pre-existing exact Echo identities once per turn.
+        let turn_keys: BTreeSet<_> = turns
+            .iter()
+            .map(|(turn, _)| (turn.conversation_id.as_str(), turn.id.as_str()))
+            .collect();
+        let turns_already_present = turn_keys
+            .iter()
+            .filter(|(conversation, node)| {
+                writer
+                    .read_session()
+                    .archive_node(conversation, node)
+                    .is_some()
+            })
+            .count();
+        let turns_imported = turn_keys.len() - turns_already_present;
+        let mut echo_already_present = 0;
+        for group in echo.chunk_by(|left, right| {
+            left.conversation_id == right.conversation_id && left.message_id == right.message_id
+        }) {
+            let first = &group[0];
+            let existing = writer
+                .read_session()
+                .echo_for_turn(&first.conversation_id, &first.message_id)
+                .map_err(NativeImportStageError::Owner)?;
+            echo_already_present += group
+                .iter()
+                .filter(|event| existing.contains(event))
+                .count();
+        }
+        let echo_imported = echo.len() - echo_already_present;
         let staged = stage_native_import_with_admission(
             writer,
             NativeImportBatch {
@@ -290,6 +325,10 @@ impl NativeImportPlan {
             parent_mappings: self.parent_mappings,
             already_staged,
             already_completed: staged.already_completed,
+            turns_imported,
+            turns_already_present,
+            echo_imported,
+            echo_already_present,
         })
     }
 }

@@ -63,7 +63,7 @@ An Archive vector search captures the active generation and shared references to
 
 For a live Hermes copy with an admitted destination, the owner session compares the processing destination with the exact Archive receipt before the epoch can claim or publish routed work. An earlier copied receipt without a binding admits REL-only processing. Native file imports continue to use their configured, authorized destination.
 
-Copied Hermes imports write source-keyed Echo records under the native import epoch. Exact copied-range reads combine Archive and matching Echo from the requested cut. A terminal conversation is excluded from temporal search views and from the inputs and carried rows of a subsequent Archive vector generation.
+Copied Hermes and supported ChatGPT imports write source-keyed Echo records under the native import epoch. Recovery of an exact ChatGPT text receipt permits missing Echo only against a mapped, unremoved source node and the authorized current writer; no Archive or semantic records change. Exact copied-range reads combine Archive and matching Echo from the requested cut. A terminal conversation is excluded from temporal search views and from the inputs and carried rows of a subsequent Archive vector generation.
 
 REL and PHY writers are separate authorities. Session clones do not create independent authority to bypass the writer boundary. Runtime-level synchronization and leases serialize mutation through mounted Gateway writers; persistence is still recovered from the file's append/replay state after process restart.
 
