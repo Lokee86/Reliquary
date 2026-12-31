@@ -87,6 +87,18 @@ fn prepare(
         .prepare_dream_changes(&admission, &cut.changes)?;
     let mut memories = Cow::Borrowed(&common.memories);
     super::foreign_memory::validate_dream_authority(&common.memories, cut)?;
+    if cut.observed.first().is_some_and(|root| {
+        common
+            .memories
+            .revision_record(root.id, None)
+            .is_ok_and(|record| {
+                record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+            })
+    }) {
+        common
+            .foreign_memory
+            .validate_foreign_dream_batch(cut, &common.graph)?;
+    }
     let mut lifecycles = Vec::new();
     for intent in &cut.lifecycles {
         let observed = cut
@@ -173,6 +185,19 @@ fn apply(common: &mut CommonState, record: DreamBatchRecord) -> Result<(), Owner
             .map(|l| MemoryId(l.id))
             .collect::<Vec<_>>(),
     )?;
+    let cut = record.request().map_err(OwnerSessionError::Record)?;
+    if cut.observed.first().is_some_and(|root| {
+        common
+            .memories
+            .revision_record(root.id, None)
+            .is_ok_and(|record| {
+                record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+            })
+    }) {
+        common
+            .foreign_memory
+            .accept_foreign_dream_batch(&cut, &common.graph)?;
+    }
     common.dream_pairs.apply_batch(record)
 }
 fn hex(bytes: &[u8]) -> String {
@@ -181,6 +206,17 @@ fn hex(bytes: &[u8]) -> String {
 impl RelWriter {
     pub fn commit_dream_batch(&mut self, cut: DreamBatchCut) -> Result<bool, OwnerSessionError> {
         self.ensure_write_ready()?;
+        if cut.observed.first().is_some_and(|root| {
+            self.session
+                .common
+                .memories
+                .revision_record(root.id, None)
+                .is_ok_and(|r| {
+                    r.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+                })
+        }) {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
         self.commit_dream_batch_after_fence(cut)
     }
 
@@ -282,6 +318,22 @@ impl RelWriter {
 }
 impl PhyWriter {
     pub fn commit_dream_batch(&mut self, cut: DreamBatchCut) -> Result<bool, OwnerSessionError> {
+        if cut.observed.first().is_some_and(|root| {
+            self.common
+                .memories
+                .revision_record(root.id, None)
+                .is_ok_and(|r| {
+                    r.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+                })
+        }) {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
+        self.commit_dream_batch_after_foreign_fence(cut)
+    }
+    pub(in crate::session) fn commit_dream_batch_after_foreign_fence(
+        &mut self,
+        cut: DreamBatchCut,
+    ) -> Result<bool, OwnerSessionError> {
         if self.poisoned
             || self.container.writer_lease_proof().is_none()
             || self.container.writer_lease_proof() != self.writer_lease_proof

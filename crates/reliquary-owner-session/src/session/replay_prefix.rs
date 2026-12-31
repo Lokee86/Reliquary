@@ -19,6 +19,7 @@ pub(super) struct DreamReplayPrefix {
     pub native_admissions: Vec<NativeBirthAdmission>,
     pub explicit_frontiers: Vec<InferredExplicitFrontier>,
     pub infer_explicit_populations: bool,
+    pub foreign_dream_cuts: BTreeMap<u64, (u64, u64)>,
 }
 
 pub(super) struct NativeBirthAdmission {
@@ -72,6 +73,8 @@ fn graph_prefix_frame_with_identity(prefix: &[u8], identity: bool) -> bool {
     };
     let families: &[&[u8]] = &[
         b"RELDR",
+        b"RELFDIN",
+        b"RELFDST",
         b"RELMCOR",
         b"RELMRET",
         b"CVDREAM2",
@@ -142,6 +145,7 @@ pub(super) fn validate_graph_prefix(
     let mut memory_bodies = std::collections::BTreeSet::new();
     let mut profiles = std::collections::BTreeSet::new();
     let mut active_profiles = std::collections::BTreeSet::new();
+    let mut foreign_vector_prefix = BTreeSet::<([u8; 32], [u8; 32])>::new();
     let mut packed_vectors = std::collections::BTreeSet::new();
     let mut entities = std::collections::BTreeSet::new();
     let mut graph_version = 0;
@@ -195,6 +199,33 @@ pub(super) fn validate_graph_prefix(
             packed_positions.next_if(|(object, _)| object.offset < frame.object.offset)
         {
             packed_vectors.insert(id.0);
+        }
+        if frame.payload.starts_with(b"RELFDIN") || frame.payload.starts_with(b"RELFDST") {
+            if container.version() != reliquary_container::FOREIGN_2_3 {
+                return Err(OwnerSessionError::Record(
+                    "foreign Dream requires upgraded owner".into(),
+                ));
+            }
+            if frame.payload.starts_with(b"RELFDIN") {
+                let begin =
+                    crate::records::foreign_memory::ForeignDreamBegin::decode(frame.payload)
+                        .map_err(OwnerSessionError::Record)?;
+                if !active_profiles.contains(&begin.profile.0)
+                    || std::iter::once(&begin.source)
+                        .chain(begin.candidates.iter())
+                        .any(|cut| {
+                            !foreign_vector_prefix.contains(&(begin.profile.0, cut.body_id.0))
+                        })
+                {
+                    return Err(OwnerSessionError::Record(
+                        "foreign Dream lacks destination vector proof at physical prefix".into(),
+                    ));
+                }
+            }
+            dreams
+                .foreign_dream_cuts
+                .insert(frame.object.offset, (memory_head, graph_version));
+            continue;
         }
         if crate::records::import::is_import_epoch_marker(frame.payload) {
             imports
@@ -612,6 +643,15 @@ pub(super) fn validate_graph_prefix(
                 packed_vectors.insert(packed.0);
             }
             if let Some(mapping) = reliquary_vector_store::memory::sources_in_frame(payload)? {
+                if container.version() == reliquary_container::FOREIGN_2_3 {
+                    foreign_vector_prefix.extend(
+                        mapping
+                            .bodies
+                            .iter()
+                            .map(|body| (mapping.profile.0, body.0)),
+                    );
+                }
+
                 if mapping
                     .bodies
                     .iter()

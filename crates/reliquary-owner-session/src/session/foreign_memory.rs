@@ -10,6 +10,9 @@ use std::io::Read;
 #[path = "foreign_memory_entity.rs"]
 mod entity;
 use entity::ForeignEntityHistory;
+#[path = "foreign_memory_dream.rs"]
+mod dream;
+use dream::ForeignDreamHistory;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct ForeignMemoryHistory {
@@ -18,6 +21,8 @@ pub(super) struct ForeignMemoryHistory {
     receipts: BTreeMap<MemoryId, ForeignMemoryReceipt>,
     #[serde(default)]
     entities: ForeignEntityHistory,
+    #[serde(default)]
+    dreams: ForeignDreamHistory,
     #[serde(default)]
     redacted: BTreeMap<MemoryId, ForeignRedactedReceipt>,
     #[serde(default)]
@@ -47,6 +52,8 @@ fn matches_frame(prefix: &[u8]) -> bool {
         || body.starts_with(b"RELFMRT")
         || body.starts_with(b"RELFEIN")
         || body.starts_with(b"RELFECO")
+        || body.starts_with(b"RELFDIN")
+        || body.starts_with(b"RELFDST")
         || body.starts_with(b"RELPER01")
         || body.starts_with(b"RELMTMB1")
         || body.starts_with(b"RELMCRT1")
@@ -64,6 +71,8 @@ fn receipt_frame(prefix: &[u8]) -> bool {
         || body.starts_with(b"RELFMRT")
         || body.starts_with(b"RELFEIN")
         || body.starts_with(b"RELFECO")
+        || body.starts_with(b"RELFDIN")
+        || body.starts_with(b"RELFDST")
 }
 
 impl ForeignMemoryHistory {
@@ -104,6 +113,8 @@ impl ForeignMemoryHistory {
         memories: &MemoryStore,
         dreams: &DreamEvidenceStore,
         perception: &PerceptionStore,
+        graph: &GraphStore,
+        foreign_dream_cuts: &BTreeMap<u64, (u64, u64)>,
         archive_cuts: Option<&BTreeMap<u64, (u64, u64)>>,
         pruned_bodies: &BTreeSet<MemoryBodyId>,
     ) -> Result<Self, OwnerSessionError> {
@@ -263,6 +274,54 @@ impl ForeignMemoryHistory {
                         "foreign Freshness baseline conflicts with prior receipt and birth",
                     ));
                 }
+            } else if body.starts_with(b"RELFDIN") || body.starts_with(b"RELFDST") {
+                if envelope.is_some() || !history.enabled {
+                    return Err(invalid("foreign Dream frame requires upgraded owner"));
+                }
+                let offset = frame.object().offset;
+                let &(memory_version, graph_version) = foreign_dream_cuts
+                    .get(&offset)
+                    .ok_or_else(|| invalid("foreign Dream lacks physical Memory/Graph prefix"))?;
+                let actual = if container.identity().file_kind == FileKind::Reliquary {
+                    let &(archive_version, rel_turn) = archive_cuts
+                        .and_then(|cuts| cuts.get(&offset))
+                        .ok_or_else(|| invalid("foreign Dream lacks physical Archive prefix"))?;
+                    ForeignActivityCut::Rel {
+                        archive_version,
+                        rel_turn,
+                    }
+                } else {
+                    let &settled_ordinal = dreams
+                        .foreign_activity_cuts
+                        .get(&offset)
+                        .ok_or_else(|| invalid("foreign Dream lacks physical PHY prefix"))?;
+                    ForeignActivityCut::Phy { settled_ordinal }
+                };
+                if body.starts_with(b"RELFDIN") {
+                    let begin = crate::records::foreign_memory::ForeignDreamBegin::decode(body)
+                        .map_err(invalid)?;
+                    if (begin.memory_version, begin.graph_version, begin.activity)
+                        != (memory_version, graph_version, actual)
+                    {
+                        return Err(invalid("foreign Dream begin differs from physical cut"));
+                    }
+                    history.replay_dream_begin(begin, memories)?;
+                } else {
+                    let settlement =
+                        crate::records::foreign_memory::ForeignDreamSettlement::decode(body)
+                            .map_err(invalid)?;
+                    if (
+                        settlement.memory_version,
+                        settlement.graph_version,
+                        settlement.activity,
+                    ) != (memory_version, graph_version, actual)
+                    {
+                        return Err(invalid(
+                            "foreign Dream settlement differs from physical cut",
+                        ));
+                    }
+                    history.replay_dream_settlement(settlement, memories)?;
+                }
             } else if body.starts_with(b"RELFECO") {
                 if envelope.is_some() || !history.enabled {
                     return Err(invalid("foreign Entity coverage requires upgraded owner"));
@@ -320,7 +379,15 @@ impl ForeignMemoryHistory {
                 let batch = crate::records::dream_batch::DreamBatchRecord::decode(body)
                     .map_err(invalid)?
                     .ok_or_else(|| invalid("missing foreign-aware Dream batch"))?;
-                validate_dream_authority(memories, &batch.request().map_err(invalid)?)?;
+                let cut = batch.request().map_err(invalid)?;
+                validate_dream_authority(memories, &cut)?;
+                if cut
+                    .observed
+                    .first()
+                    .is_some_and(|root| foreign_ids.contains(&root.id))
+                {
+                    history.accept_foreign_dream_batch(&cut, graph)?;
+                }
             } else if body.starts_with(b"RELMCRT1") && !foreign_ids.is_empty() {
                 let record = reliquary_memory_core::decode_grouped_creation(body)?;
                 if foreign_ids.contains(&record.id) {
@@ -541,6 +608,8 @@ impl ForeignMemoryHistory {
         for memory in &self.births {
             if freshness.has_durable_birth(FreshnessMemoryId(memory.0))
                 != self.freshness_births.contains_key(memory)
+                || freshness.foreign_admitted_coordinate(FreshnessMemoryId(memory.0))
+                    != self.expected_foreign_freshness_admission(*memory)
             {
                 return Err(invalid(
                     "foreign Freshness enrollment is not receipt-backed",
@@ -755,7 +824,10 @@ impl CommonState {
     ) -> Result<(), OwnerSessionError> {
         if self
             .foreign_memory
-            .has_foreign_entity_evidence(request.memory)
+            .has_foreign_dream_evidence(request.memory)
+            || self
+                .foreign_memory
+                .has_foreign_entity_evidence(request.memory)
             || self
                 .perception
                 .mentions_for_memory(request.memory.0)
@@ -1453,6 +1525,229 @@ mod tests {
                 .foreign_memory
                 .receipt(receipt.memory_id()),
             Some(&receipt)
+        );
+    }
+
+    #[test]
+    fn foreign_dream_settles_at_zero_without_native_begin_and_recovers_batch() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let original = dir.path().join("original.rel");
+        let migrated = dir.path().join("foreign.rel");
+        let source = RelWriter::create_current_path(&original, OWNER).unwrap();
+        drop(
+            source
+                .container
+                .upgrade_foreign_copy(&migrated, None)
+                .unwrap(),
+        );
+        drop(source);
+        let receipt = fixture(ForeignOwnerScope::Project, "operator");
+        let cohort = ForeignCohortReceipt::prepare(
+            OWNER,
+            "operator",
+            [17; 32],
+            [18; 32],
+            &[receipt.clone()],
+        )
+        .unwrap();
+        let id = cohort.id();
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        writer.begin_foreign_cohort("operator", cohort).unwrap();
+        let (birth, _) = writer
+            .publish_foreign_memory("operator", id, receipt.clone(), CONTENT)
+            .unwrap();
+        let mut forged = receipt.draft(CONTENT).unwrap();
+        forged.authority_kind = "direct".into();
+        forged.mutation_id = "direct-forged-receipt".into();
+        assert!(
+            writer
+                .session
+                .common
+                .memories
+                .publish(&mut writer.container, Some(receipt.memory_id()), 1, forged)
+                .is_err()
+        );
+        writer
+            .commit_foreign_entity_coverage(
+                "operator",
+                crate::records::foreign_memory::ForeignEntityCoverageRequest {
+                    cohort: id,
+                    memory: receipt.memory_id(),
+                    body: receipt.body_id(),
+                    receipt_digest: receipt.digest().unwrap(),
+                    model: "synthetic-coverage".into(),
+                    route_contract_digest: None,
+                    known: vec![],
+                    discovered: vec![],
+                    overlapping_additions: 0,
+                    overlapping: vec![],
+                },
+            )
+            .unwrap();
+        let mut profile = CompatibilityProfile {
+            id: CompatibilityProfileId([0; 32]),
+            dimensions: 2,
+            normalization: reliquary_vector_store::VectorNormalization::L2,
+            probe_suite_version: 1,
+            compatibility_policy_version: 3,
+            references: [
+                reliquary_vector_store::EmbeddingMode::Query,
+                reliquary_vector_store::EmbeddingMode::Query,
+                reliquary_vector_store::EmbeddingMode::Document,
+                reliquary_vector_store::EmbeddingMode::Document,
+            ]
+            .into_iter()
+            .map(|mode| reliquary_vector_store::CompatibilityProbeReference {
+                mode,
+                vector: vec![1.0, 0.0],
+            })
+            .collect(),
+        };
+        profile.id = reliquary_vector_store::profile::compatibility_profile_id(&profile);
+        let profile = writer.publish_compatibility_profile(profile).unwrap();
+        assert!(
+            writer
+                .begin_foreign_dream("operator", id, receipt.memory_id(), profile, &[])
+                .is_err()
+        );
+        writer
+            .publish_foreign_memory_vectors(
+                id,
+                profile,
+                &[crate::MemoryVectorRow {
+                    memory_id: receipt.memory_id(),
+                    revision: birth.record.revision,
+                    body_id: receipt.body_id(),
+                    vector: vec![1.0, 0.0],
+                }],
+            )
+            .unwrap();
+        let observed = crate::DreamMemoryCut {
+            id: receipt.memory_id(),
+            revision: 1,
+            body_id: receipt.body_id(),
+        };
+        assert!(
+            writer
+                .begin_initial_dream_pass("not-native".into(), observed, 1)
+                .is_err()
+        );
+        let begin = writer
+            .begin_foreign_dream("operator", id, receipt.memory_id(), profile, &[])
+            .unwrap();
+        assert!(matches!(
+            begin.activity,
+            ForeignActivityCut::Rel { rel_turn: 0, .. }
+        ));
+        let cut = crate::DreamBatchCut {
+            owner: OWNER,
+            publication_id: begin.publication,
+            graph_version: begin.graph_version,
+            observed: vec![observed],
+            pairs: vec![],
+            changes: vec![],
+            lifecycles: vec![crate::DreamLifecyclePublication {
+                memory_id: receipt.memory_id(),
+                lifecycle_state: "knowledge".into(),
+                archived: false,
+                superseded_by: None,
+            }],
+            updated_at_ns: 2,
+        };
+        assert!(writer.commit_dream_batch(cut.clone()).is_err());
+        assert!(
+            writer
+                .commit_foreign_dream_batch("wrong-operator", id, cut.clone())
+                .is_err()
+        );
+        assert!(
+            writer
+                .commit_foreign_dream_batch("operator", id, cut)
+                .unwrap()
+        );
+        assert_eq!(
+            writer
+                .session
+                .management_read()
+                .foreign_dream_stage_status(id)
+                .unwrap()
+                .publication_pending_settlement,
+            1
+        );
+        // Crash after a real lifecycle publication, before foreign admission.
+        writer.checkpoint = None;
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        assert!(
+            !writer
+                .session
+                .common
+                .dreams
+                .first_pass(receipt.memory_id())
+                .is_some()
+        );
+        let freshness_id = FreshnessMemoryId(receipt.memory_id().0);
+        assert_eq!(
+            writer
+                .session
+                .freshness
+                .record_at(freshness_id, 0)
+                .unwrap()
+                .unwrap()
+                .admitted_at_turn,
+            None
+        );
+        assert!(
+            writer
+                .settle_foreign_dream("operator", id, receipt.memory_id())
+                .unwrap()
+        );
+        assert!(
+            !writer
+                .settle_foreign_dream("operator", id, receipt.memory_id())
+                .unwrap()
+        );
+        assert_eq!(
+            writer
+                .session
+                .freshness
+                .record_at(freshness_id, 0)
+                .unwrap()
+                .unwrap()
+                .admitted_at_turn,
+            Some(0)
+        );
+        assert_eq!(
+            writer
+                .session
+                .management_read()
+                .foreign_dream_stage_status(id)
+                .unwrap()
+                .complete,
+            1
+        );
+        let current = writer.session.current_memory(receipt.memory_id()).unwrap();
+        assert_eq!(current.record.lifecycle_state, "knowledge");
+        assert_eq!(current.record.authority_kind, FOREIGN_AUTHORITY_KIND);
+        drop(writer);
+        let writer = RelWriter::open_path_current(&migrated).unwrap();
+        assert_eq!(
+            writer
+                .session
+                .management_read()
+                .foreign_dream_stage_status(id)
+                .unwrap()
+                .complete,
+            1
+        );
+        assert_eq!(
+            writer
+                .session
+                .freshness
+                .foreign_admitted_coordinate(freshness_id),
+            Some(0)
         );
     }
 

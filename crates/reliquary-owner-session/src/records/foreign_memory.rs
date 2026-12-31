@@ -783,6 +783,111 @@ pub struct ForeignEntityMapping {
     pub entity_revision: u64,
 }
 
+/// Distinct foreign Dream frontier; no Archive Episode or native Begin is
+/// implied. A physical owner prefix verifies local activity, Memory, Graph and
+/// destination vector mapping cuts before any classifier runs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignDreamBegin {
+    pub owner: [u8; 16],
+    pub cohort: [u8; 32],
+    pub receipt_digest: [u8; 32],
+    pub publication: [u8; 32],
+    pub source: crate::DreamMemoryCut,
+    pub candidates: Vec<crate::DreamMemoryCut>,
+    pub profile: reliquary_vector_store::CompatibilityProfileId,
+    pub memory_version: u64,
+    pub graph_version: u64,
+    pub activity: ForeignActivityCut,
+}
+impl ForeignDreamBegin {
+    pub(crate) fn publication_id(
+        owner: [u8; 16],
+        cohort: [u8; 32],
+        memory: MemoryId,
+        receipt_digest: [u8; 32],
+    ) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        hash.update(b"reliquary-foreign-dream-v1");
+        hash.update(owner);
+        hash.update(cohort);
+        hash.update(memory.0);
+        hash.update(receipt_digest);
+        hash.finalize().into()
+    }
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        if self.candidates.len() > 16
+            || self.publication
+                != Self::publication_id(
+                    self.owner,
+                    self.cohort,
+                    self.source.id,
+                    self.receipt_digest,
+                )
+        {
+            return Err("invalid foreign Dream frontier".into());
+        }
+        let mut frame = b"RELFDIN1".to_vec();
+        frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        if frame.len() > 1024 * 1024 {
+            return Err("foreign Dream frontier exceeds bound".into());
+        }
+        Ok(frame)
+    }
+    pub(crate) fn decode(frame: &[u8]) -> Result<Self, String> {
+        if !frame.starts_with(b"RELFDIN1") || frame.len() > 1024 * 1024 {
+            return Err("invalid foreign Dream intent marker".into());
+        }
+        let value: Self = serde_json::from_slice(&frame[8..]).map_err(|e| e.to_string())?;
+        if value.encode()? != frame {
+            return Err("noncanonical foreign Dream intent".into());
+        }
+        Ok(value)
+    }
+}
+
+/// A distinct settled foreign Dream pass. The ordinary DreamBatch carrier
+/// contains actual organization effects; this receipt verifies its source,
+/// current result and true owner-local admission coordinate.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForeignDreamSettlement {
+    pub owner: [u8; 16],
+    pub cohort: [u8; 32],
+    pub publication: [u8; 32],
+    pub result: crate::DreamMemoryCut,
+    pub activity: ForeignActivityCut,
+    pub memory_version: u64,
+    pub graph_version: u64,
+    pub admit: bool,
+}
+impl ForeignDreamSettlement {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        let mut frame = b"RELFDST1".to_vec();
+        frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        Ok(frame)
+    }
+    pub(crate) fn decode(frame: &[u8]) -> Result<Self, String> {
+        if !frame.starts_with(b"RELFDST1") || frame.len() > 4096 {
+            return Err("invalid foreign Dream settlement marker".into());
+        }
+        let value: Self = serde_json::from_slice(&frame[8..]).map_err(|e| e.to_string())?;
+        if value.encode()? != frame {
+            return Err("noncanonical foreign Dream settlement".into());
+        }
+        Ok(value)
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ForeignDreamStageStatus {
+    pub cohort: [u8; 32],
+    pub blocked_entity_or_birth: usize,
+    pub pending: usize,
+    pub frontier_pending: usize,
+    pub publication_pending_settlement: usize,
+    pub complete: usize,
+}
+
 /// Explicit, exact request to terminally retire a foreign source Memory.
 /// Unlike native retirement this requires foreign source identity, an owner
 /// management grant and source receipt proof, never native direct authority.

@@ -14,6 +14,9 @@ use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "memory_migration_dream.rs"]
+pub mod dream;
+
 pub const MAX_MEM0_EXPORT_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RECORDS: usize = 10_000;
 const MAX_PROVENANCE_BYTES: usize = 4096;
@@ -1772,6 +1775,134 @@ mod tests {
         )
         .unwrap();
         assert_eq!(endpoint.0.lock().unwrap().len(), before);
+        let mut writer = writer;
+        use reliquary_owner_session::model::CompatibilityProfileId;
+        use reliquary_vector_store::{
+            CompatibilityProbeReference, CompatibilityProfile, EmbeddingMode, VectorNormalization,
+        };
+        let mut profile = CompatibilityProfile {
+            id: CompatibilityProfileId([0; 32]),
+            dimensions: 2,
+            normalization: VectorNormalization::L2,
+            probe_suite_version: 1,
+            compatibility_policy_version: 3,
+            references: [
+                EmbeddingMode::Query,
+                EmbeddingMode::Query,
+                EmbeddingMode::Document,
+                EmbeddingMode::Document,
+            ]
+            .into_iter()
+            .map(|mode| CompatibilityProbeReference {
+                mode,
+                vector: vec![1.0, 0.0],
+            })
+            .collect(),
+        };
+        profile.id = reliquary_vector_store::profile::compatibility_profile_id(&profile);
+        let profile = writer.publish_compatibility_profile(profile).unwrap();
+        writer
+            .publish_foreign_memory_vectors(
+                cid,
+                profile,
+                &[&first, &second]
+                    .into_iter()
+                    .map(|receipt| reliquary_owner_session::MemoryVectorRow {
+                        memory_id: receipt.memory_id(),
+                        revision: 1,
+                        body_id: receipt.body_id(),
+                        vector: vec![1.0, 0.0],
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+        #[derive(Clone, Default)]
+        struct DreamEndpoint(Arc<Mutex<Vec<String>>>);
+        impl GeneralEndpoint for DreamEndpoint {
+            fn model(&self) -> &str {
+                "synthetic-dream-stage"
+            }
+            fn complete_json(
+                &self,
+                _: &str,
+                _: &str,
+                schema: &str,
+                _: &Value,
+            ) -> Result<Value, GeneralEndpointError> {
+                self.0.lock().unwrap().push(schema.into());
+                Ok(match schema {
+                    "dream_pair_classification" => {
+                        json!({"relation":"none","direction":"none","evidence":[]})
+                    }
+                    "dream_pair_verification" => {
+                        json!({"relation_supported":"yes","direction_supported":"yes","evidence_supported":"yes"})
+                    }
+                    x => panic!("unexpected Dream model request {x}"),
+                })
+            }
+        }
+        let orders = DreamEndpoint::default();
+        let classifier = reliquary_dream::DreamClassifier::new(orders.clone());
+        let verifier = reliquary_dream::DreamVerifier::new(orders.clone());
+        let config = reliquary_dream::DreamCandidateConfig::default();
+        let policy = reliquary_dream::DreamVerificationPolicy::default();
+        let mut stage = dream::ForeignDreamWriter::Phy(&mut writer);
+        let empty = dream::prepare_foreign_dream(
+            &mut stage,
+            "operator",
+            cid,
+            first.memory_id(),
+            profile,
+            config,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(empty.frontier().candidates.is_empty());
+        let result = empty.evaluate(&classifier, &verifier, policy, 2).unwrap();
+        dream::commit_foreign_dream(&mut stage, "operator", result).unwrap();
+        assert!(orders.0.lock().unwrap().is_empty());
+        let paired = dream::prepare_foreign_dream(
+            &mut stage,
+            "operator",
+            cid,
+            second.memory_id(),
+            profile,
+            config,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(paired.frontier().candidates.len(), 1);
+        let result = paired.evaluate(&classifier, &verifier, policy, 3).unwrap();
+        dream::commit_foreign_dream(&mut stage, "operator", result).unwrap();
+        assert_eq!(orders.0.lock().unwrap().len(), 1);
+        drop(writer);
+        let mut writer = PhyWriter::open_path_current(&migrated.0).unwrap();
+        assert!(
+            writer
+                .management_read()
+                .unwrap()
+                .foreign_dream_settled(first.memory_id())
+        );
+        assert!(
+            writer
+                .management_read()
+                .unwrap()
+                .foreign_dream_settled(second.memory_id())
+        );
+        let mut stage = dream::ForeignDreamWriter::Phy(&mut writer);
+        assert!(
+            dream::prepare_foreign_dream(
+                &mut stage,
+                "operator",
+                cid,
+                second.memory_id(),
+                profile,
+                config
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(orders.0.lock().unwrap().len(), 1);
     }
 
     #[test]

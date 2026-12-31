@@ -30,6 +30,17 @@ pub(super) fn initial_stored_admission(
     turn: u64,
     birth: InitialDreamBirth,
 ) -> Result<StoredAdmission, OwnerSessionError> {
+    if common
+        .memories
+        .revision_record(source.id, None)
+        .is_ok_and(|record| {
+            record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+        })
+    {
+        return Err(OwnerSessionError::Record(
+            "foreign Dream requires distinct receipt-backed frontier".into(),
+        ));
+    }
     if pass_id.is_empty() || pass_id.trim() != pass_id || pass_id.len() > 256 || turn == 0 {
         return Err(OwnerSessionError::StaleDreamCut);
     }

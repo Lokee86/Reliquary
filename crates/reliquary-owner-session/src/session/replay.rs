@@ -441,6 +441,8 @@ pub(super) fn open_common_replaying(
         &memories,
         &dreams,
         &perception,
+        &graph,
+        &dream_prefix.foreign_dream_cuts,
         dream_archive.map(|prefix| prefix.cuts),
         &pruned_bodies,
     )?;

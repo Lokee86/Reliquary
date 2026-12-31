@@ -30,6 +30,8 @@ fn dream_evidence_frame(prefix: &[u8]) -> bool {
         || prefix.starts_with(b"RELDRC")
         || prefix.starts_with(b"RELDRF")
         || prefix.starts_with(b"RELFCOH")
+        || prefix.starts_with(b"RELFDIN")
+        || prefix.starts_with(b"RELFDST")
         || reliquary_archive::move_candidate(prefix)
 }
 
@@ -356,7 +358,10 @@ impl DreamEvidenceStore {
                 .read_to_end(&mut buffer)
                 .map_err(|error| error.to_string())?;
             let payload = buffer.as_slice();
-            if payload.starts_with(b"RELFCOH") {
+            if payload.starts_with(b"RELFCOH")
+                || payload.starts_with(b"RELFDIN")
+                || payload.starts_with(b"RELFDST")
+            {
                 store
                     .foreign_activity_cuts
                     .insert(object.offset, store.settlement_count());

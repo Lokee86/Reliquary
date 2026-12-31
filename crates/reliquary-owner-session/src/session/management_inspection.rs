@@ -38,6 +38,31 @@ impl ManagementRead<'_> {
     ) -> Result<crate::records::foreign_memory::ForeignCohortVectorStatus, OwnerSessionError> {
         self.common.foreign_vector_status(id, profile)
     }
+    pub fn foreign_dream_stage_status(
+        &self,
+        cohort: [u8; 32],
+    ) -> Result<crate::records::foreign_memory::ForeignDreamStageStatus, OwnerSessionError> {
+        self.common.foreign_memory.foreign_dream_status(cohort)
+    }
+    pub fn foreign_dream_begin(
+        &self,
+        id: MemoryId,
+    ) -> Option<&crate::records::foreign_memory::ForeignDreamBegin> {
+        self.common.foreign_memory.foreign_dream_begin(id)
+    }
+    pub fn foreign_dream_settled(&self, id: MemoryId) -> bool {
+        self.common.foreign_memory.foreign_dream_settled(id)
+    }
+    pub fn foreign_dream_candidate_ready(&self, id: MemoryId) -> bool {
+        self.common
+            .memories
+            .revision_record(id, None)
+            .is_ok_and(|record| {
+                self.common
+                    .foreign_memory
+                    .foreign_dream_candidate_ready(record)
+            })
+    }
     pub fn foreign_entity_stage_status(
         &self,
         cohort: [u8; 32],

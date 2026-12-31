@@ -900,6 +900,19 @@ impl MemoryStore {
     ) -> Result<PublishResult, MemoryError> {
         self.validate_owner(container)?;
         validate_draft(&draft)?;
+        let foreign = draft.authority_kind == "foreign";
+        let source_receipt = draft
+            .source_ref
+            .as_ref()
+            .is_some_and(|source| source.source_node_id.starts_with("foreign-receipt:"));
+        if foreign
+            && (container.version() != reliquary_container::FOREIGN_2_3
+                || !source_receipt
+                || versioned_at.is_some())
+            || !foreign && (source_receipt || draft.mutation_id.starts_with("foreign-memory:"))
+        {
+            return Err(MemoryError::MutationConflict);
+        }
         if !self.initialized {
             return Err(MemoryError::Corrupt("Memory owner is not initialized"));
         }
@@ -961,6 +974,16 @@ impl MemoryStore {
             .checked_add(1)
             .ok_or(MemoryError::VersionExhausted)?;
         let record = record_for_draft(&draft, current, target, body_id, revision, memory_version)?;
+        if let Some(previous) = current {
+            if (previous.authority_kind == "foreign") != foreign
+                || foreign
+                    && (record.source_ref != previous.source_ref
+                        || record.source_node_id != previous.source_node_id
+                        || record.scope != previous.scope)
+            {
+                return Err(MemoryError::MutationConflict);
+            }
+        }
         if accepted.is_some_and(|expected| *expected != record) {
             return Err(MemoryError::RevisionConflict);
         }

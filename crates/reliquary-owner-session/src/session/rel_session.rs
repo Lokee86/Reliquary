@@ -231,6 +231,11 @@ impl RelSession {
                 }
             },
             |payload, freshness| {
+                if payload.starts_with(b"RELFDST") {
+                    return common
+                        .foreign_memory
+                        .decode_foreign_dream_freshness(payload, freshness);
+                }
                 if payload.starts_with(b"RELFFB") {
                     return common
                         .foreign_memory

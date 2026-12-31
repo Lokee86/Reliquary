@@ -35,6 +35,7 @@ fn freshness_replay_frame(prefix: &[u8]) -> bool {
         crate::RETAINED_FRESHNESS_AUTHORITY_MARKER,
         b"RELDRF",
         b"RELFFB",
+        b"RELFDST",
         b"RELINSC7",
         b"RELINSC8",
     ]
@@ -208,7 +209,10 @@ impl FreshnessStore {
         while let Some(frame) = frames.next_frame().map_err(display_error)? {
             let payload = frame.payload;
             let global_version = frame.global_version;
-            if payload.starts_with(b"RELDRF") || payload.starts_with(b"RELFFB") {
+            if payload.starts_with(b"RELDRF")
+                || payload.starts_with(b"RELFFB")
+                || payload.starts_with(b"RELFDST")
+            {
                 for effect in decode_dream(&payload, &store)? {
                     store.ingest_payload(&effect)?;
                 }

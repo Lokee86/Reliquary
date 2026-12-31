@@ -46,6 +46,8 @@ pub(super) fn open_archive(
         prefix.starts_with(b"RELINSC")
             || prefix.starts_with(b"RELDRC01")
             || prefix.starts_with(b"RELFCOH")
+            || prefix.starts_with(b"RELFDIN")
+            || prefix.starts_with(b"RELFDST")
     })?;
     while let Some(frame) = grouped.next_frame()? {
         cuts.grouped_publications
