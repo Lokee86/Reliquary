@@ -644,7 +644,7 @@ fn online_probe_rejects_invalid_and_oversized_structured_responses() {
         ),
         (
             "x".repeat(1024 * 1024 + 1),
-            RuntimeEndpointFailure::RequestFailed,
+            RuntimeEndpointFailure::InvalidResponse,
         ),
     ] {
         let (url, request) = mock_server("200 OK", "", &body);
