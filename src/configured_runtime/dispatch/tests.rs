@@ -910,29 +910,54 @@ fn hard_entity_refusal_stops_waiting_sibling_before_provider_call() {
 }
 
 #[test]
-fn ego_embedding_memory_privacy_is_owner_scoped_and_ignores_archive_flags() {
-    let r = runtime(parse(json!({"format_version":1,
-        "systems":{"archive":{"redaction":{"credentials":false,"pii":false}}},
-        "owners":{(OWNER):{"systems":{"vectors":{"redaction":{"pii":true}}}}}
-    })));
+fn ego_embedding_memory_privacy_is_profile_scoped_and_ignores_archive_flags() {
+    // Owner binding must not weaken the configured profile/system redaction.
+    let bind = |archive_pii| {
+        runtime(parse(json!({"format_version":1,
+            "systems": {
+                "vectors":{"redaction":{"pii":true}},
+                "archive":{"redaction":{"credentials":false,"pii":archive_pii}}
+            }
+        })))
+    };
+    let r = bind(false);
     let endpoint = r.embedding_endpoint().unwrap();
-    assert_eq!(endpoint.memory_input_privacy_policy(), 0);
-    let selected = endpoint.for_owner([1; 16]).unwrap();
-    assert_eq!(selected.memory_input_privacy_policy(), 2);
+    assert_eq!(endpoint.memory_input_privacy_policy(), 2);
+    assert_eq!(
+        endpoint
+            .for_owner([1; 16])
+            .unwrap()
+            .memory_input_privacy_policy(),
+        2
+    );
     assert_eq!(
         endpoint
             .for_owner([2; 16])
             .unwrap()
             .memory_input_privacy_policy(),
-        0
+        2
     );
+    let changed_archive = bind(true).embedding_endpoint().unwrap();
+    assert_eq!(
+        endpoint.memory_input_privacy_policy(),
+        changed_archive.memory_input_privacy_policy()
+    );
+    assert_ne!(
+        endpoint.input_privacy_policy(),
+        changed_archive.input_privacy_policy()
+    );
+    let invalid = json!({"format_version":1,
+        "systems":{"vectors":{"redaction":{"pii":true}}},
+        "owners":{(OWNER):{"systems":{"vectors":{"redaction":{"pii":false}}}}}
+    });
+    assert!(RuntimePolicy::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
 }
 
 #[test]
 fn ego_rejection_digest_changes_with_effective_redaction() {
     let bind = |pii| {
         runtime(parse(json!({"format_version":1,
-            "owners":{(OWNER):{"systems":{"ego":{"redaction":{"pii":pii}}}}}
+            "systems":{"ego":{"redaction":{"pii":pii}}}
         })))
         .worker_endpoint("ego")
         .unwrap()
