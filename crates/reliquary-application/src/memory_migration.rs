@@ -104,6 +104,7 @@ pub struct Mem0MigrationReport {
     pub conflicts: usize,
     pub rel: MigrationDestinationCounts,
     pub phy: MigrationDestinationCounts,
+    /// Count source row occurrences containing omitted vectors, including duplicates.
     /// Ordinary Mem0 vectors embed different text and lack a Reliquary compatibility proof.
     pub omitted_vectors: usize,
     pub entity_inventory_supplied: bool,

@@ -139,6 +139,7 @@ impl<'de> Deserialize<'de> for DreamEvidenceStore {
             initial_settlements: checkpoint.initial_settlements.into_owned(),
             settled_sources: checkpoint.settled_sources.into_owned(),
             settlement_positions: checkpoint.settlement_positions.into_owned(),
+            foreign_activity_cuts: BTreeMap::new(),
             frontiers: checkpoint.frontiers.into_owned(),
         })
     }
@@ -169,6 +170,7 @@ mod tests {
             initial_settlements: BTreeMap::new(),
             settled_sources: Vec::new(),
             settlement_positions: BTreeMap::new(),
+            foreign_activity_cuts: BTreeMap::new(),
             frontiers: BTreeMap::new(),
         };
         let mut cohort: BTreeSet<_> = (0..600).map(memory_id).collect();

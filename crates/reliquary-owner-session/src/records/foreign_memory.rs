@@ -499,6 +499,17 @@ struct ForeignCohortMember {
     source_fingerprint: [u8; 32],
 }
 
+/// Distinct foreign source admission coordinate, measured at the physical
+/// owner prefix; zero is valid for empty owners. No source timestamps or
+/// fabricated Archive turns participate. A REL uses the exact Archive cut;
+/// a PHY uses the count of physically admitted local Dream settlements.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ForeignActivityCut {
+    Rel { archive_version: u64, rel_turn: u64 },
+    Phy { settled_ordinal: u64 },
+}
+
 /// Independent source cohort: it is not a native Archive/Insomnia epoch.
 /// Each member binds immutable source evidence, not an eventual classification.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -511,6 +522,7 @@ pub struct ForeignCohortReceipt {
     scope: ForeignOwnerScope,
     source_sha256: [u8; 32],
     mapping_sha256: [u8; 32],
+    activity_cut: Option<ForeignActivityCut>,
     members: Vec<ForeignCohortMember>,
 }
 
@@ -546,6 +558,7 @@ impl ForeignCohortReceipt {
             scope,
             source_sha256,
             mapping_sha256,
+            activity_cut: None,
             members,
         };
         cohort.id = cohort.computed_id()?;
@@ -563,6 +576,22 @@ impl ForeignCohortReceipt {
     }
     pub(crate) fn principal(&self) -> &str {
         &self.admitted_by
+    }
+    pub fn activity_cut(&self) -> Option<ForeignActivityCut> {
+        self.activity_cut
+    }
+    pub(crate) fn bind_activity_cut(&mut self, cut: ForeignActivityCut) -> Result<(), String> {
+        if self.activity_cut.is_some_and(|existing| existing != cut)
+            || !matches!(
+                (self.scope, cut),
+                (ForeignOwnerScope::Project, ForeignActivityCut::Rel { .. })
+                    | (ForeignOwnerScope::User, ForeignActivityCut::Phy { .. })
+            )
+        {
+            return Err("foreign cohort activity cut mismatch".into());
+        }
+        self.activity_cut = Some(cut);
+        Ok(())
     }
     pub(crate) fn member_ids(&self) -> impl Iterator<Item = MemoryId> + '_ {
         self.members.iter().map(|member| member.memory_id)
@@ -621,6 +650,9 @@ impl ForeignCohortReceipt {
 
     pub(crate) fn encode_frame(&self) -> Result<Vec<u8>, String> {
         self.validate()?;
+        if self.activity_cut.is_none() {
+            return Err("foreign cohort has no accepted local activity cut".into());
+        }
         let mut frame = COHORT_MARKER.to_vec();
         frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
         if frame.len() > MAX_COHORT_BYTES {
@@ -676,6 +708,7 @@ impl ForeignReceiptFrame {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize)]
 pub struct ForeignCohortStatus {
     pub id: [u8; 32],
+    pub activity_cut: ForeignActivityCut,
     pub members: usize,
     pub pending_classification_or_receipt: usize,
     pub receipt_pending_birth: usize,

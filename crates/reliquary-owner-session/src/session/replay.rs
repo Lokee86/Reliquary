@@ -436,7 +436,12 @@ pub(super) fn open_common_replaying(
         &profiles,
         &memory_vectors,
     )?;
-    let foreign_memory = super::foreign_memory::ForeignMemoryHistory::open(container, &memories)?;
+    let foreign_memory = super::foreign_memory::ForeignMemoryHistory::open(
+        container,
+        &memories,
+        &dreams,
+        dream_archive.map(|prefix| prefix.cuts),
+    )?;
     let common = CommonState {
         foreign_memory,
         phy_observations,

@@ -1044,7 +1044,8 @@ fn mem0_migration_preview_classifications_and_private_routing() {
     );
     assert_eq!(report["unmapped"], 3);
     assert_eq!(report["unsupported"], 1);
-    assert_eq!(report["omitted_vectors"], 1);
+    // Count source row occurrences, including the identical duplicate.
+    assert_eq!(report["omitted_vectors"], 2);
     assert_eq!(report["records"][0]["destination"], "rel");
     assert_eq!(report["records"][1]["destination"], "phy");
     assert_eq!(report["records"][2]["status"], "unmapped");

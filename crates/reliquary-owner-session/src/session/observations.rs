@@ -43,7 +43,9 @@ pub(super) fn open_archive(
     // Find the grouped carrier positions without reading their bodies. The
     // Archive replay can supply each preceding cut as it advances over them.
     let mut grouped = container.matching_physical_cursor(|prefix| {
-        prefix.starts_with(b"RELINSC") || prefix.starts_with(b"RELDRC01")
+        prefix.starts_with(b"RELINSC")
+            || prefix.starts_with(b"RELDRC01")
+            || prefix.starts_with(b"RELFCOH")
     })?;
     while let Some(frame) = grouped.next_frame()? {
         cuts.grouped_publications

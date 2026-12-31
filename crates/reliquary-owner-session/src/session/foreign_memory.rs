@@ -1,8 +1,8 @@
 use super::*;
 use crate::records::foreign_memory::{
-    COHORT_MARKER, FOREIGN_AUTHORITY_KIND, ForeignCohortReceipt, ForeignCohortStatus,
-    ForeignCohortVectorStatus, ForeignMemoryReceipt, ForeignOwnerScope, ForeignReceiptFrame,
-    RECEIPT_MARKER,
+    COHORT_MARKER, FOREIGN_AUTHORITY_KIND, ForeignActivityCut, ForeignCohortReceipt,
+    ForeignCohortStatus, ForeignCohortVectorStatus, ForeignMemoryReceipt, ForeignOwnerScope,
+    ForeignReceiptFrame, RECEIPT_MARKER,
 };
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -75,6 +75,8 @@ impl ForeignMemoryHistory {
     pub(super) fn open(
         container: &Container,
         memories: &MemoryStore,
+        dreams: &DreamEvidenceStore,
+        archive_cuts: Option<&BTreeMap<u64, (u64, u64)>>,
     ) -> Result<Self, OwnerSessionError> {
         // A normal owner cannot contain the new authority family. Avoid a
         // history scan unless the file is foreign-enabled or a foreign birth
@@ -92,6 +94,21 @@ impl ForeignMemoryHistory {
             enabled: container.version() == reliquary_container::FOREIGN_2_3,
             ..Self::default()
         };
+        // Detached replay callers may lack the REL prefix supplied by RelSession.
+        // Only migrated RELs need this fallback; no native owner extra scan.
+        let fallback = if history.enabled
+            && container.identity().file_kind == FileKind::Reliquary
+            && archive_cuts.is_none()
+        {
+            Some(
+                super::observations::open_archive(container, false)?
+                    .1
+                    .grouped_publications,
+            )
+        } else {
+            None
+        };
+        let archive_cuts = archive_cuts.or(fallback.as_ref());
         let select = if foreign_ids.is_empty() {
             receipt_frame
         } else {
@@ -116,6 +133,27 @@ impl ForeignMemoryHistory {
                     return Err(invalid("invalid foreign cohort frame"));
                 }
                 let cohort = ForeignCohortReceipt::decode_frame(body).map_err(invalid)?;
+                let offset = frame.object().offset;
+                let actual_cut = if container.identity().file_kind == FileKind::Reliquary {
+                    let &(archive_version, rel_turn) = archive_cuts
+                        .and_then(|cuts| cuts.get(&offset))
+                        .ok_or_else(|| invalid("foreign cohort lacks verified Archive prefix"))?;
+                    ForeignActivityCut::Rel {
+                        archive_version,
+                        rel_turn,
+                    }
+                } else {
+                    let &settled_ordinal = dreams
+                        .foreign_activity_cuts
+                        .get(&offset)
+                        .ok_or_else(|| invalid("foreign cohort lacks verified PHY prefix"))?;
+                    ForeignActivityCut::Phy { settled_ordinal }
+                };
+                if cohort.activity_cut() != Some(actual_cut) {
+                    return Err(invalid(
+                        "foreign cohort activity cut differs from physical prefix",
+                    ));
+                }
                 history.check_cohort_membership_conflicts(&cohort)?;
                 for id in cohort.member_ids() {
                     if let Some(existing) = history.receipts.get(&id) {
@@ -220,7 +258,8 @@ impl ForeignMemoryHistory {
         &mut self,
         container: &mut Container,
         principal: &str,
-        cohort: ForeignCohortReceipt,
+        mut cohort: ForeignCohortReceipt,
+        activity_cut: ForeignActivityCut,
     ) -> Result<bool, OwnerSessionError> {
         if !self.enabled
             || cohort.owner() != container.owner_id()
@@ -244,6 +283,7 @@ impl ForeignMemoryHistory {
         if self.cohorts.contains_key(&cohort.id()) {
             return Ok(false);
         }
+        cohort.bind_activity_cut(activity_cut).map_err(invalid)?;
         container.append(&cohort.encode_frame().map_err(invalid)?)?;
         container.sync()?;
         self.cohorts.insert(cohort.id(), cohort);
@@ -263,6 +303,7 @@ impl ForeignMemoryHistory {
             .count();
         Some(ForeignCohortStatus {
             id,
+            activity_cut: cohort.activity_cut()?,
             members,
             admitted_births,
             receipt_pending_birth,
@@ -549,11 +590,16 @@ impl RelWriter {
         if before.is_none() || before != self.session.writer_lease_proof {
             return Err(OwnerSessionError::ManagementStale);
         }
-        let result =
-            self.session
-                .common
-                .foreign_memory
-                .begin(&mut self.container, principal, cohort);
+        let activity_cut = ForeignActivityCut::Rel {
+            archive_version: self.session.archive.archive_version(),
+            rel_turn: self.session.archive.rel_turn_count(),
+        };
+        let result = self.session.common.foreign_memory.begin(
+            &mut self.container,
+            principal,
+            cohort,
+            activity_cut,
+        );
         if result.is_ok() {
             self.session.writer_lease_proof = self.container.writer_lease_proof();
         } else if before != self.container.writer_lease_proof()
@@ -621,10 +667,13 @@ impl PhyWriter {
         if self.poisoned || before.is_none() || before != self.writer_lease_proof {
             return Err(OwnerSessionError::ManagementStale);
         }
-        let result = self
-            .common
-            .foreign_memory
-            .begin(&mut self.container, principal, cohort);
+        let activity_cut = ForeignActivityCut::Phy {
+            settled_ordinal: self.common.dreams.settlement_count(),
+        };
+        let result =
+            self.common
+                .foreign_memory
+                .begin(&mut self.container, principal, cohort, activity_cut);
         if result.is_ok() {
             self.writer_lease_proof = self.container.writer_lease_proof();
         } else if before != self.container.writer_lease_proof()
@@ -896,6 +945,122 @@ mod tests {
     }
 
     #[test]
+    fn foreign_rel_cohort_cut_is_physical_zero_and_retry_does_not_reanchor() {
+        use sha2::{Digest, Sha256};
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let original = dir.path().join("original.rel");
+        let migrated = dir.path().join("foreign.rel");
+        let source = RelWriter::create_current_path(&original, OWNER).unwrap();
+        drop(
+            source
+                .container
+                .upgrade_foreign_copy(&migrated, None)
+                .unwrap(),
+        );
+        drop(source);
+        let receipt = fixture(ForeignOwnerScope::Project, "operator");
+        let cohort =
+            ForeignCohortReceipt::prepare(OWNER, "operator", [5; 32], [6; 32], &[receipt.clone()])
+                .unwrap();
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        let first = cohort.id();
+        assert!(
+            writer
+                .begin_foreign_cohort("operator", cohort.clone())
+                .unwrap()
+        );
+        let zero = ForeignActivityCut::Rel {
+            archive_version: writer.session.archive.archive_version(),
+            rel_turn: 0,
+        };
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(first)
+                .unwrap()
+                .activity_cut,
+            zero
+        );
+        let content = "A real native local turn".to_string();
+        writer
+            .import_accepted_archive_turn(
+                writer.session.archive.archive_version() + 1,
+                reliquary_archive::Node {
+                    id: "real-turn".into(),
+                    conversation_id: "real-conversation".into(),
+                    parent_id: None,
+                    role: "user".into(),
+                    principal_id: Some("operator".into()),
+                    timestamp_ns: 10,
+                    content_id: reliquary_archive::ContentId(
+                        Sha256::digest(content.as_bytes()).into(),
+                    ),
+                },
+                content,
+            )
+            .unwrap();
+        let later =
+            ForeignCohortReceipt::prepare(OWNER, "operator", [7; 32], [8; 32], &[receipt.clone()])
+                .unwrap();
+        let later_id = later.id();
+        assert!(writer.begin_foreign_cohort("operator", later).unwrap());
+        let nonzero = ForeignActivityCut::Rel {
+            archive_version: writer.session.archive.archive_version(),
+            rel_turn: writer.session.archive.rel_turn_count(),
+        };
+        assert!(matches!(
+            nonzero,
+            ForeignActivityCut::Rel { rel_turn: 1, .. }
+        ));
+        assert!(!writer.begin_foreign_cohort("operator", cohort).unwrap());
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(first)
+                .unwrap()
+                .activity_cut,
+            zero
+        );
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(later_id)
+                .unwrap()
+                .activity_cut,
+            nonzero
+        );
+        let mut forged =
+            ForeignCohortReceipt::prepare(OWNER, "operator", [9; 32], [10; 32], &[receipt])
+                .unwrap();
+        forged.bind_activity_cut(zero).unwrap();
+        writer
+            .container
+            .append(&forged.encode_frame().unwrap())
+            .unwrap();
+        writer.container.sync().unwrap();
+        writer.checkpoint = None;
+        drop(writer);
+        let error = match RelWriter::open_path_current(&migrated) {
+            Ok(_) => panic!("forged cohort cut accepted"),
+            Err(e) => e,
+        };
+        assert!(
+            error.to_string().contains("foreign cohort activity cut"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn foreign_phy_requires_private_scope_and_retains_distinct_authority() {
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
         std::fs::create_dir_all(&parent).unwrap();
@@ -930,11 +1095,24 @@ mod tests {
             .publish_foreign_memory("operator", cohort_id, receipt.clone(), CONTENT)
             .unwrap();
         assert!(created);
+        assert_eq!(
+            writer
+                .common
+                .foreign_memory
+                .status(cohort_id)
+                .unwrap()
+                .activity_cut,
+            ForeignActivityCut::Phy { settled_ordinal: 0 }
+        );
         assert_eq!(birth.record.scope, "user");
         assert_eq!(birth.record.authority_kind, FOREIGN_AUTHORITY_KIND);
         drop(writer);
         let writer = PhyWriter::open_path_current(&migrated).unwrap();
         let read = writer.management_read().unwrap();
+        assert_eq!(
+            read.foreign_cohort_status(cohort_id).unwrap().activity_cut,
+            ForeignActivityCut::Phy { settled_ordinal: 0 }
+        );
         assert_eq!(
             read.foreign_memory_receipt(receipt.memory_id()),
             Some(&receipt)
