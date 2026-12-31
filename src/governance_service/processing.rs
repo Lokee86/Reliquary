@@ -376,28 +376,46 @@ impl GovernedService {
             let Ok(reader) = self.instance_with_principal(&principal, grants) else {
                 continue;
             };
-            let Ok(Some(accepted)) =
-                self.accepted_import(&reader, owner, None, &profile, &principal)
+            let Ok(scope) = copied_scope(&profile, "processing".into()) else {
+                continue;
+            };
+            let namespace = scope.namespace(&principal);
+            let Ok(ids) = reader
+                .inner
+                .accepted_copied_import_ids(owner.into(), &namespace)
             else {
                 continue;
             };
-            let catalog = self.catalog.clone();
-            let writes = Arc::clone(&self.writes);
-            let destination = accepted
-                .destination
-                .map(|owner| PhyOwnerId::from_bytes(owner.as_bytes()));
-            let fence: ProcessingPublicationFence = Arc::new(move |publish| {
-                let _writes = writes.lock().map_err(|_| GatewayError::RegistryPoisoned)?;
-                catalog
-                    .with_registered_processing(
-                        &recovery,
-                        RelOwnerId::from_bytes(owner.as_bytes()),
-                        destination,
-                        publish,
-                    )
-                    .map_err(|_| GatewayError::CredentialRevoked)
-            });
-            let _ = self.launch_import(owner, &principal, accepted, fence, true, false);
+            for id in ids {
+                let Ok(Some(accepted)) =
+                    self.accepted_import(&reader, owner, Some(&id), &profile, &principal)
+                else {
+                    continue;
+                };
+                let catalog = self.catalog.clone();
+                let writes = Arc::clone(&self.writes);
+                let recovery = recovery.clone();
+                let destination = accepted
+                    .destination
+                    .map(|owner| PhyOwnerId::from_bytes(owner.as_bytes()));
+                let fence: ProcessingPublicationFence = Arc::new(move |publish| {
+                    let _writes = writes.lock().map_err(|_| GatewayError::RegistryPoisoned)?;
+                    catalog
+                        .with_registered_processing(
+                            &recovery,
+                            RelOwnerId::from_bytes(owner.as_bytes()),
+                            destination,
+                            publish,
+                        )
+                        .map_err(|_| GatewayError::CredentialRevoked)
+                });
+                if let Ok(result) =
+                    self.launch_import(owner, &principal, accepted, fence, true, false)
+                    && result["state"] == "running"
+                {
+                    break;
+                }
+            }
         }
     }
 
@@ -410,9 +428,6 @@ impl GovernedService {
         recover_retry: bool,
         explicit_resume: bool,
     ) -> Result<Value, ProductError> {
-        if accepted.complete {
-            return Ok(serde_json::json!({"import_id": accepted.id, "state": "ready"}));
-        }
         let runtime = self.runtime.as_ref().ok_or_else(|| {
             ProductError::new(
                 ProductErrorKind::Unavailable,
@@ -429,13 +444,12 @@ impl GovernedService {
                 "owner processing is already active",
             ));
         }
-        self.permit_import_dispatch(owner, &accepted, &fence, recover_retry)?;
         let mut grants = vec![OwnerGrant::OperateRel(owner)];
         if let Some(phy) = accepted.destination {
             grants.push(OwnerGrant::OperatePhylactery(phy));
         }
         let mut instance = self.instance_with_principal(principal, grants)?;
-        Arc::make_mut(&mut instance.inner).bind_processing_publication(fence);
+        Arc::make_mut(&mut instance.inner).bind_processing_publication(fence.clone());
         let lifecycle = ImportLifecycle::new(self.directory.join("import-lifecycle-profile"))?;
         let request = ImportLifecycleRequest {
             owner,
@@ -445,6 +459,10 @@ impl GovernedService {
             resume_paused: explicit_resume,
         };
         let prior = lifecycle.status(&instance, &request)?;
+        if accepted.complete && prior.is_none() {
+            // Do not manufacture a lifecycle for historical native completions.
+            return Ok(serde_json::json!({"import_id": accepted.id, "state": "ready"}));
+        }
         let background = prior
             .as_ref()
             .is_some_and(|status| status.disposition == ImportLifecycleDisposition::Complete);
@@ -483,6 +501,7 @@ impl GovernedService {
                 );
             }
         }
+        self.permit_import_dispatch(owner, &accepted, &fence, recover_retry)?;
         jobs.remove(&owner);
         // Admission was already checked under the original source publication
         // fence. Startup uses the same exact accepted import and source controls.
