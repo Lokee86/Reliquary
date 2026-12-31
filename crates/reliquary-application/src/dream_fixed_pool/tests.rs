@@ -516,6 +516,8 @@ fn routed_import_counts_accumulate_across_capture_pages_and_reopen() {
         (read_counts(&phy).settled, read_counts(&phy).remaining),
         (0, 2)
     );
+    let mut ledger =
+        NativeDreamLedger::new(&phy.management_read().unwrap(), &sources, &BTreeSet::new());
     for (i, source) in sources.iter().enumerate() {
         // One-source pages exercise the same durable resume boundary as
         // larger native captures without a huge synthetic inference workload.
@@ -544,6 +546,13 @@ fn routed_import_counts_accumulate_across_capture_pages_and_reopen() {
                 _ => panic!("unexpected legacy pass during page {i}, iteration {attempt}"),
             }
         }
+        let read = phy.management_read().unwrap();
+        ledger.refresh(&read, &[*source], &BTreeSet::new());
+        assert_eq!(
+            ledger.counts(&read, owner_id, "multi-page-import", true),
+            read_counts(&phy)
+        );
+        drop(read);
         let counts = read_counts(&phy);
         assert_eq!(
             (counts.settled, counts.remaining),

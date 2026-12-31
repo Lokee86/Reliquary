@@ -258,6 +258,16 @@ impl LiveOwner {
     }
 
     fn observe(&self, owner: OwnerId, rel: bool, only: Option<Uuid>) -> LiveStatusSnapshot {
+        self.observe_retained(owner, rel, only, false)
+    }
+
+    fn observe_retained(
+        &self,
+        owner: OwnerId,
+        rel: bool,
+        only: Option<Uuid>,
+        retained: bool,
+    ) -> LiveStatusSnapshot {
         // Binding checks can inspect scheduler state. They run after releasing the projection lock.
         let (entries, mut truncated) = {
             let rows = lock(&self.0);
@@ -293,7 +303,7 @@ impl LiveOwner {
         let mut items = Vec::new();
         for entry in entries.into_iter().filter(|entry| (entry.binding)()) {
             workflows.insert(entry.item.workflow);
-            if entry.observed {
+            if entry.observed || (retained && only.is_some() && entry.item.stage.is_some()) {
                 if items.len() == MAX_ITEMS {
                     truncated = true;
                 } else {
@@ -389,6 +399,7 @@ impl LiveWork {
         instance: &Instance,
         owner: OwnerId,
         rel: bool,
+        retained: bool,
     ) -> Result<LiveStatusSnapshot, GatewayError> {
         let mounted = instance.live_owner(owner, rel)?;
         let (tracked, id) = self
@@ -398,7 +409,7 @@ impl LiveWork {
         if !tracked.ptr_eq(&Arc::downgrade(&mounted)) {
             return Err(GatewayError::StaleRelContext);
         }
-        let snapshot = mounted.observe(owner, rel, Some(*id));
+        let snapshot = mounted.observe_retained(owner, rel, Some(*id), retained);
         if !tracked.ptr_eq(&Arc::downgrade(&instance.live_owner(owner, rel)?)) {
             return Err(GatewayError::StaleRelContext);
         }
@@ -412,6 +423,17 @@ impl LiveWork {
         {
             f(entry);
         }
+    }
+
+    /// Preserve the last destination cut for this job alone, without
+    /// publishing a stale active item in the owner-wide registry.
+    pub(crate) fn hide_destination(&self, complete: bool) {
+        self.update(|entry| {
+            if complete && entry.item.stage.is_some() {
+                entry.transition(LiveState::Complete, entry.item.stage);
+            }
+            entry.observed = false;
+        });
     }
 
     pub(crate) fn unobserved(&self) {

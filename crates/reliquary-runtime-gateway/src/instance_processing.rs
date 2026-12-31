@@ -142,7 +142,9 @@ impl ProcessingJob {
     }
 
     pub fn live_status(&self) -> Result<LiveStatusSnapshot, GatewayError> {
-        self.live.rel.snapshot(&self.instance, self.owner, true)
+        self.live
+            .rel
+            .snapshot(&self.instance, self.owner, true, self.is_finished())
     }
 
     pub fn live_destination_status(&self) -> Result<Option<LiveStatusSnapshot>, GatewayError> {
@@ -150,7 +152,9 @@ impl ProcessingJob {
             .map(|destination| {
                 self.instance
                     .authorize_routed_owners(self.owner, destination)?;
-                self.live.phy.snapshot(&self.instance, destination, false)
+                self.live
+                    .phy
+                    .snapshot(&self.instance, destination, false, self.is_finished())
             })
             .transpose()
     }
@@ -330,7 +334,10 @@ impl ProcessingLive {
             self.rel.begin(LiveStage::Check, self.reference, None);
             let mut result = run();
             let provider_diagnostic = self.provider_diagnostic();
-            self.phy.unobserved();
+            self.phy
+                .hide_destination(result.as_ref().is_ok_and(|report| {
+                    matches!(report.state, ProcessingState::Ready | ProcessingState::Idle)
+                }));
             match &mut result {
                 Ok(report) => match report.state {
                     ProcessingState::Ready => self.rel.complete(),

@@ -939,6 +939,12 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         .collect();
     assert_eq!(events.first().unwrap()["event"], "start");
     assert_eq!(events.last().unwrap()["event"], "terminal");
+    assert!(
+        events.last().unwrap()["destination_status"]["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "terminal job lost its routed owner cut"
+    );
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
