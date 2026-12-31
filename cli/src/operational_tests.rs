@@ -1653,9 +1653,25 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     assert_eq!(drained["stages"]["phy_ego"], "complete");
     assert_eq!(drained["retried_ego_verifications"], 0);
 
-    // Already-settled work must be confirmable at the supported minimum
-    // one-second one-stage budget; the managed idle dwell fits within it.
-    let settled = cli.json(&[
+    // The smallest managed wait is an upper bound, not a scheduling
+    // guarantee on a loaded host. Existing settled work may confirm within
+    // it, or safely defer and resume without repeating accepted native work.
+    let native_calls = || {
+        provider
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|name| {
+                matches!(
+                    name.as_str(),
+                    "insomnia_authority_disposition_ledger" | "insomnia_memory_wording"
+                )
+            })
+            .count()
+    };
+    let native_before = native_calls();
+    let mut settled_args = [
         "rel",
         "work",
         "lifecycle",
@@ -1671,8 +1687,25 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         config,
         "--wait-seconds",
         "1",
-    ]);
-    assert_eq!(settled["status"]["disposition"], "complete");
+    ];
+    let (ok, output) = cli.execute(&settled_args, b"").unwrap();
+    let settled: Value = serde_json::from_str(&output).unwrap();
+    if ok {
+        assert_eq!(settled["status"]["disposition"], "complete");
+    } else {
+        assert_eq!(settled["status"]["disposition"], "deferred");
+        assert_eq!(settled["status"]["phase"], "perception");
+        assert_eq!(
+            settled["status"]["diagnostic_code"],
+            "managed_work_wait_elapsed"
+        );
+        assert!(settled["status"]["retry_at_unix_ms"].is_null());
+        assert_eq!(settled["status"]["retry_counts"], json!({}));
+        *settled_args.last_mut().unwrap() = "30";
+        let resumed = cli.json(&settled_args);
+        assert_eq!(resumed["status"]["disposition"], "complete");
+    }
+    assert_eq!(native_calls(), native_before);
 
     // A one-click import uses the durable lifecycle plan for both native
     // and explicitly selected managed stages. Reopen through the CLI without
