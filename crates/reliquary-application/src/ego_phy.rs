@@ -394,7 +394,7 @@ fn owner_citation(citation: SourceCitation) -> Result<EgoCitation, PhySummaryErr
     })
 }
 
-/// Reuse an exact verified replacement or hold after restart, before the
+/// Reuse an exact verified replacement after restart, before the
 /// mounted publisher revalidates the captured evidence and commits it.
 pub fn prepare_pending_phy_publication(
     capture: &PhySummaryCapture,
@@ -435,13 +435,23 @@ pub fn prepare_pending_phy_publication(
         .stage(run, key)
         .map_err(|_| PhySummaryError::Pending)?
     {
-        return serde_json::from_value(stored).map_err(|_| PhySummaryError::Pending);
+        if !stored.is_null() {
+            return serde_json::from_value(stored).map_err(|_| PhySummaryError::Pending);
+        }
+        if !pending
+            .retry_held_phy_stage(run, key)
+            .map_err(|_| PhySummaryError::Pending)?
+        {
+            return Err(PhySummaryError::Pending);
+        }
     }
     let publication = prepare_phy_publication(capture, endpoint, counter, max_input_bytes)?;
-    let receipt = serde_json::to_value(&publication).map_err(|_| PhySummaryError::Pending)?;
-    pending
-        .accept_stage(run, key, &receipt)
-        .map_err(|_| PhySummaryError::Pending)?;
+    if let Some(verified) = &publication {
+        let receipt = serde_json::to_value(verified).map_err(|_| PhySummaryError::Pending)?;
+        pending
+            .accept_stage(run, key, &receipt)
+            .map_err(|_| PhySummaryError::Pending)?;
+    }
     Ok(publication)
 }
 

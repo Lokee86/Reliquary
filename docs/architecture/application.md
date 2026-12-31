@@ -84,6 +84,8 @@ The key invariants are: no semantic output is treated as truth without validatio
 
 Audit discovery and draft preparation retain a content-free provider failure through Application. Observation draft failures identify synthesis, receptor generation, embedding or verification from the relevant stage. Gateway uses these facts when the existing scheduler defers a page. Memory Context investigations enforce bounded iteration, per-step lookup, and serialized prompt-size limits; agentic traversal bounds concurrent anchor evaluation with a fixed worker pool; rewrite closure expansion runs in linear BFS/worklist order; and fixed-pool Dream slot guards recover cleanly from poisoned mutexes. [Observation draft workflow](../../crates/reliquary-application/src/observation_drafts.rs)
 
+A held PHY Ego synthesis or verification stage is represented by a null receipt. Reopening a sealed same-owner source cut retries that exact pending stage rather than replaying a permanent idle result. Accepted batches and non-null receipts remain bound to the original cut.
+
 ## Code map and protecting tests
 
 - Workflow composition and validation: [`crates/reliquary-application/src/lib.rs`](../../crates/reliquary-application/src/lib.rs).
