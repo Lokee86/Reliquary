@@ -51,6 +51,10 @@ impl Provider {
     }
 
     fn with_fault(fault: ProcessingFault) -> Self {
+        Self::with_limit(fault, 64)
+    }
+
+    fn with_limit(fault: ProcessingFault, max_calls: usize) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -65,7 +69,7 @@ impl Provider {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         assert!(
-                            count.fetch_add(1, Ordering::Relaxed) < 64,
+                            count.fetch_add(1, Ordering::Relaxed) < max_calls,
                             "provider call limit"
                         );
                         serve(stream, &recorded, fault);
@@ -317,6 +321,14 @@ fn provider_reply(request: &Value, fault: ProcessingFault) -> Value {
         "memory_web_audit_v3" => json!({
             "ego":{"candidates":[],"lookups":[]},
             "perception":{"candidates":[],"lookups":[]}
+        }),
+        // Repeated import exercises Dream across old and new Memory pairs.
+        // This fixture isolates managed orchestration, not semantic linking.
+        "dream_pair_classification" => json!({
+            "relation":"none","direction":"none","evidence":[]
+        }),
+        "dream_pair_verification" => json!({
+            "relation_supported":"yes","direction_supported":"yes","evidence_supported":"yes"
         }),
         "insomnia_authority_disposition_ledger" => json!({
             "turns":{"accepted":[clause("fact","project",PROJECT),clause("preference","communication",PRIVATE)]},
@@ -1344,7 +1356,9 @@ fn config_commands_default_to_binary_config_and_reject_invalid_mutations() {
 
 #[test]
 fn managed_cli_reuses_native_workers_and_durable_owner_status() {
-    let provider = Provider::start();
+    // This regression exercises multiple complete imports plus both managed
+    // owner stages and rollback checks. Keep an explicit finite fixture cap.
+    let provider = Provider::with_limit(ProcessingFault::None, 128);
     let cli = Cli::new(provider.addr.port());
     let rel = "managed.rel";
     let phy = "managed.phy";
