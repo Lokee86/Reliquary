@@ -44,6 +44,8 @@ The configured General route supports one named local tool in a bounded structur
 
 Switchboard projects completion, decision and embedding errors into `RuntimeEndpointFailure`. The projection carries typed configuration, transport, provider status, backpressure and response validation facts. Backpressure retains a typed retry delay when supplied. [Safe failure projection](../../crates/reliquary-switchboard/src/configured.rs)
 
+The bounded Codex event-stream reader limits total SSE wire bytes independently of ordinary JSON response bodies. SSE streams may include reasoning deltas, event metadata or repeated snapshots before the terminal JSON result. The existing 64 MiB wire limit applies to bounded SSE, while non-stream JSON retains its 1 MiB limit and response validation remains unchanged.
+
 ## Code map and tests
 
 - Configuration and route policy: [`crates/reliquary-switchboard/src/lib.rs`](../../crates/reliquary-switchboard/src/lib.rs), [`model_config.rs`](../../crates/reliquary-switchboard/src/model_config.rs), [`configured.rs`](../../crates/reliquary-switchboard/src/configured.rs), and [`routes.rs`](../../crates/reliquary-switchboard/src/protected_config/routes.rs).
