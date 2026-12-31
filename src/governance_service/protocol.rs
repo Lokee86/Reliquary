@@ -206,8 +206,23 @@ impl GovernedDaemon {
         let mut listener = GovernanceIpcListener::bind(&endpoint).map_err(ipc_error)?;
         let (pending, receiver) = mpsc::sync_channel::<GovernanceIpcConnection>(MAX_WORKERS);
         let queue = Mutex::new(receiver);
+        let stop_recovery = std::sync::atomic::AtomicBool::new(false);
         thread::scope(|workers| {
-            workers.spawn(|| self.service.resume_registered_imports());
+            let recovery = &stop_recovery;
+            workers.spawn(move || {
+                while !recovery.load(std::sync::atomic::Ordering::Acquire) {
+                    self.service.resume_registered_imports();
+                    // A resident host owns the supervisor. Durable retry
+                    // deadlines/holds are checked by launch_import; this is
+                    // a bounded poll, never a model retry loop.
+                    for _ in 0..20 {
+                        if recovery.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        thread::sleep(std::time::Duration::from_millis(250));
+                    }
+                }
+            });
             for _ in 0..MAX_WORKERS {
                 let receiver = &queue;
                 workers.spawn(move || {
@@ -238,6 +253,7 @@ impl GovernedDaemon {
                     Err(error) => break Err(ipc_error(error)),
                 }
             };
+            stop_recovery.store(true, std::sync::atomic::Ordering::Release);
             drop(pending);
             result
         })

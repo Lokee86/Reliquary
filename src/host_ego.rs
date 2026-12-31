@@ -134,6 +134,7 @@ impl Instance {
             runtime,
             count_tokens,
             false,
+            None,
         )
     }
 
@@ -154,6 +155,29 @@ impl Instance {
             runtime,
             count_tokens,
             true,
+            None,
+        )
+    }
+
+    pub(crate) fn start_ego_selected_import_worker(
+        &self,
+        phy: OwnerId,
+        rel: OwnerId,
+        import_id: Option<&str>,
+        include_rel: bool,
+        include_phy: bool,
+        protected_profile_dir: &Path,
+        runtime: &ConfiguredRuntime,
+        count_tokens: impl Fn(&str) -> u64 + Send + Sync + 'static,
+    ) -> Result<EgoWorkerHandle, ProductError> {
+        self.start_ego_worker_inner(
+            phy,
+            &[rel],
+            protected_profile_dir,
+            runtime,
+            count_tokens,
+            true,
+            Some((import_id, include_rel, include_phy)),
         )
     }
 
@@ -165,15 +189,17 @@ impl Instance {
         runtime: &ConfiguredRuntime,
         count_tokens: impl Fn(&str) -> u64 + Send + Sync + 'static,
         refresh_phy_below_cadence: bool,
+        foreground_selection: Option<(Option<&str>, bool, bool)>,
     ) -> Result<EgoWorkerHandle, ProductError> {
         self.require(OwnerGrant::OperatePhylactery(phy))?;
         for &owner in source_rels {
             self.require_rel_read(owner)?;
         }
         let runtime = runtime.scoped(phy);
-        if source_rels
-            .iter()
-            .any(|owner| !runtime.scoped(*owner).permits("ego"))
+        if foreground_selection.is_none_or(|(_, rel, _)| rel)
+            && source_rels
+                .iter()
+                .any(|owner| !runtime.scoped(*owner).permits("ego"))
         {
             return Err(ProductError::new(
                 ProductErrorKind::Unavailable,
@@ -187,21 +213,42 @@ impl Instance {
             )
         })?;
         let binding = runtime.processing_route_identity();
-        Ok(self.gateway.inner.start_ego_worker_with_phy_refresh(
-            self.inner.clone(),
-            phy.into(),
-            source_rels.iter().copied().map(Into::into).collect(),
-            protected_profile_dir,
-            runtime::EgoRoutes {
-                general,
-                embedding: runtime.embedding_endpoint(),
-                identity: binding.perception,
-                embedding_profile: binding.perception_embedding,
-                count_tokens: Arc::new(count_tokens),
-            },
-            Some(&self.gateway.perception),
-            refresh_phy_below_cadence,
-        )?)
+        let routes = runtime::EgoRoutes {
+            general,
+            embedding: runtime.embedding_endpoint(),
+            identity: binding.perception,
+            embedding_profile: binding.perception_embedding,
+            count_tokens: Arc::new(count_tokens),
+        };
+        if let Some((import_id, include_rel, include_phy)) = foreground_selection {
+            let [rel] = source_rels else {
+                return Err(ProductError::new(
+                    ProductErrorKind::InvalidInput,
+                    "foreground Ego requires exactly one REL",
+                ));
+            };
+            Ok(self.gateway.inner.start_ego_worker_for_import_selection(
+                self.inner.clone(),
+                phy.into(),
+                (*rel).into(),
+                import_id,
+                include_rel,
+                include_phy,
+                protected_profile_dir,
+                routes,
+                Some(&self.gateway.perception),
+            )?)
+        } else {
+            Ok(self.gateway.inner.start_ego_worker_with_phy_refresh(
+                self.inner.clone(),
+                phy.into(),
+                source_rels.iter().copied().map(Into::into).collect(),
+                protected_profile_dir,
+                routes,
+                Some(&self.gateway.perception),
+                refresh_phy_below_cadence,
+            )?)
+        }
     }
 
     pub fn ego_pins(&self, scope: EgoScope) -> Result<Vec<EgoPin>, ProductError> {

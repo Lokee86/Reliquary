@@ -216,6 +216,44 @@ impl Gateway {
         Ok(())
     }
 
+    /// Dedicated lifecycle only: authorize exactly one native foreground
+    /// import before enabling Perception routes. Scope is cleared on cleanup.
+    pub(crate) fn set_foreground_import_perception_runtime(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+        phy: OwnerId,
+        foreground_import: Option<&str>,
+        rel_enabled: bool,
+        runtime: Option<&crate::ConfiguredRuntime>,
+    ) -> Result<(), ProductError> {
+        self.require_dedicated_import_gateway(instance, owner, phy)?;
+        if let Some(runtime) = runtime {
+            if let Some(import_id) = foreground_import
+                && !instance
+                    .inner
+                    .native_import_managed_ready(owner.into(), import_id)?
+            {
+                return Err(ProductError::new(
+                    ProductErrorKind::Stale,
+                    "native foreground is not ready",
+                ));
+            }
+            self.perception.set_foreground_import(
+                foreground_import.map(|id| (owner.into(), id.to_owned())),
+                rel_enabled,
+            )?;
+            if let Err(error) = self.set_perception_only_runtime(Some(runtime)) {
+                self.perception.set_foreground_import(None, true)?;
+                return Err(error);
+            }
+        } else {
+            self.set_perception_only_runtime(None)?;
+            self.perception.set_foreground_import(None, true)?;
+        }
+        Ok(())
+    }
+
     fn bind_perception_routes(
         &self,
         runtime: Option<&crate::ConfiguredRuntime>,
@@ -626,7 +664,8 @@ pub use admission::{
 mod instance;
 pub use instance::{ConversationQueue, Instance};
 pub use runtime::{
-    ManagedAuditReceipt, ManagedAuditStatus, PerceptionProgressStatus, PhyPerceptionWorker,
+    ManagedAuditReceipt, ManagedAuditStatus, ManagedEgoReceipt, PerceptionProgressStatus,
+    PhyPerceptionWorker,
 };
 
 impl Instance {
@@ -725,6 +764,28 @@ impl Instance {
         Ok(self.inner.managed_audit_status(rel.into(), phy.into())?)
     }
 
+    /// Exact immutable foreground cohort record and original exception IDs.
+    /// Require the same granted destination binding as the lifecycle itself.
+    pub fn native_import_foreground_receipt(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+        destination: Option<OwnerId>,
+    ) -> Result<Option<reliquary_owner_session::ImportForegroundNativeReceipt>, ProductError> {
+        self.require_rel_read(owner)?;
+        if let Some(phy) = destination {
+            self.require_phy_read(phy)?;
+        }
+        self.inner.native_import_lifecycle_binding(
+            owner.into(),
+            import_id,
+            destination.map(Into::into),
+        )?;
+        Ok(self
+            .inner
+            .native_import_foreground_receipt(owner.into(), import_id)?)
+    }
+
     /// Capture the exact historical durable Perception completion on a granted pair.
     pub fn capture_managed_audit_receipt(
         &self,
@@ -736,6 +797,43 @@ impl Instance {
         Ok(self
             .inner
             .capture_managed_audit_receipt(rel.into(), phy.into())?)
+    }
+
+    pub(crate) fn capture_selected_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        selected: [bool; 2],
+    ) -> Result<Option<ManagedAuditReceipt>, ProductError> {
+        self.require_rel_read(rel)?;
+        self.require_phy_read(phy)?;
+        Ok(self
+            .inner
+            .capture_selected_managed_audit_receipt(rel.into(), phy.into(), selected)?)
+    }
+    pub(crate) fn capture_selected_managed_ego_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        selected: [bool; 2],
+    ) -> Result<Option<ManagedEgoReceipt>, ProductError> {
+        self.require_rel_read(rel)?;
+        self.require_phy_read(phy)?;
+        Ok(self
+            .inner
+            .capture_selected_managed_ego_receipt(rel.into(), phy.into(), selected)?)
+    }
+    pub(crate) fn verify_managed_ego_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        receipt: &ManagedEgoReceipt,
+    ) -> Result<bool, ProductError> {
+        self.require_rel_read(rel)?;
+        self.require_phy_read(phy)?;
+        Ok(self
+            .inner
+            .verify_managed_ego_receipt(rel.into(), phy.into(), receipt)?)
     }
 
     /// Confirm that both original durable audit publications remain in owner history.

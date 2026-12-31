@@ -111,6 +111,11 @@ impl EgoWorker {
             .read()
             .map_err(|_| "Ego owner topology unavailable")?;
         self.instance.with_reliquary(owner, |rel| {
+            if let Some((bound_owner, import_id)) = &self.foreground_import
+                && (*bound_owner != owner || !rel.native_import_managed_ready(import_id))
+            {
+                return Err(OwnerSessionError::ManagementStale.into());
+            }
             let source = rel.perception_source_cut();
             if source.history_generation != run.source.history_generation
                 || source.memory < run.memory_version
@@ -271,13 +276,29 @@ impl EgoWorker {
         }
         self.still_authorized(self.phy)?;
         status.running(LiveStage::Publication);
-        let committed = self.instance.with_ego_phy_writer(self.phy, |phy| {
+        let commit = |phy: &mut PhyWriter| {
             if !self.running.load(Ordering::Acquire) {
                 return Err(OwnerSessionError::ManagementStale);
             }
             revalidate_phy_summary(phy, &work).map_err(|_| OwnerSessionError::ManagementStale)?;
             phy.publish_ego_phy_summary(publication)
-        });
+        };
+        let committed = if let Some((owner, import_id)) = &self.foreground_import {
+            let _topology = self
+                .instance
+                .rel_topology
+                .read()
+                .map_err(|_| "Ego owner topology unavailable")?;
+            self.instance.with_reliquary(*owner, |rel| {
+                if !rel.native_import_managed_ready(import_id) {
+                    return Err(OwnerSessionError::ManagementStale.into());
+                }
+                self.instance
+                    .with_ego_phy_writer_under_topology(self.phy, commit)
+            })?
+        } else {
+            self.instance.with_ego_phy_writer(self.phy, commit)
+        };
         if let Err(error) = committed {
             if matches!(
                 error,

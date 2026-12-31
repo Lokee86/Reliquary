@@ -52,7 +52,8 @@ pub use governance_service::{
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
     HostAdmissionControl, HostCredentialBinding, Instance, ManagedAuditReceipt, ManagedAuditStatus,
-    OwnerGrant, PerceptionProgressStatus, PhyPerceptionWorker, TrustedHostAdmission,
+    ManagedEgoReceipt, OwnerGrant, PerceptionProgressStatus, PhyPerceptionWorker,
+    TrustedHostAdmission,
 };
 pub use host::{context::*, ego::*, external_source::*, project_source::*};
 pub use maintenance::*;
@@ -79,8 +80,9 @@ pub use retrieval::*;
 pub use standalone::{StandaloneOperation, StandalonePinAdjustment, StandaloneScope};
 
 pub use import_lifecycle::{
-    ImportLifecycle, ImportLifecycleDisposition, ImportLifecyclePhase, ImportLifecyclePlan,
-    ImportLifecycleRequest, ImportLifecycleStatus,
+    BackgroundTailStatus, ForegroundImportReceipt, ForegroundStageReceipt, ImportLifecycle,
+    ImportLifecycleDisposition, ImportLifecyclePhase, ImportLifecyclePlan, ImportLifecycleRequest,
+    ImportLifecycleStatus, ManagedOwnerDisposition, ManagedOwnerOutcome,
 };
 pub use reliquary_application::{
     ConversationInspection, MAX_MANAGEMENT_PAGE_BYTES, MAX_MANAGEMENT_PAGE_ITEMS, ManagedBranch,
@@ -112,3 +114,5 @@ pub use reliquary_runtime_gateway::{
 };
 
 pub use reliquary_runtime_gateway::diagnostics::{DiagnosticCode, DiagnosticDetail};
+
+pub use reliquary_owner_session::{ImportForegroundException, ImportForegroundNativeReceipt};

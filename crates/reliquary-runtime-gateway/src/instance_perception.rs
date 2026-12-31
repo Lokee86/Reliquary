@@ -100,59 +100,225 @@ impl AuditPublicationRef {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ManagedAuditReceipt {
-    rel: AuditPublicationRef,
-    phy: AuditPublicationRef,
+    rel: Option<AuditPublicationRef>,
+    phy: Option<AuditPublicationRef>,
+}
+impl ManagedAuditReceipt {
+    pub fn selection(&self) -> [bool; 2] {
+        [self.rel.is_some(), self.phy.is_some()]
+    }
+    pub fn merge(self, newer: Self) -> Self {
+        Self {
+            rel: self.rel.or(newer.rel),
+            phy: self.phy.or(newer.phy),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EgoPublicationRef {
+    id: [u8; 32],
+    cut: reliquary_owner_session::EgoSourceCut,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedEgoReceipt {
+    rel: Option<EgoPublicationRef>,
+    phy: Option<EgoPublicationRef>,
+}
+impl ManagedEgoReceipt {
+    pub fn selection(&self) -> [bool; 2] {
+        [self.rel.is_some(), self.phy.is_some()]
+    }
+    pub fn merge(self, newer: Self) -> Self {
+        Self {
+            rel: self.rel.or(newer.rel),
+            phy: self.phy.or(newer.phy),
+        }
+    }
+}
+impl EgoPublicationRef {
+    fn current(
+        completion: Option<&reliquary_owner_session::EgoCompletion>,
+        cut: &reliquary_owner_session::PerceptionSourceCut,
+    ) -> Option<Self> {
+        let completion = completion?;
+        (completion.cut.owner_id == cut.owner_id
+            && completion.cut.history_generation == cut.history_generation
+            && completion.cut.memory_version == cut.memory
+            && completion.cut.audit_frontier == cut.settlements)
+            .then_some(Self {
+                id: completion.id,
+                cut: completion.cut,
+            })
+    }
+    fn historical_matches(
+        &self,
+        completion: Option<&reliquary_owner_session::EgoCompletion>,
+        current: &reliquary_owner_session::PerceptionSourceCut,
+    ) -> bool {
+        self.cut.owner_id == current.owner_id
+            && self.cut.history_generation == current.history_generation
+            && completion.is_some_and(|value| value.id == self.id && value.cut == self.cut)
+    }
 }
 
 impl Instance {
-    /// Capture a settled pair's specific durable audit transactions. No
-    /// private audit payload or current-only semantic clock is retained.
+    /// Capture both completed owner checkpoints, preserving the original API.
     pub fn capture_managed_audit_receipt(
         &self,
         rel: OwnerId,
         phy: OwnerId,
     ) -> Result<Option<ManagedAuditReceipt>, GatewayError> {
+        self.capture_selected_managed_audit_receipt(rel, phy, [true, true])
+    }
+    /// Capture only selected successful owner checkpoints. Omitted owners
+    /// do not become implicitly current or complete.
+    pub fn capture_selected_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        selected: [bool; 2],
+    ) -> Result<Option<ManagedAuditReceipt>, GatewayError> {
         use reliquary_owner_session::PerceptionAuditProgress;
-        let rel_proof = self.with_reliquary(rel, |session| {
-            let progress = session
-                .observation_progress()
-                .map(|row| PerceptionAuditProgress::decode(&row.bytes))
-                .transpose()?;
-            Ok::<_, OwnerSessionError>(
-                progress
-                    .filter(|p| p.bootstrap_complete() && !p.has_active_work())
-                    .and_then(|_| {
-                        AuditPublicationRef::capture(
-                            &session.perception_source_cut(),
-                            session.latest_audit_publication(),
-                        )
-                    }),
-            )
-        })??;
-        let Some(rel_proof) = rel_proof else {
-            return Ok(None);
-        };
-        self.with_ego_phy(phy, |read| {
-            macro_rules! capture {
-                ($session:expr) => {{
-                    let session = $session;
-                    let (progress, _) = phy::progress_status(
-                        session.observation_progress(),
-                        session.phy_observation_cut(),
-                        None,
-                    )?;
-                    let proof = (progress.bootstrap_complete && !progress.active_work)
-                        .then(|| {
+        let rel_proof = if selected[0] {
+            self.with_reliquary(rel, |session| {
+                let progress = session
+                    .observation_progress()
+                    .map(|row| PerceptionAuditProgress::decode(&row.bytes))
+                    .transpose()?;
+                Ok::<_, OwnerSessionError>(
+                    progress
+                        .filter(|p| p.bootstrap_complete() && !p.has_active_work())
+                        .and_then(|_| {
                             AuditPublicationRef::capture(
                                 &session.perception_source_cut(),
                                 session.latest_audit_publication(),
                             )
+                        }),
+                )
+            })??
+        } else {
+            None
+        };
+        if selected[0] && rel_proof.is_none() {
+            return Ok(None);
+        }
+        let phy_proof = if selected[1] {
+            self.with_ego_phy(phy, |read| {
+                macro_rules! capture {
+                    ($session:expr) => {{
+                        let session = $session;
+                        let (progress, _) = phy::progress_status(
+                            session.observation_progress(),
+                            session.phy_observation_cut(),
+                            None,
+                        )?;
+                        Ok::<_, OwnerSessionError>(
+                            (progress.bootstrap_complete && !progress.active_work)
+                                .then(|| {
+                                    AuditPublicationRef::capture(
+                                        &session.perception_source_cut(),
+                                        session.latest_audit_publication(),
+                                    )
+                                })
+                                .flatten(),
+                        )
+                    }};
+                }
+                match read {
+                    PhyRead::Session(s) => capture!(s),
+                    PhyRead::Writer(s) => capture!(s),
+                }
+            })??
+        } else {
+            None
+        };
+        if selected[1] && phy_proof.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(ManagedAuditReceipt {
+            rel: rel_proof,
+            phy: phy_proof,
+        }))
+    }
+    pub fn verify_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        receipt: &ManagedAuditReceipt,
+    ) -> Result<bool, GatewayError> {
+        if let Some(proof) = &receipt.rel
+            && !self.with_reliquary(rel, |session| {
+                proof.matches(
+                    &session.perception_source_cut(),
+                    session.historical_audit_publication(proof.publication_version),
+                )
+            })?
+        {
+            return Ok(false);
+        }
+        if let Some(proof) = &receipt.phy {
+            return self
+                .with_ego_phy(phy, |read| {
+                    macro_rules! verify {
+                        ($session:expr) => {{
+                            let session = $session;
+                            Ok::<_, OwnerSessionError>(proof.matches(
+                                &session.perception_source_cut(),
+                                session.historical_audit_publication(proof.publication_version),
+                            ))
+                        }};
+                    }
+                    match read {
+                        PhyRead::Session(s) => verify!(s),
+                        PhyRead::Writer(s) => verify!(s),
+                    }
+                })?
+                .map_err(Into::into);
+        }
+        Ok(true)
+    }
+    /// Capture selected exact-current accepted Ego completion references, not
+    /// opaque revision counters that could be reused after a restored branch.
+    pub fn capture_selected_managed_ego_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        selected: [bool; 2],
+    ) -> Result<Option<ManagedEgoReceipt>, GatewayError> {
+        let rel_cut = self.with_reliquary(rel, RelSession::perception_source_cut)?;
+        self.with_ego_phy(phy, |read| {
+            macro_rules! capture {
+                ($session:expr) => {{
+                    let session = $session;
+                    let rel_proof = selected[0]
+                        .then(|| {
+                            EgoPublicationRef::current(
+                                session
+                                    .ego_rel_summary(rel.0)
+                                    .and_then(|s| s.completion.as_ref()),
+                                &rel_cut,
+                            )
                         })
                         .flatten();
-                    Ok::<_, OwnerSessionError>(proof.map(|phy| ManagedAuditReceipt {
-                        rel: rel_proof,
-                        phy,
-                    }))
+                    let phy_proof = selected[1]
+                        .then(|| {
+                            EgoPublicationRef::current(
+                                session.ego_phy_summary().map(|s| &s.completion),
+                                &session.perception_source_cut(),
+                            )
+                        })
+                        .flatten();
+                    Ok::<_, OwnerSessionError>(
+                        ((!selected[0] || rel_proof.is_some())
+                            && (!selected[1] || phy_proof.is_some()))
+                        .then_some(ManagedEgoReceipt {
+                            rel: rel_proof,
+                            phy: phy_proof,
+                        }),
+                    )
                 }};
             }
             match read {
@@ -162,32 +328,27 @@ impl Instance {
         })?
         .map_err(Into::into)
     }
-
-    /// Validate the original completed audit on both owners against replayed
-    /// historical transactions. Later valid work may advance either owner.
-    pub fn verify_managed_audit_receipt(
+    pub fn verify_managed_ego_receipt(
         &self,
         rel: OwnerId,
         phy: OwnerId,
-        receipt: &ManagedAuditReceipt,
+        receipt: &ManagedEgoReceipt,
     ) -> Result<bool, GatewayError> {
-        let rel_valid = self.with_reliquary(rel, |session| {
-            receipt.rel.matches(
-                &session.perception_source_cut(),
-                session.historical_audit_publication(receipt.rel.publication_version),
-            )
-        })?;
-        if !rel_valid {
-            return Ok(false);
-        }
+        let rel_cut = self.with_reliquary(rel, RelSession::perception_source_cut)?;
         self.with_ego_phy(phy, |read| {
             macro_rules! verify {
                 ($session:expr) => {{
                     let session = $session;
-                    Ok::<_, OwnerSessionError>(receipt.phy.matches(
-                        &session.perception_source_cut(),
-                        session.historical_audit_publication(receipt.phy.publication_version),
-                    ))
+                    Ok::<_, OwnerSessionError>(
+                        receipt.rel.as_ref().is_none_or(|proof| {
+                            proof.historical_matches(session.ego_completion(proof.id), &rel_cut)
+                        }) && receipt.phy.as_ref().is_none_or(|proof| {
+                            proof.historical_matches(
+                                session.ego_completion(proof.id),
+                                &session.perception_source_cut(),
+                            )
+                        }),
+                    )
                 }};
             }
             match read {
@@ -296,6 +457,8 @@ struct Control {
     leases: Arc<Mutex<BTreeSet<(OwnerId, u8)>>>,
     ego_audit_registry: Arc<crate::ego_audit_handoff::EgoAuditRegistry>,
     routes: RwLock<Option<Arc<PerceptionRoutes>>>,
+    foreground_import: RwLock<Option<(OwnerId, String)>>,
+    import_rel_enabled: AtomicBool,
     owner_guard: RwLock<Option<OwnerGuard>>,
     admissions: Mutex<Vec<Admission>>,
     active_phy: Mutex<Weak<phy::Admission>>,
@@ -316,6 +479,8 @@ impl Gateway {
                 leases: self.owner_worker_leases.clone(),
                 ego_audit_registry: self.ego_audit_registry.clone(),
                 routes: RwLock::new(None),
+                foreground_import: RwLock::new(None),
+                import_rel_enabled: AtomicBool::new(true),
                 owner_guard: RwLock::new(None),
                 admissions: Mutex::new(Vec::new()),
                 active_phy: Mutex::new(Weak::new()),
@@ -386,6 +551,32 @@ impl PerceptionLifecycle {
 
     pub(crate) fn availability(&self) -> PerceptionAvailability {
         PerceptionAvailability(Arc::downgrade(&self.control))
+    }
+
+    /// Install or clear a dedicated import-only REL publication scope while
+    /// routes are disabled. Never expose the scope to other owner workers.
+    pub fn set_foreground_import(
+        &self,
+        scope: Option<(OwnerId, String)>,
+        rel_enabled: bool,
+    ) -> Result<(), GatewayError> {
+        let routes = self
+            .control
+            .routes
+            .read()
+            .map_err(|_| GatewayError::RegistryPoisoned)?;
+        if routes.is_some() {
+            return Err(OwnerSessionError::ManagementConflict.into());
+        }
+        *self
+            .control
+            .foreground_import
+            .write()
+            .map_err(|_| GatewayError::RegistryPoisoned)? = scope;
+        self.control
+            .import_rel_enabled
+            .store(rel_enabled, Ordering::Release);
+        Ok(())
     }
 
     pub fn set_routes(&self, routes: Option<PerceptionRoutes>) -> Result<(), GatewayError> {
@@ -569,9 +760,17 @@ fn run(control: &Arc<Control>) {
                 let Some(_lease) = WorkLease::try_acquire(&control.leases, key) else {
                     continue;
                 };
+                let foreground = match control.foreground_import.read() {
+                    Ok(scope) => scope.clone(),
+                    Err(_) => continue,
+                };
+                if foreground.as_ref().is_some_and(|(owner, _)| *owner != id) {
+                    continue;
+                }
                 let status = state.status.clone();
                 let audit = state.audit.clone();
                 let owner = OwnerWork {
+                    foreground_import: foreground.map(|(_, id)| id),
                     instance: &instance,
                     control,
                     id,
@@ -735,9 +934,11 @@ fn collect_admissions(control: &Control) -> BTreeMap<OwnerId, Vec<Weak<Instance>
 
 impl Control {
     fn allows_owner(&self, owner: OwnerId) -> bool {
-        self.owner_guard
-            .read()
-            .is_ok_and(|guard| guard.as_ref().is_none_or(|guard| guard(owner)))
+        self.import_rel_enabled.load(Ordering::Acquire)
+            && self
+                .owner_guard
+                .read()
+                .is_ok_and(|guard| guard.as_ref().is_none_or(|guard| guard(owner)))
     }
 }
 
@@ -843,6 +1044,7 @@ fn scoped_routes(routes: &Arc<PerceptionRoutes>, owner: OwnerId) -> Arc<Percepti
 }
 
 struct OwnerWork<'a> {
+    foreground_import: Option<String>,
     bound: &'a Arc<PerceptionRoutes>,
     instance: &'a Instance,
     control: &'a Arc<Control>,
@@ -891,6 +1093,23 @@ impl OwnerWork<'_> {
             {
                 return Err(OwnerSessionError::ManagementStale.into());
             }
+            let scope = self
+                .control
+                .foreground_import
+                .read()
+                .map_err(|_| GatewayError::RegistryPoisoned)?;
+            match (scope.as_ref(), self.foreground_import.as_deref()) {
+                (None, None) => (),
+                (Some((owner, import_id)), Some(bound))
+                    if *owner == self.id
+                        && import_id == bound
+                        && writer.read_session().native_import_managed_ready(bound) =>
+                {
+                    ()
+                }
+                _ => return Err(OwnerSessionError::ManagementStale.into()),
+            }
+            writer.ensure_observation_write_ready(self.foreground_import.as_deref())?;
             action(writer)
         })?
     }

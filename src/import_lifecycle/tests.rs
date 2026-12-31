@@ -266,8 +266,20 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
             |_, _, _| {},
         )
         .unwrap();
-    assert_eq!(status.disposition, ImportLifecycleDisposition::Held);
-    assert_eq!(status.phase, ImportLifecyclePhase::Native);
+    assert_eq!(status.disposition, ImportLifecycleDisposition::Complete);
+    assert_eq!(status.phase, ImportLifecyclePhase::Complete);
+    let foreground = status
+        .foreground
+        .as_ref()
+        .expect("immutable foreground receipt");
+    assert!(foreground.completed_with_outstanding);
+    let insomnia = foreground
+        .stages
+        .iter()
+        .find(|stage| stage.stage == "insomnia")
+        .unwrap();
+    assert_eq!((insomnia.completed, insomnia.held), (2, 1));
+    assert!(!status.background.as_ref().unwrap().native_import_complete);
     let progress = instance
         .processing_status(owner, Some(&request.import_id))
         .unwrap();
@@ -278,8 +290,34 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
     assert_eq!(calls.lock().unwrap()["first"], 1);
     assert_eq!(calls.lock().unwrap()["second"], calls_before_resume + 1);
     assert_eq!(
-        lifecycle.status(&instance, &request).unwrap().unwrap(),
-        status
+        lifecycle
+            .status(&instance, &request)
+            .unwrap()
+            .unwrap()
+            .foreground,
+        status.foreground
+    );
+    request.resume_paused = false;
+    let before_background = calls.lock().unwrap().clone();
+    let tail = lifecycle
+        .run_background(
+            &gateway,
+            &instance,
+            &runtime(),
+            &request,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(
+        tail.foreground, status.foreground,
+        "background must not rewrite foreground receipt"
+    );
+    assert_eq!(tail.background.as_ref().unwrap().held_episodes, 1);
+    assert_eq!(
+        *calls.lock().unwrap(),
+        before_background,
+        "held native tail must not resend without explicit recovery"
     );
 }
 
@@ -629,4 +667,22 @@ fn detached_unrelated_mount_does_not_block_managed_lifecycle() {
     gateway
         .require_dedicated_import_gateway(&instance, rel, phy)
         .unwrap();
+}
+
+#[test]
+fn managed_stage_receipt_distinguishes_completed_held_and_dependency_deferred_owners() {
+    let perception = [
+        ManagedOwnerOutcome::complete(),
+        ManagedOwnerOutcome::held("fixture_hold"),
+    ];
+    let ego = [
+        ManagedOwnerOutcome::complete(),
+        ManagedOwnerOutcome::dependency_deferred(),
+    ];
+    let p = managed_stage_receipt("perception", &perception);
+    let e = managed_stage_receipt("ego", &ego);
+    assert_eq!((p.completed, p.held, p.deferred), (1, 1, 0));
+    assert_eq!((e.completed, e.held, e.deferred), (1, 0, 1));
+    assert_ne!(perception[1].disposition, ManagedOwnerDisposition::Complete);
+    assert_ne!(ego[1].disposition, ManagedOwnerDisposition::Complete);
 }

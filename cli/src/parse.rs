@@ -69,6 +69,7 @@ pub(super) fn validate_options(
                 | "--ego"
                 | "--resume-paused"
                 | "--lifecycle-status"
+                | "--background"
                 | "--read-only"
                 | "--passphrase"
                 | "--unlock"
