@@ -278,17 +278,20 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
         .iter()
         .find(|stage| stage.stage == "insomnia")
         .unwrap();
-    assert_eq!((insomnia.completed, insomnia.held), (2, 1));
+    assert_eq!(
+        (insomnia.completed, insomnia.deferred, insomnia.held),
+        (1, 1, 1)
+    );
     assert!(!status.background.as_ref().unwrap().native_import_complete);
     let progress = instance
         .processing_status(owner, Some(&request.import_id))
         .unwrap();
     assert_eq!(
         (progress.complete, progress.held, progress.pending),
-        (2, 1, 0)
+        (1, 1, 0)
     );
     assert_eq!(calls.lock().unwrap()["first"], 1);
-    assert_eq!(calls.lock().unwrap()["second"], calls_before_resume + 1);
+    assert_eq!(calls.lock().unwrap()["second"], calls_before_resume);
     assert_eq!(
         lifecycle
             .status(&instance, &request)
@@ -345,6 +348,13 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
     );
     request.resume_paused = false;
     let before_background = calls.lock().unwrap().clone();
+    if let Some(delay) = instance
+        .processing_status(owner, Some(&request.import_id))
+        .unwrap()
+        .next_retry_ms
+    {
+        std::thread::sleep(Duration::from_millis(delay.saturating_add(100)));
+    }
     let tail = lifecycle
         .run_background(
             &gateway,
@@ -360,10 +370,24 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
         "background must not rewrite foreground receipt"
     );
     assert_eq!(tail.background.as_ref().unwrap().held_episodes, 1);
+    let after_background = calls.lock().unwrap().clone();
+    assert_eq!(after_background["first"], before_background["first"]);
+    assert_eq!(after_background["second"], before_background["second"] + 1);
+    assert!(!after_background.contains_key("held"));
     assert_eq!(
-        *calls.lock().unwrap(),
-        before_background,
-        "held native tail must not resend without explicit recovery"
+        instance
+            .processing_status(owner, Some(&request.import_id))
+            .unwrap()
+            .complete,
+        2
+    );
+    assert_eq!(
+        lifecycle
+            .status(&instance, &next_request)
+            .unwrap()
+            .unwrap()
+            .foreground,
+        next_status.foreground
     );
 }
 
@@ -1133,7 +1157,7 @@ fn accepted_a_and_b_publish_managed_ego_before_late_a_and_preserve_historical_re
         Arc::new(reliquary_switchboard::GeneralDecisionEndpoint::new(
             endpoint,
         )),
-        "managed fixture",
+        "managed-fixture",
     )
     .unwrap();
     let lifecycle = ImportLifecycle::new(temp.path())
