@@ -558,13 +558,27 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
                 .native_import_archive_close_cut(&a.import_id),
             Some(1)
         );
+        // Windows owner fences permit byte comparisons only after the
+        // exclusive writer closes. Validate actual copied source admission.
+        drop(writer);
         let before = fs::read(&path).unwrap();
+        writer = RelWriter::open_path_current(&path).unwrap();
+        let error = writer
+            .start_native_import(
+                &"12".repeat(32),
+                "synthetic-copy",
+                reliquary_archive::HERMES_COPIED_SOURCE_FORMAT,
+                1,
+            )
+            .unwrap_err();
         assert!(
-            writer
-                .start_native_import(&"12".repeat(32), "synthetic-copy", "unsupported-copy", 1)
-                .is_err()
+            error
+                .to_string()
+                .contains("resume the archive-closed batches")
         );
+        drop(writer);
         assert_eq!(fs::read(&path).unwrap(), before);
+        writer = RelWriter::open_path_current(&path).unwrap();
         b = plan(&b_path).stage(&mut writer, "alice", || true).unwrap();
         assert_eq!(
             plan(&a_path)
