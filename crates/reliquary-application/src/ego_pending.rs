@@ -1,6 +1,9 @@
 //! Restart-safe handoff between the shared audit and the PHY publisher.
 
 mod rel_stage;
+pub use rel_stage::{
+    REL_VERIFICATION_ATTEMPT_LIMIT, RelVerificationCategory, RelVerificationFailure,
+};
 
 use std::{path::Path, time::Duration};
 

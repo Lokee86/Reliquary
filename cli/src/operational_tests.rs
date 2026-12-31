@@ -1274,6 +1274,28 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         result["durable"]["phy_ego_revision"],
     );
 
+    let drained = cli.json(&[
+        "rel",
+        "managed",
+        "run",
+        rel,
+        "--phy",
+        phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+        "--import-drain",
+        "--retry-held-ego",
+        "--json",
+    ]);
+    assert_eq!(drained["status"], "quiescent");
+    assert_eq!(drained["durable"]["phy_ego_current"], true);
+    assert_eq!(drained["stages"]["phy_ego"], "complete");
+    assert_eq!(drained["retried_ego_verifications"], 0);
+
     let separate_rel = "separate-managed.rel";
     let separate_phy = "separate-managed.phy";
     cli.json(&["rel", "create", separate_rel]);

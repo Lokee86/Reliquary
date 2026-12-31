@@ -60,6 +60,8 @@ pub(super) fn validate_options(
                 | "--process"
                 | "--stdin"
                 | "--live-status"
+                | "--retry-held-ego"
+                | "--import-drain"
                 | "--read-only"
                 | "--passphrase"
                 | "--unlock"
