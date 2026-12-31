@@ -431,6 +431,13 @@ impl LiveWork {
         self.update(|entry| {
             if complete && entry.item.stage.is_some() {
                 entry.transition(LiveState::Complete, entry.item.stage);
+            } else if matches!(
+                entry.item.state,
+                LiveState::Queued | LiveState::Running | LiveState::Waiting
+            ) {
+                // This exact job exited; retain the last known stage/counts
+                // without claiming there are still active workers.
+                entry.transition(LiveState::Idle, entry.item.stage);
             }
             entry.observed = false;
         });

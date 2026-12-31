@@ -334,10 +334,18 @@ impl ProcessingLive {
             self.rel.begin(LiveStage::Check, self.reference, None);
             let mut result = run();
             let provider_diagnostic = self.provider_diagnostic();
-            self.phy
-                .hide_destination(result.as_ref().is_ok_and(|report| {
-                    matches!(report.state, ProcessingState::Ready | ProcessingState::Idle)
-                }));
+            let requested_complete = result.as_ref().is_ok_and(|report| {
+                matches!(report.state, ProcessingState::Ready | ProcessingState::Idle)
+                    || (report.state == ProcessingState::Incomplete
+                        && !report.stages.is_empty()
+                        && report.insomnia.unfinished() == 0
+                        && report
+                            .stages
+                            .iter()
+                            .filter(|stage| stage.required)
+                            .all(|stage| stage.state == StageState::Complete))
+            });
+            self.phy.hide_destination(requested_complete);
             match &mut result {
                 Ok(report) => match report.state {
                     ProcessingState::Ready => self.rel.complete(),
@@ -404,7 +412,9 @@ impl ProcessingLive {
                             started.elapsed(),
                         );
                     }
-                    ProcessingState::Stopped | ProcessingState::Incomplete => self.rel.unobserved(),
+                    ProcessingState::Stopped | ProcessingState::Incomplete => {
+                        self.rel.hide_destination(requested_complete)
+                    }
                     ProcessingState::Running => {}
                 },
                 Err(error) => {

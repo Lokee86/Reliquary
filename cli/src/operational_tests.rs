@@ -945,6 +945,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
             .is_some_and(|items| !items.is_empty()),
         "terminal job lost its routed owner cut"
     );
+    for owner in ["status", "destination_status"] {
+        let items = events.last().unwrap()[owner]["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        assert!(
+            items.iter().all(|item| item["state"] == "complete"),
+            "selected Entity target is complete, even while import remains open"
+        );
+    }
+
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
