@@ -366,7 +366,10 @@ impl RelSession {
             write_poisoned: false,
             container_identity: container.identity(),
             container_path,
-            rel_2_2: container.version() == reliquary_container::REL_2_2,
+            rel_2_2: matches!(
+                container.version(),
+                reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+            ),
             history_generation,
             container_file_identity,
             writer_lease_proof,
@@ -458,7 +461,10 @@ impl RelSession {
         container: &Container,
     ) -> Result<(), OwnerSessionError> {
         self.container_path = canonical_container_path(container)?;
-        self.rel_2_2 = container.version() == reliquary_container::REL_2_2;
+        self.rel_2_2 = matches!(
+            container.version(),
+            reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+        );
         self.writer_lease_proof = container.writer_lease_proof();
         self.archive.bind_read_lease(container)?;
         self.echo.bind_read_lease(container).map_err(echo_error)?;
@@ -478,7 +484,13 @@ impl RelSession {
     }
 
     pub fn format_version(&self) -> &'static str {
-        if self.rel_2_2 { "2.2" } else { "2.1" }
+        if self.common.foreign_memory.enabled {
+            "2.3"
+        } else if self.rel_2_2 {
+            "2.2"
+        } else {
+            "2.1"
+        }
     }
 
     pub fn scope(&self) -> OwnerScope {

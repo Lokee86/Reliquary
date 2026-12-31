@@ -188,6 +188,12 @@ fn write_terminal_candidate(
     protection: Option<(ProtectedOwner, &ProtectionKey)>,
 ) -> Result<PrunedOwnerCopyReport, String> {
     let owner_id = source.owner_id();
+    if source.version() == reliquary_container::FOREIGN_2_3 {
+        return Err(
+            "terminal Memory pruning of foreign-enabled owners requires foreign provenance erasure"
+                .into(),
+        );
+    }
     if !OwnerMaintenanceStore::open(source)?.is_empty() {
         return Err("repeated destructive pruning requires a new lineage contract".into());
     }

@@ -17,7 +17,10 @@ fn hex(bytes: &[u8]) -> String {
 
 impl RelWriter {
     pub fn needs_move_upgrade(&self) -> bool {
-        self.container.version() != reliquary_container::REL_2_2
+        !matches!(
+            self.container.version(),
+            reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+        )
     }
     pub fn move_path(&self) -> &Path {
         self.container.path()

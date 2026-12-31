@@ -24,6 +24,9 @@ pub(super) fn replay(
     if checkpoint.covered_end == extent {
         return Ok(true);
     }
+    if container.version() == reliquary_container::FOREIGN_2_3 {
+        return Ok(false);
+    }
     if !session.common.maintenance.is_empty() {
         return Ok(false);
     }

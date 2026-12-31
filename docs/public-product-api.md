@@ -339,7 +339,7 @@ Use [RuntimePolicy](../src/configuration/policy.rs) with `RuntimePolicy::parse`,
 
 ## Existing Memory migration
 
-The authenticated Instance exposes migrate_mem0(rel, phy, source_bytes, mapping_bytes, apply) for a bounded, offline adoption of Mem0 get_all results. Preview requires read access to each mounted destination; apply requires ManageRel for the explicit REL and OperatePhylactery for the optional explicitly selected PHY. It returns a source-to-destination report with stable IDs and dispositions, no store handles. The mapping cannot route a user-bound record into the shared REL. It only permits project adoption by positive per-record IDs and private adoption for the exact selected source user ID. The matching source namespace and source ID identify each owner-local mutation under the admitted principal. Exact repeats do not add Memories; changed content/metadata conflicts. A write commits within its owner, not as a cross-owner transaction. See [operator migration](operator-workflow.md#migrate-existing-memories-from-another-platform) for scope and source limitations. This operation does not create Archive turns or invoke inference.
+The authenticated Instance exposes migrate_mem0(rel, phy, source_bytes, mapping_bytes, apply) for bounded read-only foreign Memory planning. Preview requires read access to each destination. Apply refuses without a durable foreign cohort implementation. Scope, deterministic label mapping, exact entity anchor planning and source identity conflicts are reported without owner writes. See [operator migration](operator-workflow.md#migrate-existing-memories-from-another-platform).
 
 
 ## Related docs

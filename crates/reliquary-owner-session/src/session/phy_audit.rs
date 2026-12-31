@@ -14,12 +14,8 @@ fn direct_user_save(owner: [u8; 16], record: &MemoryRecord) -> bool {
         && record.source_ref.as_ref().is_some_and(|source| {
             source.owner_id == super::perception_lifecycle::support::owner_hex(&owner)
                 && source.source_episode_id == [0; 32]
-                && (source.source_node_id.strip_prefix("management:")
+                && source.source_node_id.strip_prefix("management:")
                     == Some(record.mutation_id.as_str())
-                    || source.source_node_id.starts_with(&format!(
-                        "management:{}:migration:mem0:v1:",
-                        record.mutation_id
-                    )))
                 && source
                     .principal_id
                     .as_deref()
@@ -252,6 +248,7 @@ impl PhyAuditRead<'_> {
                 .allows(&self.common.memories, id, cut.memory);
         let user_saved = self.include_user_saves && direct_user_save(cut.owner_id, record);
         ((settled || user_saved)
+            && record.authority_kind != crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
             && !record.archived
             && record.superseded_by.is_none()
             && matches!(record.lifecycle_state.as_str(), "knowledge" | "canonical"))

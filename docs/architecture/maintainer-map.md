@@ -77,7 +77,7 @@ Start at [Root policy](../../src/configuration/policy.rs) for validation, [revis
 
 ## Existing Memory platform migration
 
-Change the [Application migration workflow](../../crates/reliquary-application/src/memory_migration.rs) for parsing, conservative mapping, duplicate and conflict reporting; the [Gateway entry](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs) for mounted-owner coordination; the [Root adoption API](../../src/memory_migration.rs) for grant admission and the [CLI command](../../cli/src/migration_command.rs) for operator input. Owner-session remains the publication owner. The protecting fixture is mem0_migration_preview_apply_reopen_and_private_routing in [CLI integration tests](../../cli/tests/cli.rs).
+Change the [Application migration workflow](../../crates/reliquary-application/src/memory_migration.rs) for bounded mapping/classification and entity anchor planning; [Gateway entry](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs), [Root API](../../src/memory_migration.rs) and [CLI command](../../cli/src/migration_command.rs) are the read-only entrypoints. The protecting fixture is mem0_migration_preview_classifications_and_private_routing in [CLI integration tests](../../cli/tests/cli.rs). The [foreign receipt codec](../../crates/reliquary-owner-session/src/records/foreign_memory.rs), [owner replay/admission](../../crates/reliquary-owner-session/src/session/foreign_memory.rs) and [staged format upgrade](../../crates/reliquary-container/src/upgrade.rs) have synthetic admission/reopen tests. Product apply remains blocked pending foreign processing and safe provenance erasure.
 
 
 ## Related docs

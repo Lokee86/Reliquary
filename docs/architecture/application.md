@@ -101,7 +101,7 @@ A standalone user-origin Memory uses the selected REL or PHY cut and the princip
 
 ## Memory-platform migration
 
-The [Mem0 adoption workflow](../../crates/reliquary-application/src/memory_migration.rs) validates bounded result JSON and the operator mapping before any owner write. It separates source rows by exact authorized user mapping (PHY) or explicit non-user-bound project IDs (REL), never routes unmatched private data to the REL, rejects conflicting repetitions, and compares deterministic source identity and immutable first-revision payload/provenance on retry. An explicit apply invokes the existing direct Memory writer only for a new record; preserved source metadata is tagged as external adoption, not a fictitious accepted episode. No provider or Archive import stage is invoked. The two owner commits are independent and exact source replay reconciles interrupted application.
+The [Mem0 planning workflow](../../crates/reliquary-application/src/memory_migration.rs) validates bounded source rows and conservative owner mapping, classifies known labels separately by category and type, checks unique literal entity spans against source text and scope, and reports remaining work. Product publication remains blocked pending full foreign processing and provenance erasure. Internal receipt-backed admission, a narrow missing-field classifier, and cohort-gated destination vector publication are implemented. Native Insomnia fences remain unchanged.
 
 
 ## Related docs

@@ -247,6 +247,8 @@ struct CommonState {
     #[serde(skip)]
     phy_observations: observations::PhyObservationHistory,
     user_memory_requests: BTreeMap<String, crate::records::user_memory::UserMemoryRecord>,
+    #[serde(default)]
+    foreign_memory: foreign_memory::ForeignMemoryHistory,
     memories: MemoryStore,
     perception: PerceptionStore,
     graph: GraphStore,
@@ -1044,6 +1046,13 @@ impl PhySession {
     pub(super) fn verification_history_generation(&self) -> [u8; 32] {
         self.history_generation
     }
+    pub fn format_version(&self) -> &'static str {
+        if self.common.foreign_memory.enabled {
+            "2.3"
+        } else {
+            "2.1"
+        }
+    }
     pub fn owner_id(&self) -> [u8; 16] {
         self.owner_id
     }
@@ -1084,6 +1093,7 @@ mod ego;
 mod entity_prune;
 mod external_memory;
 mod external_reference;
+mod foreign_memory;
 mod fresh_history_rewrite;
 mod freshness_use;
 #[cfg(test)]

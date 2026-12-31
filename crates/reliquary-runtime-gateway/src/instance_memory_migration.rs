@@ -12,6 +12,13 @@ impl Instance {
         mapping: &[u8],
         apply: bool,
     ) -> Result<Mem0MigrationReport, GatewayError> {
+        if apply {
+            return Err(GatewayError::Management(
+                reliquary_application::ManagementError::InvalidInput(
+                    "foreign Memory publication is not implemented; run preview",
+                ),
+            ));
+        }
         let mut plan = prepare_mem0_migration(source, mapping, phy.is_some())
             .map_err(GatewayError::Management)?;
         // Authorize and inspect every destination before any durable publication.
@@ -26,18 +33,6 @@ impl Instance {
             .map_err(GatewayError::Management)?;
         }
         self.ensure_credential_active()?;
-        if apply && !plan.has_conflicts() {
-            // One writer per owner; rerun source identities if a later owner
-            // fails. A REL commit is never rolled back by changing its PHY.
-            self.with_rel_writer(rel, |writer| plan.apply_rel(writer, self.principal()))?
-                .map_err(GatewayError::Management)?;
-            if let Some(phy) = phy {
-                self.with_entity_phy_writer(phy, |writer| {
-                    plan.apply_phy(writer, self.principal())
-                })?
-                .map_err(GatewayError::Management)?;
-            }
-        }
         Ok(plan.report())
     }
 }

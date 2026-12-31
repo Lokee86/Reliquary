@@ -270,8 +270,10 @@ impl Archive {
             match &record {
                 Record::Episode(e)
                     if e.boundary == EpisodeBoundary::MoveExtraction
-                        && (container.version() != reliquary_container::REL_2_2
-                            || e.origin != EpisodeOrigin::Live) =>
+                        && (!matches!(
+                            container.version(),
+                            reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+                        ) || e.origin != EpisodeOrigin::Live) =>
                 {
                     return Err(ArchiveError::CorruptRecord(
                         "invalid move extraction Episode",
@@ -554,8 +556,10 @@ impl Archive {
             return Err(ArchiveError::InvalidField("terminal conversation"));
         }
         if boundary == EpisodeBoundary::MoveExtraction
-            && (container.version() != reliquary_container::REL_2_2
-                || origin != EpisodeOrigin::Live)
+            && (!matches!(
+                container.version(),
+                reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+            ) || origin != EpisodeOrigin::Live)
         {
             return Err(ArchiveError::InvalidEpisodeRange);
         }

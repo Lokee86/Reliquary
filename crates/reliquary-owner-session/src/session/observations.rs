@@ -183,6 +183,9 @@ impl ObservationPrefix<'_> {
     }
 
     fn allows_memory_source(&self, record: &reliquary_memory_core::MemoryRecord) -> bool {
+        if record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND {
+            return false; // Native observations cannot launder foreign authority.
+        }
         match self.source_eligibility {
             ObservationAuthority::Rel(eligibility) => eligibility.allows(record),
             ObservationAuthority::Phy(_) => self

@@ -1,4 +1,4 @@
-//! Physical REL/PHY container framing for REL 2.1/2.2 and PHY 2.1.
+//! Physical REL/PHY container framing; 2.3 is reserved for foreign migration.
 //!
 //! This crate intentionally admits one signature/version pair. Format conversion
 //! belongs in a separate offline program, never in normal container open paths.
@@ -19,6 +19,9 @@ const SCAN_BUFFER_SIZE: usize = 64 * 1024;
 const VALIDATION_BUFFER_SIZE: usize = 8 * 1024;
 pub const FORMAT_2_1: FormatVersion = FormatVersion { major: 2, minor: 1 };
 pub const REL_2_2: FormatVersion = FormatVersion { major: 2, minor: 2 };
+/// Explicit foreign-migration upgrade for either owner kind. Ordinary creation
+/// remains at REL 2.2 / PHY 2.1; legacy readers must reject this header.
+pub const FOREIGN_2_3: FormatVersion = FormatVersion { major: 2, minor: 3 };
 mod upgrade;
 
 mod checkpoint;
@@ -1493,7 +1496,7 @@ fn decode_header(
         major: u16::from_le_bytes([bytes[8], bytes[9]]),
         minor: u16::from_le_bytes([bytes[10], bytes[11]]),
     };
-    if version != FORMAT_2_1 && !(version == REL_2_2 && bytes[16] == 1) {
+    if version != FORMAT_2_1 && version != FOREIGN_2_3 && !(version == REL_2_2 && bytes[16] == 1) {
         return Err(ContainerError::UnsupportedVersion(version));
     }
     let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap());
@@ -1641,6 +1644,47 @@ mod tests {
             Container::open_writer(phy),
             Err(ContainerError::UnsupportedVersion(REL_2_2))
         ));
+    }
+
+    #[test]
+    fn explicit_foreign_upgrade_preserves_both_owner_kinds_and_legacy_gate() {
+        let d = Dir::new();
+        for (index, identity) in [rel(), ContainerIdentity::phylactery()]
+            .into_iter()
+            .enumerate()
+        {
+            let src = d.0.join(format!("before{index}"));
+            let dst = d.0.join(format!("foreign{index}"));
+            let mut source = Container::create(&src, identity, [8; 16]).unwrap();
+            source.append(b"synthetic source").unwrap();
+            source.sync().unwrap();
+            let mut old = Vec::new();
+            source
+                .physical_bytes()
+                .unwrap()
+                .read_to_end(&mut old)
+                .unwrap();
+            let updated = source.upgrade_foreign_copy(&dst, None).unwrap();
+            assert_eq!(updated.version(), FOREIGN_2_3);
+            source.verify_foreign_upgrade(&updated).unwrap();
+            assert_eq!(
+                updated.read_frames().unwrap(),
+                source.read_frames().unwrap()
+            );
+            assert_eq!(updated.identity(), identity);
+            drop(updated);
+            drop(source);
+            assert_eq!(fs::read(&src).unwrap(), old);
+            let updated = Container::open_read_only(&dst).unwrap();
+            assert_eq!(updated.version(), FOREIGN_2_3);
+            // The immediately preceding reader only admitted 2.1 and REL 2.2.
+            // Validate the exact compatibility gate, not a silent downgrade.
+            let version = updated.version();
+            assert!(
+                !(version == FORMAT_2_1
+                    || (version == REL_2_2 && identity.file_kind == FileKind::Reliquary))
+            );
+        }
     }
 
     #[test]

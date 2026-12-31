@@ -665,6 +665,11 @@ impl MemoryStore {
             return Err(MemoryError::RevisionConflict);
         }
         let current = self.revision_record(id, None)?;
+        if newer_current.authority_kind == "foreign" && current.authority_kind != "foreign" {
+            return Err(MemoryError::InvalidField(
+                "foreign supersession cannot retire native authority",
+            ));
+        }
         if current.revision != expected_revision
             || current.archived
             || current.superseded_by.is_some()

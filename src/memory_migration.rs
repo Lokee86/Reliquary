@@ -7,10 +7,10 @@ pub use reliquary_application::memory_migration::{
 };
 
 impl Instance {
-    /// Preview or adopt a bounded Mem0 get_all export as existing Memories.
+    /// Preview a bounded Mem0 get_all export as foreign Memory candidates.
     /// User-bound records only enter the matching explicit PHY. The source
     /// namespace, user mapping and per-record project allowlist are supplied
-    /// in mapping JSON. No inference or Archive history is generated.
+    /// in mapping JSON. No inference or Archive history is generated. Apply is disabled until foreign admission is available.
     pub fn migrate_mem0(
         &self,
         rel: OwnerId,

@@ -12,19 +12,41 @@ impl Container {
         if self.version != FORMAT_2_1 {
             return Err(ContainerError::UnsupportedVersion(self.version));
         }
+        self.upgrade_copy(path, key, REL_2_2)
+    }
+
+    /// Explicit staged copy for foreign-source semantic admission, never a
+    /// normal-open or in-place upgrade. The original remains unchanged.
+    pub fn upgrade_foreign_copy(
+        &self,
+        path: &Path,
+        key: Option<&ProtectionKey>,
+    ) -> Result<Self, ContainerError> {
+        if !matches!(self.version, FORMAT_2_1 | REL_2_2) {
+            return Err(ContainerError::UnsupportedVersion(self.version));
+        }
+        self.upgrade_copy(path, key, FOREIGN_2_3)
+    }
+
+    fn upgrade_copy(
+        &self,
+        path: &Path,
+        key: Option<&ProtectionKey>,
+        version: FormatVersion,
+    ) -> Result<Self, ContainerError> {
         if self.mode != Mode::Write || self.write_blocked || self.synced_epoch != self.write_epoch {
             return Err(ContainerError::WriteRecoveryRequired);
         }
         let end = self.extent()?;
         let mut input = self.owner_stream_from(HEADER_LEN)?;
-        let header = encode_header(self.identity, self.owner_id, REL_2_2);
+        let header = encode_header(self.identity, self.owner_id, version);
         let candidate = match (self.protection.as_ref(), key) {
             (None, None) => {
-                let mut target = Self::create_version(path, self.identity, self.owner_id, REL_2_2)?;
+                let mut target = Self::create_version(path, self.identity, self.owner_id, version)?;
                 io::copy(&mut input.take(end - HEADER_LEN), &mut target.file)?;
                 target.file.sync_all()?;
                 drop(target);
-                Self::open_writer_for(path, FileKind::Reliquary, Some(self.owner_id))?
+                Self::open_writer_for(path, self.identity.file_kind, Some(self.owner_id))?
             }
             (Some(stream), Some(key)) => {
                 if !stream.matches_key(key) {
@@ -44,7 +66,7 @@ impl Container {
             _ => return Err(ContainerError::ProtectionMismatch),
         };
         self.require_extent(end)?;
-        self.verify_rel_upgrade(&candidate)?;
+        self.verify_upgrade(&candidate, version)?;
         Ok(candidate)
     }
 
@@ -52,8 +74,25 @@ impl Container {
     /// authorize replacing an owner with different frames or protection.
     pub fn verify_rel_upgrade(&self, candidate: &Self) -> Result<(), ContainerError> {
         check_kind(self.identity, Some(FileKind::Reliquary))?;
-        if self.version != FORMAT_2_1
-            || self.identity != candidate.identity
+        if self.version != FORMAT_2_1 {
+            return Err(ContainerError::UnsupportedVersion(self.version));
+        }
+        self.verify_upgrade(candidate, REL_2_2)
+    }
+
+    pub fn verify_foreign_upgrade(&self, candidate: &Self) -> Result<(), ContainerError> {
+        if !matches!(self.version, FORMAT_2_1 | REL_2_2) {
+            return Err(ContainerError::UnsupportedVersion(self.version));
+        }
+        self.verify_upgrade(candidate, FOREIGN_2_3)
+    }
+
+    fn verify_upgrade(
+        &self,
+        candidate: &Self,
+        version: FormatVersion,
+    ) -> Result<(), ContainerError> {
+        if self.identity != candidate.identity
             || self.owner_id != candidate.owner_id
             || self
                 .protection
@@ -68,10 +107,10 @@ impl Container {
         }
         let end = self.extent()?;
         let mut hash = blake3::Hasher::new();
-        hash.update(&encode_header(self.identity, self.owner_id, REL_2_2));
+        hash.update(&encode_header(self.identity, self.owner_id, version));
         let expected = self.hash_physical_bytes(HEADER_LEN, end, hash)?.finalize();
         let (checked, _) = candidate.capture_checkpoint(None)?;
-        if checked.version != REL_2_2
+        if checked.version != version
             || checked.covered_end != end
             || checked.digest != *expected.as_bytes()
             || candidate.latest_version() != self.latest_version()

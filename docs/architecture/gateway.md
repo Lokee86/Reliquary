@@ -140,7 +140,7 @@ Add owner/domain semantics to Application or the relevant semantic package, not 
 
 ## Existing Memory migration admission
 
-The [migration gateway](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs) checks all mounted owner reads before publication and routes the validated Application plan to the corresponding owner-local writer. The public Root gate requires management for the REL and private operation for the selected PHY. A known conflict blocks apply; each durable writer operation rechecks the current owner and immutable source identity. The operation performs no inference or cross-owner file rewrite.
+The [migration gateway](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs) authorizes mounted-owner reads and coordinates read-only preview. Apply refuses before any durable publication; foreign semantic cohort admission is not implemented.
 
 
 ## Related docs

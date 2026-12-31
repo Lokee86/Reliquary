@@ -432,7 +432,10 @@ impl Archive {
         phase: MovePhase,
     ) -> Result<(), ArchiveError> {
         self.bind_container(container)?;
-        if container.version() != reliquary_container::REL_2_2 {
+        if !matches!(
+            container.version(),
+            reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+        ) {
             return Err(invalid());
         }
         self.check_move(t, phase)?;
@@ -464,7 +467,10 @@ impl Archive {
         container: &Container,
         body: &[u8],
     ) -> Result<(), ArchiveError> {
-        if container.version() != reliquary_container::REL_2_2 {
+        if !matches!(
+            container.version(),
+            reliquary_container::REL_2_2 | reliquary_container::FOREIGN_2_3
+        ) {
             return Err(invalid());
         }
         let record: MovePublication = serde_json::from_slice(body).map_err(|_| invalid())?;

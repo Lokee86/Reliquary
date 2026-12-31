@@ -121,6 +121,21 @@ pub fn evaluate_snapshot(
         {
             continue;
         }
+        // A foreign statement is not native correction authority. An invalid
+        // foreign-to-native proposal is not an evaluated pair: it must not
+        // deactivate any existing native edge or retire native evidence.
+        if decision.relation == PairRelation::Supersedes {
+            let (newer, older) = match decision.direction {
+                PairDirection::AToB => (decision.a, decision.b),
+                PairDirection::BToA => (decision.b, decision.a),
+                _ => continue,
+            };
+            if facts[&newer].authority_kind == "foreign"
+                && facts[&older].authority_kind != "foreign"
+            {
+                continue;
+            }
+        }
         evaluated_pairs.insert(ordered_pair(decision.a, decision.b));
         match decision.relation {
             PairRelation::None => {}
@@ -199,7 +214,11 @@ fn duplicate_chain(
     let mut ids = vec![a, b];
     ids.sort_by_key(|id| {
         let m = facts[id];
-        (m.source_time_ns.unwrap_or(i64::MAX), m.id)
+        (
+            m.authority_kind == "foreign",
+            m.source_time_ns.unwrap_or(i64::MAX),
+            m.id,
+        )
     });
     vec![(ids[1], ids[0], RelationKind::DuplicateOf)]
 }
@@ -241,7 +260,12 @@ fn preferred_duplicate<'a>(
             "extracted" => 2,
             _ => 3,
         };
-        (state_rank, m.source_time_ns.unwrap_or(i64::MAX), m.id)
+        (
+            m.authority_kind == "foreign",
+            state_rank,
+            m.source_time_ns.unwrap_or(i64::MAX),
+            m.id,
+        )
     })
 }
 
@@ -609,3 +633,45 @@ mod tests {
 
 mod organization;
 pub use organization::{DreamOrganizationError, plan_organization};
+
+#[cfg(test)]
+mod foreign_authority_tests {
+    use super::*;
+    fn fact(id: u8, authority: &str, lifecycle: &str) -> MemoryFact {
+        MemoryFact {
+            id: MemoryId([id; 32]),
+            lifecycle_state: lifecycle.into(),
+            archived: false,
+            superseded_by: None,
+            source_time_ns: Some(i64::from(id)),
+            authority_kind: authority.into(),
+            category: "fact".into(),
+            memory_type: "project".into(),
+        }
+    }
+
+    #[test]
+    fn foreign_authority_cannot_supersede_native_or_win_native_duplicate_representation() {
+        let native = fact(1, "direct", "extracted");
+        let foreign = fact(2, "foreign", "knowledge");
+        let denied = PairDecision {
+            a: foreign.id,
+            b: native.id,
+            relation: PairRelation::Supersedes,
+            direction: PairDirection::AToB,
+        };
+        let allowed = PairDecision {
+            direction: PairDirection::BToA,
+            ..denied
+        };
+        let facts = [native.clone(), foreign.clone()];
+        let denied_plan = evaluate_snapshot(&[denied], &facts, &[]);
+        assert!(denied_plan.lifecycle_intents.is_empty());
+        assert!(denied_plan.relation_changes.is_empty());
+        assert_eq!(
+            evaluate_snapshot(&[allowed], &facts, &[]).lifecycle_intents[0].memory_id,
+            foreign.id
+        );
+        assert_eq!(duplicate_representative(&facts), Some(native.id));
+    }
+}
