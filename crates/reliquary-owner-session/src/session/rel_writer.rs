@@ -44,9 +44,13 @@ impl RelSession {
 impl RelWriter {
     pub(super) fn ensure_write_ready(&self) -> Result<(), OwnerSessionError> {
         self.session.ensure_write_certain()?;
-        if self.session.imports.open_epoch().is_some() || self.session.imports.has_parked() {
+        if self.session.imports.open_epoch().is_some() {
             Err(OwnerSessionError::Record(
-                "owner mutation is fenced by an open or archive-closed import epoch".into(),
+                "owner mutation is fenced by an open import epoch".into(),
+            ))
+        } else if self.session.imports.has_parked() {
+            Err(OwnerSessionError::Record(
+                "owner mutation is fenced by an archive-closed import epoch".into(),
             ))
         } else {
             Ok(())

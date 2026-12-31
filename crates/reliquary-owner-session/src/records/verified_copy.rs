@@ -102,8 +102,11 @@ impl VerifiedOwnerCopyPlan {
         let source = Container::open_read_only(source_path).map_err(|error| error.to_string())?;
         let epochs = ImportEpochStore::open(&source)
             .map_err(|error| format!("could not validate import fencing: {error}"))?;
-        if epochs.open_epoch().is_some() || epochs.has_parked() {
-            return Err("owner has an open or archive-closed import epoch".into());
+        if epochs.open_epoch().is_some() {
+            return Err("owner has an open import epoch".into());
+        }
+        if epochs.has_parked() {
+            return Err("owner has an archive-closed import epoch".into());
         }
         let (source_digest, source_len) = digest_file(source_path).map_err(|e| e.to_string())?;
         Ok(Self {

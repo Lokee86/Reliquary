@@ -548,7 +548,12 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
             NativeImportState::ArchiveClosed
         );
         assert_eq!(writer.read_session().rel_turn_count(), 1);
-        assert!(writer.validate_live_processing().is_err());
+        let error = writer.validate_live_processing().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("fenced by an archive-closed import epoch")
+        );
     }
     {
         let mut writer = RelWriter::open_path_current(&path).unwrap();
