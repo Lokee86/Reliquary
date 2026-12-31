@@ -416,10 +416,21 @@ fn retain_entity_failure(saved: &mut Option<GatewayError>, error: GatewayError) 
         | GatewayError::UnauthorizedPhy { .. }
         | GatewayError::InvalidCredential
         | GatewayError::NativeImportConflict
-        | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => (7, None),
+        | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => (8, None),
         GatewayError::EntityInference { failure, .. } => {
             let detail = crate::diagnostics::DiagnosticDetail::inference(*failure);
-            let rank = if detail.blocks_provider() {
+            let hard_provider_status = match failure {
+                reliquary_switchboard::RuntimeEndpointFailure::HttpStatus(status) => {
+                    matches!(status, 401 | 403 | 404 | 405)
+                }
+                reliquary_switchboard::RuntimeEndpointFailure::ProviderRejected(rejection) => {
+                    matches!(rejection.status, 401 | 403 | 404 | 405)
+                }
+                _ => false,
+            };
+            let rank = if hard_provider_status {
+                7
+            } else if detail.blocks_provider() {
                 6
             } else if !detail.is_processing_retry() {
                 5
@@ -565,4 +576,26 @@ fn mention_id(owner: OwnerId, key: MemoryEntityMentionKey) -> String {
         key.start_byte,
         key.end_byte
     )
+}
+
+#[test]
+fn actual_provider_refusal_outranks_local_request_budget_failure() {
+    use reliquary_switchboard::RuntimeEndpointFailure;
+    let err = |failure| GatewayError::EntityInference {
+        failure,
+        stage: LiveStage::EntityResolution,
+        route: crate::LiveRoute::Decision,
+        counts: None,
+    };
+    let mut saved = Some(err(RuntimeEndpointFailure::InvalidConfiguration));
+    retain_entity_failure(&mut saved, err(RuntimeEndpointFailure::HttpStatus(403)));
+    assert!(matches!(
+        saved,
+        Some(GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::HttpStatus(403),
+            ..
+        })
+    ));
+    retain_entity_failure(&mut saved, GatewayError::InvalidCredential);
+    assert!(matches!(saved, Some(GatewayError::InvalidCredential)));
 }
