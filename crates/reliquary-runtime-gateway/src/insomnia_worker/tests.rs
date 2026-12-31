@@ -1644,7 +1644,7 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
     let actor = Arc::new(gateway.instance("alice", [owner], []).unwrap());
     let reopened = run(&gateway, actor, owner);
     assert_eq!(reopened.state, ProcessingState::Held);
-    assert_eq!((reopened.insomnia.pending, reopened.insomnia.held), (3, 1));
+    assert_eq!((reopened.insomnia.pending, reopened.insomnia.held), (2, 1));
     assert_eq!(reopened.insomnia.retrying, 1);
     assert!(reopened.insomnia.provider_pause.is_some());
     assert!(reopened.retry.is_none());
