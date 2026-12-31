@@ -185,3 +185,5 @@ REL Ego verification holds use a dedicated effective dispatch digest containing 
 Entity waves share a scoped refusal admission gate. Hard provider authorization or route refusals stop unsent siblings before admission and preserve the original refusal as the primary receipt. Already-admitted work drains and publication remains ordered; a new explicit operator run starts a fresh wave, with no global policy change.
 
 REL Ego topic embeddings use the selected REL owner vector privacy policy and a dedicated profile identity for that effective Memory redaction. Archive-only redaction does not displace compatible topic vectors. Existing untransformed topic vector identity remains unchanged.
+
+Entity error reduction prioritizes actual hard HTTP provider refusal over a local configured request-budget failure, while owner authorization and conflict failures retain the highest priority.
