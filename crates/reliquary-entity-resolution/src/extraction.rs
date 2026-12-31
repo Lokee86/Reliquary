@@ -96,6 +96,7 @@ pub struct MissingMentionCoverage {
     pub reused: Vec<MemoryRoutingMention>,
     pub discovered: MemoryRoutingMetadata,
     pub overlapping_additions: usize,
+    pub overlapping: Vec<MemoryRoutingMention>,
 }
 
 pub fn extract_missing_memory_mentions(
@@ -131,7 +132,7 @@ pub fn extract_missing_memory_mentions(
     let mut discovered = output.pop().ok_or_else(|| {
         EntityExtractionError::Output("foreign missing-mention pass returned no receipt".into())
     })?;
-    let mut overlap = 0;
+    let mut overlapping = Vec::new();
     discovered.mentions.retain(|mention| {
         if known.iter().any(|prior| prior == mention) {
             return false;
@@ -141,7 +142,7 @@ pub fn extract_missing_memory_mentions(
                 && prior.start_byte < mention.end_byte
                 && mention.start_byte < prior.end_byte
         }) {
-            overlap += 1;
+            overlapping.push(mention.clone());
             return false;
         }
         true
@@ -149,7 +150,8 @@ pub fn extract_missing_memory_mentions(
     Ok(MissingMentionCoverage {
         reused: known.to_vec(),
         discovered,
-        overlapping_additions: overlap,
+        overlapping_additions: overlapping.len(),
+        overlapping,
     })
 }
 

@@ -352,6 +352,17 @@ enum Record {
     },
 }
 
+/// Read a typed mention from its physical carrier for owner-level provenance
+/// verification; this does not admit or create a resolution.
+pub fn mention_resolution_in_frame(
+    bytes: &[u8],
+) -> Result<Option<([u8; 16], MemoryEntityResolution)>, PerceptionError> {
+    Ok(match Record::decode(bytes)? {
+        Some(Record::Mention { owner, value, .. }) => Some((owner, value)),
+        _ => None,
+    })
+}
+
 impl Record {
     fn version(&self) -> u64 {
         match self {

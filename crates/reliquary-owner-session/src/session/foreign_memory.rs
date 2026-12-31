@@ -7,12 +7,17 @@ use crate::records::foreign_memory::{
 };
 use serde::{Deserialize, Serialize};
 use std::io::Read;
+#[path = "foreign_memory_entity.rs"]
+mod entity;
+use entity::ForeignEntityHistory;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct ForeignMemoryHistory {
     #[serde(default)]
     pub(super) enabled: bool,
     receipts: BTreeMap<MemoryId, ForeignMemoryReceipt>,
+    #[serde(default)]
+    entities: ForeignEntityHistory,
     #[serde(default)]
     redacted: BTreeMap<MemoryId, ForeignRedactedReceipt>,
     #[serde(default)]
@@ -40,6 +45,9 @@ fn matches_frame(prefix: &[u8]) -> bool {
         || body.starts_with(b"RELFCOH")
         || body.starts_with(b"RELFFB")
         || body.starts_with(b"RELFMRT")
+        || body.starts_with(b"RELFEIN")
+        || body.starts_with(b"RELFECO")
+        || body.starts_with(b"RELPER01")
         || body.starts_with(b"RELMTMB1")
         || body.starts_with(b"RELMCRT1")
         || body.starts_with(b"RELDRB01")
@@ -54,6 +62,8 @@ fn receipt_frame(prefix: &[u8]) -> bool {
         || body.starts_with(b"RELFCOH")
         || body.starts_with(b"RELFFB")
         || body.starts_with(b"RELFMRT")
+        || body.starts_with(b"RELFEIN")
+        || body.starts_with(b"RELFECO")
 }
 
 impl ForeignMemoryHistory {
@@ -93,6 +103,7 @@ impl ForeignMemoryHistory {
         container: &Container,
         memories: &MemoryStore,
         dreams: &DreamEvidenceStore,
+        perception: &PerceptionStore,
         archive_cuts: Option<&BTreeMap<u64, (u64, u64)>>,
         pruned_bodies: &BTreeSet<MemoryBodyId>,
     ) -> Result<Self, OwnerSessionError> {
@@ -251,6 +262,26 @@ impl ForeignMemoryHistory {
                     return Err(invalid(
                         "foreign Freshness baseline conflicts with prior receipt and birth",
                     ));
+                }
+            } else if body.starts_with(b"RELFECO") {
+                if envelope.is_some() || !history.enabled {
+                    return Err(invalid("foreign Entity coverage requires upgraded owner"));
+                }
+                history.replay_entity_coverage(body, memories)?;
+            } else if body.starts_with(b"RELFEIN") {
+                if envelope.is_some() || !history.enabled {
+                    return Err(invalid("foreign Entity intent requires upgraded owner"));
+                }
+                history.replay_entity_intent(body, memories, perception)?;
+            } else if body.starts_with(b"RELPER01") {
+                if let Some((owner, mention)) =
+                    reliquary_perception_store::mention_resolution_in_frame(body)?
+                    && foreign_ids.contains(&MemoryId(mention.key.memory_id))
+                {
+                    if owner != container.owner_id() {
+                        return Err(invalid("foreign mention owner differs"));
+                    }
+                    history.accept_entity_resolution(mention, memories, perception)?;
                 }
             } else if body.starts_with(b"RELFMRT") {
                 if envelope.is_some() || !history.enabled {
@@ -723,10 +754,13 @@ impl CommonState {
         request: &ForeignRetirementRequest,
     ) -> Result<(), OwnerSessionError> {
         if self
-            .perception
-            .mentions_for_memory(request.memory.0)
-            .next()
-            .is_some()
+            .foreign_memory
+            .has_foreign_entity_evidence(request.memory)
+            || self
+                .perception
+                .mentions_for_memory(request.memory.0)
+                .next()
+                .is_some()
             || self.graph.history().any(|relation| {
                 [relation.source, relation.target].contains(&NodeRef::Memory(request.memory.0))
             })
@@ -1425,7 +1459,7 @@ mod tests {
     #[test]
     fn foreign_linked_entity_graph_retirement_is_fail_closed() {
         use reliquary_graph::{RelationChange, RelationKind, RelationOrigin};
-        use reliquary_perception_store::{EntityDraft, EntityResolutionReason};
+        use reliquary_perception_store::EntityResolutionReason;
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
         std::fs::create_dir_all(&parent).unwrap();
         let dir = tempfile::tempdir_in(parent).unwrap();
@@ -1482,38 +1516,58 @@ mod tests {
                 .to_string()
                 .contains("foreign Entity")
         );
-        // Synthetic retained downstream evidence: low-level fixture only. The
-        // product has no foreign Entity publication yet and cannot fabricate a
-        // native direct mention. Verify future linked retirement is fenced.
+        writer
+            .commit_foreign_entity_coverage(
+                "operator",
+                crate::records::foreign_memory::ForeignEntityCoverageRequest {
+                    cohort: id,
+                    memory: receipt.memory_id(),
+                    body: receipt.body_id(),
+                    receipt_digest: receipt.digest().unwrap(),
+                    model: "synthetic-coverage".into(),
+                    route_contract_digest: None,
+                    known: Vec::new(),
+                    discovered: vec![key],
+                    overlapping_additions: 0,
+                    overlapping: Vec::new(),
+                },
+            )
+            .unwrap();
+        // Publish the actual distinct foreign Entity decision; mixed-domain
+        // retirement must still fail closed while derived evidence exists.
+        let foreign = EntityMentionCommit {
+            owner_id: OWNER,
+            memory_revision: 1,
+            body_id: receipt.body_id(),
+            key,
+            surface: "workshop".into(),
+            expected_revision: 0,
+            updated_at_ns: 2,
+            status: MemoryEntityResolutionStatus::Unresolved {
+                reason: EntityResolutionReason::NamedReferent,
+            },
+            target_revisions: Vec::new(),
+            new_entity: Some(("place".into(), "synthetic derived entity".into())),
+        };
+        let value = writer
+            .commit_foreign_entity_mention(
+                "operator",
+                crate::records::foreign_memory::ForeignEntityRequest {
+                    cohort: id,
+                    source_entity_id: None,
+                    proof: crate::records::foreign_memory::ForeignEntityDecisionProof::Evaluated {
+                        model: "synthetic".into(),
+                        route_contract_digest: None,
+                    },
+                    command: foreign,
+                },
+            )
+            .unwrap();
+        let MemoryEntityResolutionStatus::Resolved { entity_id, .. } = value.status else {
+            panic!("foreign Entity not resolved")
+        };
         let common = &mut writer.session.common;
-        let entity = common
-            .perception
-            .publish_entity(
-                &mut writer.container,
-                EntityDraft {
-                    canonical_name: "workshop".into(),
-                    aliases: Vec::new(),
-                    kind: "place".into(),
-                    summary: "synthetic derived entity".into(),
-                    mutation_id: "synthetic-derived-entity".into(),
-                    created_at_ns: 2,
-                    updated_at_ns: 2,
-                },
-            )
-            .unwrap();
-        common
-            .perception
-            .put_mention_resolution(
-                &mut writer.container,
-                key,
-                0,
-                2,
-                MemoryEntityResolutionStatus::Resolved {
-                    entity_id: entity.id,
-                    reason: EntityResolutionReason::NamedReferent,
-                },
-            )
-            .unwrap();
+        let entity = common.perception.entity(entity_id).unwrap().clone();
         let grant =
             GraphAdmission::for_changes(OWNER, [receipt.memory_id().0], [(entity.id.0, false)]);
         common

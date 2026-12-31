@@ -207,6 +207,28 @@ impl ForeignMemoryReceipt {
         Ok(())
     }
 
+    pub fn verified_entity_key(&self, source_id: &str, span: [u32; 2]) -> Result<[u8; 32], String> {
+        let mut matches = self
+            .entities
+            .iter()
+            .filter(|evidence| evidence.span == Some(span));
+        let evidence = matches.next().ok_or("foreign entity has no exact anchor")?;
+        if matches.next().is_some() || evidence.entity_id != source_id {
+            return Err("foreign entity anchor is ambiguous or source ID differs".into());
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"reliquary-foreign-source-entity-v1");
+        hash.update(
+            serde_json::to_vec(&(
+                &self.source.system,
+                &self.source.namespace,
+                &evidence.source_scope,
+                &evidence.entity_id,
+            ))
+            .map_err(|e| e.to_string())?,
+        );
+        Ok(hash.finalize().into())
+    }
     pub fn entity_evidence(&self) -> &[ForeignEntityEvidence] {
         &self.entities
     }
@@ -704,6 +726,61 @@ impl ForeignReceiptFrame {
         }
         Ok(value)
     }
+}
+
+/// The first interpretation is an evaluated owner-local decision; later
+/// exact source-ID occurrences reuse the prior accepted Entity without LLM work.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ForeignEntityDecisionProof {
+    Evaluated {
+        model: String,
+        route_contract_digest: Option<[u8; 32]>,
+    },
+    ReusedSourceId,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ForeignEntityRequest {
+    pub cohort: [u8; 32],
+    pub source_entity_id: Option<String>,
+    pub proof: ForeignEntityDecisionProof,
+    pub command: crate::EntityMentionCommit,
+}
+
+/// Exact known and newly discovered mention anchors from a bounded foreign
+/// coverage evaluation. Overlapping ambiguous additions are held, not treated
+/// as complete extraction; absent source inventory never means no mentions.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignEntityCoverageRequest {
+    pub cohort: [u8; 32],
+    pub memory: MemoryId,
+    pub body: MemoryBodyId,
+    pub receipt_digest: [u8; 32],
+    pub model: String,
+    pub route_contract_digest: Option<[u8; 32]>,
+    pub known: Vec<reliquary_perception_store::MemoryEntityMentionKey>,
+    pub discovered: Vec<reliquary_perception_store::MemoryEntityMentionKey>,
+    pub overlapping_additions: usize,
+    pub overlapping: Vec<reliquary_perception_store::MemoryEntityMentionKey>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ForeignEntityStageStatus {
+    pub cohort: [u8; 32],
+    pub unadmitted: usize,
+    pub pending_coverage: usize,
+    pub pending_resolution: usize,
+    pub held_ambiguity: usize,
+    pub complete: usize,
+}
+
+/// An accepted owner-local mapping, never inferred from equal names alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct ForeignEntityMapping {
+    pub source_key: [u8; 32],
+    pub entity_id: reliquary_perception_store::EntityId,
+    pub entity_revision: u64,
 }
 
 /// Explicit, exact request to terminally retire a foreign source Memory.

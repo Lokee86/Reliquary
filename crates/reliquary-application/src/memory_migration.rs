@@ -275,6 +275,159 @@ pub fn evaluate_foreign_missing_mentions(
     )
 }
 
+/// Evaluate and prepare a durable exact-span coverage receipt. No source
+/// inventory completeness is assumed; model-returned overlapping additions
+/// explicitly hold the stage for adjudication rather than marking it done.
+pub fn evaluate_foreign_entity_coverage(
+    endpoint: &dyn reliquary_switchboard::GeneralEndpoint,
+    cohort: [u8; 32],
+    receipt: &ForeignMemoryReceipt,
+    body: reliquary_owner_session::model::MemoryBody,
+    route_contract_digest: Option<[u8; 32]>,
+) -> Result<
+    (
+        reliquary_entity_resolution::MissingMentionCoverage,
+        reliquary_owner_session::records::foreign_memory::ForeignEntityCoverageRequest,
+    ),
+    reliquary_entity_resolution::EntityExtractionError,
+> {
+    use reliquary_entity_resolution::EntityExtractionError;
+    use reliquary_owner_session::model::{
+        MemoryEntityMentionKey, MemoryRoutingField, MemoryRoutingMention, MemoryTextField,
+    };
+    let coverage = evaluate_foreign_missing_mentions(endpoint, receipt, body)?;
+    let keys = |rows: &[MemoryRoutingMention]| -> Result<Vec<MemoryEntityMentionKey>,EntityExtractionError> {
+        let mut keys = BTreeSet::new();
+        for row in rows {
+            if row.field != MemoryRoutingField::Content { return Err(EntityExtractionError::Input("foreign Memory has no native title".into())); }
+            keys.insert(MemoryEntityMentionKey { memory_id: receipt.memory_id().0, field: MemoryTextField::Content, start_byte: row.start_byte, end_byte: row.end_byte });
+        }
+        Ok(keys.into_iter().collect())
+    };
+    let request = reliquary_owner_session::records::foreign_memory::ForeignEntityCoverageRequest {
+        cohort,
+        memory: receipt.memory_id(),
+        body: receipt.body_id(),
+        receipt_digest: receipt.digest().map_err(EntityExtractionError::Input)?,
+        model: endpoint.model().into(),
+        route_contract_digest,
+        known: keys(&coverage.reused)?,
+        discovered: keys(&coverage.discovered.mentions)?,
+        overlapping_additions: coverage.overlapping_additions,
+        overlapping: keys(&coverage.overlapping)?,
+    };
+    Ok((coverage, request))
+}
+
+/// Prepare an owner-qualified foreign Entity request. An accepted source-ID
+/// mapping or durable pending intent bypasses the evaluator entirely. Only a
+/// first unmapped/ambiguous or genuinely missing mention uses ordinary Entity
+/// resolution/admission evaluation; publication is the distinct foreign owner
+/// path, not native direct evidence. This is not called by preview.
+pub fn evaluate_foreign_entity_mention<E: reliquary_switchboard::GeneralEndpoint>(
+    owner: crate::EntityOwnerSession<'_>,
+    cohort: [u8; 32],
+    source_entity_id: Option<String>,
+    input: crate::EntityMemoryMention,
+    endpoint: E,
+    updated_at_ns: i64,
+    route_contract_digest: Option<[u8; 32]>,
+) -> Result<
+    reliquary_owner_session::records::foreign_memory::ForeignEntityRequest,
+    crate::EntityWorkflowError,
+> {
+    use reliquary_entity_resolution::TextField;
+    use reliquary_owner_session::{
+        EntityMentionCommit,
+        model::{
+            EntityResolutionReason, MemoryEntityMentionKey, MemoryEntityResolutionStatus,
+            MemoryTextField,
+        },
+        records::foreign_memory::{ForeignEntityDecisionProof, ForeignEntityRequest},
+    };
+    if input.owner_id != owner.owner_id() || input.field != TextField::Content {
+        return Err(crate::EntityWorkflowError::InvalidMention(
+            "foreign Entity requires exact owner content span",
+        ));
+    }
+    let start_byte = u32::try_from(input.start_byte).map_err(|_| {
+        crate::EntityWorkflowError::InvalidMention("foreign Entity span exceeds bounds")
+    })?;
+    let end_byte = u32::try_from(input.end_byte).map_err(|_| {
+        crate::EntityWorkflowError::InvalidMention("foreign Entity span exceeds bounds")
+    })?;
+    let key = MemoryEntityMentionKey {
+        memory_id: input.memory_id.0,
+        field: MemoryTextField::Content,
+        start_byte,
+        end_byte,
+    };
+    let mapping = {
+        let read = owner.management_read()?;
+        let source = read.foreign_memory_receipt(input.memory_id).ok_or(
+            crate::EntityWorkflowError::InvalidMention(
+                "foreign Entity requires admitted source receipt",
+            ),
+        )?;
+        if source_entity_id.is_none()
+            && source
+                .entity_evidence()
+                .iter()
+                .filter(|entity| entity.span == Some([start_byte, end_byte]))
+                .count()
+                == 1
+        {
+            return Err(crate::EntityWorkflowError::InvalidMention(
+                "known exact source link must retain its source ID",
+            ));
+        }
+        if let Some(resume) = read.foreign_entity_resume(key, cohort, source_entity_id.clone())? {
+            return Ok(resume);
+        }
+        if let Some(id) = &source_entity_id {
+            read.foreign_entity_mapping(input.memory_id, id, [start_byte, end_byte])?
+        } else {
+            None
+        }
+    };
+    if let Some(mapping) = mapping {
+        let memory = owner.current_memory(input.memory_id)?;
+        return Ok(ForeignEntityRequest {
+            cohort,
+            source_entity_id,
+            proof: ForeignEntityDecisionProof::ReusedSourceId,
+            command: EntityMentionCommit {
+                owner_id: input.owner_id,
+                memory_revision: memory.record.revision,
+                body_id: memory.record.body_id,
+                key,
+                surface: input.text,
+                expected_revision: 0,
+                updated_at_ns,
+                status: MemoryEntityResolutionStatus::Resolved {
+                    entity_id: mapping.entity_id,
+                    reason: EntityResolutionReason::ContextMatch,
+                },
+                target_revisions: vec![(mapping.entity_id, mapping.entity_revision)],
+                new_entity: None,
+            },
+        });
+    }
+    let model = endpoint.model().to_owned();
+    let command = crate::prepare_memory_mention(owner, input)?
+        .evaluate_for_processing(endpoint)?
+        .into_mention_commit(updated_at_ns)?;
+    Ok(ForeignEntityRequest {
+        cohort,
+        source_entity_id,
+        proof: ForeignEntityDecisionProof::Evaluated {
+            model,
+            route_contract_digest,
+        },
+        command,
+    })
+}
+
 /// Classify only genuinely missing fields, one narrow decision at a time.
 /// This internal worker is not invoked by read-only preview. Its caller owns
 /// the authorized per-owner endpoint and durable cohort. Never infer native
@@ -1376,6 +1529,249 @@ mod tests {
         );
         assert!(receipt.entity_evidence()[1].span.is_none()); // do not guess Bob==Robert
         assert_eq!(coverage.overlapping_additions, 0);
+    }
+
+    #[test]
+    fn foreign_entity_stage_reuses_source_id_and_resolves_only_missing_mentions() {
+        use reliquary_container::{Container, FileKind};
+        use reliquary_owner_session::{
+            PhyWriter, model::MemoryBody, records::foreign_memory::ForeignEntityDecisionProof,
+        };
+        use reliquary_switchboard::{GeneralEndpoint, GeneralEndpointError};
+        use std::{path::PathBuf, sync::Arc};
+        #[derive(Clone, Default)]
+        struct Endpoint(Arc<Mutex<Vec<String>>>);
+        impl GeneralEndpoint for Endpoint {
+            fn model(&self) -> &str {
+                "synthetic-entity-stage"
+            }
+            fn complete_json(
+                &self,
+                _: &str,
+                payload: &str,
+                schema: &str,
+                _: &Value,
+            ) -> Result<Value, GeneralEndpointError> {
+                self.0.lock().unwrap().push(schema.into());
+                let input: Value = serde_json::from_str(payload).unwrap();
+                Ok(match schema {
+                    "foreign_missing_entity_mentions" => {
+                        let text = input["memories"][0]["content"].as_str().unwrap();
+                        let mentions = if text.contains("Beacon") {
+                            vec![json!({"field":"content","text":"Beacon","occurrence":0})]
+                        } else {
+                            vec![]
+                        };
+                        json!({"memories":{"m0":{"entity_mentions":mentions}}})
+                    }
+                    "entity_resolution" => {
+                        json!({"decision":"create_new","reason":"named_referent","target_candidate_index":-1,"identity_relation":"related_distinct","mention_kind":"tool"})
+                    }
+                    "entity_admission" => {
+                        json!({"decision":"create_new","reason":"first_seen_identity","promotion_policy":"immediate","entity_kind":"tool","entity_summary":format!("{} is a migration tool.",input["mention"]["text"].as_str().unwrap())})
+                    }
+                    other => panic!("unexpected model request {other}"),
+                })
+            }
+        }
+        struct Temp(PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let parent = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&parent).unwrap();
+        let tick = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let original = Temp(parent.join(format!(
+            "foreign-entity-{}-{tick}-original.phy",
+            std::process::id()
+        )));
+        let migrated = Temp(parent.join(format!(
+            "foreign-entity-{}-{tick}-migrated.phy",
+            std::process::id()
+        )));
+        let owner = [29; 16];
+        drop(PhyWriter::create_path(&original.0, owner).unwrap());
+        let source = Container::open_writer_as(&original.0, FileKind::Phylactery).unwrap();
+        drop(source.upgrade_foreign_copy(&migrated.0, None).unwrap());
+        drop(source);
+        let content1 = "Atlas is a migration tool; Beacon is a separate tool.";
+        let content2 = "Atlas handles imports.";
+        let fixture = |id: &str, content: &str| {
+            ForeignMemoryReceipt::prepare(
+                owner,
+                "operator",
+                ForeignSourceIdentity {
+                    system: "mem0".into(),
+                    namespace: "fixture".into(),
+                    record_id: id.into(),
+                },
+                ForeignOwnerScope::User,
+                json!({"id":id,"namespace":"fixture","user_id":"fixture-user"}).to_string(),
+                content,
+                vec![ForeignEntityEvidence {
+                    entity_id: "source-atlas".into(),
+                    label: "Atlas".into(),
+                    kind: "PROPER".into(),
+                    source_scope: [Some("fixture-user".into()), None, None],
+                    span: Some([0, 5]),
+                }],
+                Vec::new(),
+                Some("fact".into()),
+                Some("product".into()),
+                None,
+                1,
+                1,
+            )
+            .unwrap()
+        };
+        let first = fixture("m1", content1);
+        let second = fixture("m2", content2);
+        let cohort = ForeignCohortReceipt::prepare(
+            owner,
+            "operator",
+            [31; 32],
+            [32; 32],
+            &[first.clone(), second.clone()],
+        )
+        .unwrap();
+        let cid = cohort.id();
+        let mut writer = PhyWriter::open_path_current(&migrated.0).unwrap();
+        writer.begin_foreign_cohort("operator", cohort).unwrap();
+        writer
+            .publish_foreign_memory("operator", cid, first.clone(), content1)
+            .unwrap();
+        writer
+            .publish_foreign_memory("operator", cid, second.clone(), content2)
+            .unwrap();
+        let endpoint = Endpoint::default();
+        for (receipt, content) in [(&first, content1), (&second, content2)] {
+            let (_, coverage) = evaluate_foreign_entity_coverage(
+                &endpoint,
+                cid,
+                receipt,
+                MemoryBody {
+                    title: String::new(),
+                    content: content.into(),
+                },
+                None,
+            )
+            .unwrap();
+            assert!(
+                writer
+                    .commit_foreign_entity_coverage("operator", coverage)
+                    .unwrap()
+            );
+        }
+        let mention =
+            |receipt: &ForeignMemoryReceipt, text: &str, start: usize| crate::EntityMemoryMention {
+                owner_id: owner,
+                memory_id: receipt.memory_id(),
+                field: reliquary_entity_resolution::TextField::Content,
+                start_byte: start,
+                end_byte: start + text.len(),
+                text: text.into(),
+            };
+        let first_request = evaluate_foreign_entity_mention(
+            crate::EntityOwnerSession::MountedPhy(&writer),
+            cid,
+            Some("source-atlas".into()),
+            mention(&first, "Atlas", 0),
+            endpoint.clone(),
+            2,
+            None,
+        )
+        .unwrap();
+        let first_result = writer
+            .commit_foreign_entity_mention("operator", first_request)
+            .unwrap();
+        let before = endpoint.0.lock().unwrap().len();
+        let second_request = evaluate_foreign_entity_mention(
+            crate::EntityOwnerSession::MountedPhy(&writer),
+            cid,
+            Some("source-atlas".into()),
+            mention(&second, "Atlas", 0),
+            endpoint.clone(),
+            2,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            second_request.proof,
+            ForeignEntityDecisionProof::ReusedSourceId
+        );
+        assert_eq!(endpoint.0.lock().unwrap().len(), before);
+        let second_result = writer
+            .commit_foreign_entity_mention("operator", second_request)
+            .unwrap();
+        let entity =
+            |value: reliquary_owner_session::model::MemoryEntityResolution| match value.status {
+                reliquary_owner_session::model::MemoryEntityResolutionStatus::Resolved {
+                    entity_id,
+                    ..
+                } => entity_id,
+                _ => panic!("foreign mention did not resolve"),
+            };
+        assert_eq!(entity(first_result), entity(second_result));
+        let missing = evaluate_foreign_entity_mention(
+            crate::EntityOwnerSession::MountedPhy(&writer),
+            cid,
+            None,
+            mention(&first, "Beacon", content1.find("Beacon").unwrap()),
+            endpoint.clone(),
+            2,
+            None,
+        )
+        .unwrap();
+        writer
+            .commit_foreign_entity_mention("operator", missing)
+            .unwrap();
+        assert_eq!(
+            endpoint
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|s| s.as_str() == "entity_resolution")
+                .count(),
+            2
+        );
+        assert_eq!(
+            writer
+                .management_read()
+                .unwrap()
+                .foreign_entity_stage_status(cid)
+                .unwrap()
+                .complete,
+            2
+        );
+        drop(writer);
+        let writer = PhyWriter::open_path_current(&migrated.0).unwrap();
+        assert_eq!(
+            writer
+                .management_read()
+                .unwrap()
+                .foreign_entity_stage_status(cid)
+                .unwrap()
+                .complete,
+            2
+        );
+        let before = endpoint.0.lock().unwrap().len();
+        let _retry = evaluate_foreign_entity_mention(
+            crate::EntityOwnerSession::MountedPhy(&writer),
+            cid,
+            Some("source-atlas".into()),
+            mention(&second, "Atlas", 0),
+            endpoint.clone(),
+            2,
+            None,
+        )
+        .unwrap();
+        assert_eq!(endpoint.0.lock().unwrap().len(), before);
     }
 
     #[test]

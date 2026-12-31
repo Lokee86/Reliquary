@@ -126,6 +126,16 @@ impl CommonState {
         self.perception
             .entity(id)
             .filter(|entity| entity.kind != PRINCIPAL_ENTITY_KIND)
+            .filter(|entity| {
+                !entity.mutation_id.starts_with("foreign-entity-mention:")
+                    || self
+                        .perception
+                        .resolved_mentions_for_entity(entity.id)
+                        .any(|mention| {
+                            self.identity_memory(MemoryId(mention.key.memory_id))
+                                .is_some_and(has_direct_source)
+                        })
+            })
     }
 
     fn identity_participants(

@@ -38,6 +38,47 @@ impl ManagementRead<'_> {
     ) -> Result<crate::records::foreign_memory::ForeignCohortVectorStatus, OwnerSessionError> {
         self.common.foreign_vector_status(id, profile)
     }
+    pub fn foreign_entity_stage_status(
+        &self,
+        cohort: [u8; 32],
+    ) -> Result<crate::records::foreign_memory::ForeignEntityStageStatus, OwnerSessionError> {
+        self.common
+            .foreign_memory
+            .foreign_entity_stage_status(cohort)
+    }
+    pub fn foreign_entity_mapping(
+        &self,
+        memory: MemoryId,
+        source_id: &str,
+        span: [u32; 2],
+    ) -> Result<Option<crate::records::foreign_memory::ForeignEntityMapping>, OwnerSessionError>
+    {
+        let receipt = self
+            .common
+            .foreign_memory
+            .receipt(memory)
+            .ok_or(OwnerSessionError::ManagementMissing)?;
+        self.common.foreign_memory.foreign_entity_mapping(
+            receipt,
+            source_id,
+            span,
+            &self.common.perception,
+        )
+    }
+    pub fn foreign_entity_resume(
+        &self,
+        key: MemoryEntityMentionKey,
+        cohort: [u8; 32],
+        source_entity_id: Option<String>,
+    ) -> Result<Option<crate::records::foreign_memory::ForeignEntityRequest>, OwnerSessionError>
+    {
+        self.common.foreign_memory.foreign_entity_resume(
+            key,
+            cohort,
+            source_entity_id,
+            &self.common.memories,
+        )
+    }
     pub fn foreign_memory_receipt(
         &self,
         id: MemoryId,

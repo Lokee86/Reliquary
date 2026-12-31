@@ -5,7 +5,7 @@ use reliquary_perception_store::{
 };
 
 /// A source-bound mention publication against one owner and revision.
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EntityMentionCommit {
     pub owner_id: [u8; 16],
     pub memory_revision: u64,
@@ -22,7 +22,38 @@ pub struct EntityMentionCommit {
 pub(super) fn commit(
     common: &mut CommonState,
     container: &mut Container,
+    request: EntityMentionCommit,
+) -> Result<MemoryEntityResolution, OwnerSessionError> {
+    commit_with_origin(common, container, request, false)
+}
+pub(super) fn commit_foreign(
+    common: &mut CommonState,
+    container: &mut Container,
+    request: EntityMentionCommit,
+) -> Result<MemoryEntityResolution, OwnerSessionError> {
+    commit_with_origin(common, container, request, true)
+}
+pub(super) fn entity_mention_mutation(key: MemoryEntityMentionKey, foreign: bool) -> String {
+    format!(
+        "{}entity-mention:{}:{}:{}:{}",
+        if foreign { "foreign-" } else { "" },
+        key.memory_id
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>(),
+        match key.field {
+            MemoryTextField::Title => "title",
+            MemoryTextField::Content => "content",
+        },
+        key.start_byte,
+        key.end_byte
+    )
+}
+fn commit_with_origin(
+    common: &mut CommonState,
+    container: &mut Container,
     mut request: EntityMentionCommit,
+    foreign: bool,
 ) -> Result<MemoryEntityResolution, OwnerSessionError> {
     if request.owner_id != container.owner_id() {
         return Err(OwnerSessionError::Record(
@@ -30,7 +61,9 @@ pub(super) fn commit(
         ));
     }
     let memory = common.memories.current(MemoryId(request.key.memory_id))?;
-    if memory.record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND {
+    if (memory.record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND)
+        != foreign
+    {
         return Err(OwnerSessionError::Record(
             "foreign Entity evidence requires its own governed publication path".into(),
         ));
@@ -67,21 +100,7 @@ pub(super) fn commit(
                 "invalid generic Entity kind or target".into(),
             ));
         }
-        let mutation_id = format!(
-            "entity-mention:{}:{}:{}:{}",
-            request
-                .key
-                .memory_id
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>(),
-            match request.key.field {
-                MemoryTextField::Title => "title",
-                MemoryTextField::Content => "content",
-            },
-            request.key.start_byte,
-            request.key.end_byte,
-        );
+        let mutation_id = entity_mention_mutation(request.key, foreign);
         let existing = common.perception.mention(request.key);
         let actual = existing.map_or(0, |value| value.revision);
         if actual != request.expected_revision {

@@ -229,11 +229,12 @@ fn write_terminal_candidate(
             .ok_or("tombstoned history has no creation")?;
         let body = first.record.body_id;
         if first.record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
-            && (source_state
-                .perception
-                .mentions_for_memory(id.0)
-                .next()
-                .is_some()
+            && (source_state.foreign_memory.has_foreign_entity_evidence(id)
+                || source_state
+                    .perception
+                    .mentions_for_memory(id.0)
+                    .next()
+                    .is_some()
                 || source_state.graph.history().any(|relation| {
                     [relation.source, relation.target].contains(&NodeRef::Memory(id.0))
                 }))

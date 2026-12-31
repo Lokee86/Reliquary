@@ -440,6 +440,7 @@ pub(super) fn open_common_replaying(
         container,
         &memories,
         &dreams,
+        &perception,
         dream_archive.map(|prefix| prefix.cuts),
         &pruned_bodies,
     )?;
