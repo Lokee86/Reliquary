@@ -72,6 +72,13 @@ pub struct ImportEpochStore {
     parked: BTreeSet<String>,
 }
 
+pub(crate) fn archive_close_supported_format(format: &str) -> bool {
+    matches!(
+        format,
+        "chatgpt-mapping-text-v1" | "chatgpt-visible-normalized-v2-48h"
+    )
+}
+
 impl ImportEpochStore {
     pub(crate) fn has_legacy_markers(&self) -> bool {
         self.starts.values().any(|start| start.format_version == 1)
@@ -259,11 +266,7 @@ impl ImportEpochStore {
             || self.processing.contains_key(id)
             || self.settlements.contains_key(id)
             || !self.starts.get(id).is_some_and(|start| {
-                start.format_version == 2
-                    && matches!(
-                        start.source_format.as_str(),
-                        "chatgpt-mapping-text-v1" | "chatgpt-visible-normalized-v2-48h"
-                    )
+                start.format_version == 2 && archive_close_supported_format(&start.source_format)
             })
             || boundary.activity_cut == 0
         {

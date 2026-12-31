@@ -558,6 +558,13 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
                 .native_import_archive_close_cut(&a.import_id),
             Some(1)
         );
+        let before = fs::read(&path).unwrap();
+        assert!(
+            writer
+                .start_native_import(&"12".repeat(32), "synthetic-copy", "unsupported-copy", 1)
+                .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
         b = plan(&b_path).stage(&mut writer, "alice", || true).unwrap();
         assert_eq!(
             plan(&a_path)
