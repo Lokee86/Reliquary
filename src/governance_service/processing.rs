@@ -480,12 +480,13 @@ impl GovernedService {
                             | ImportLifecycleDisposition::Held
                             | ImportLifecycleDisposition::Paused
                             | ImportLifecycleDisposition::Failed
-                    ) && (tail.due_episodes != 0
-                        || tail.next_retry_unix_ms.is_some_and(|at| at <= now)
-                        || instance
-                            .inner
-                            .native_import_managed_ready(owner.into(), &accepted.id)
-                            .unwrap_or(false))
+                    ) && tail.dispatch_not_before_unix_ms.is_none_or(|at| at <= now)
+                        && (tail.due_episodes != 0
+                            || tail.next_retry_unix_ms.is_some_and(|at| at <= now)
+                            || instance
+                                .inner
+                                .native_import_managed_ready(owner.into(), &accepted.id)
+                                .unwrap_or(false))
                 })
             } else {
                 !matches!(
