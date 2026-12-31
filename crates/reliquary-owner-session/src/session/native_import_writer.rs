@@ -55,6 +55,15 @@ impl RelWriter {
                 "another native import epoch is open".into(),
             ));
         }
+        // A non-closable source staged behind a parked file batch could
+        // neither process ahead of it nor release its own ingest lock.
+        if self.session.imports.has_parked()
+            && !crate::records::import::archive_close_supported_format(source_format)
+        {
+            return Err(OwnerSessionError::Record(
+                "resume the archive-closed batches before staging this source format".into(),
+            ));
+        }
         let start = ImportStart {
             format_version: 2,
             owner_uuid: self.session.owner_id,
