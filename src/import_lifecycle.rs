@@ -240,6 +240,8 @@ impl ImportLifecycle {
                         | "entity_resolution"
                         | "dream"
                         | "vectors"
+                        | "relationship"
+                        | "historical_freshness"
                 )
             })
             || journal.status.diagnostic_code.as_ref().is_some_and(|code| {
@@ -463,10 +465,12 @@ impl ImportLifecycle {
                 Attempt::Held(code) => {
                     journal.status.disposition = ImportLifecycleDisposition::Held;
                     journal.status.diagnostic_code = Some(code.into());
+                    journal.status.stage = Some(phase_key(journal.status.phase).into());
                 }
                 Attempt::Failed(code) => {
                     journal.status.disposition = ImportLifecycleDisposition::Failed;
                     journal.status.diagnostic_code = Some(code.into());
+                    journal.status.stage = Some(phase_key(journal.status.phase).into());
                 }
                 Attempt::Retry {
                     stage,
@@ -613,7 +617,8 @@ fn stage_name(stage: ImportStage) -> &'static str {
         ImportStage::Entity => "entity_resolution",
         ImportStage::Dream => "dream",
         ImportStage::Vectors => "vectors",
-        _ => "native",
+        ImportStage::Relationship => "relationship",
+        ImportStage::HistoricalFreshness => "historical_freshness",
     }
 }
 fn now_ms() -> Result<u64, ProductError> {

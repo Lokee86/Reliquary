@@ -114,7 +114,7 @@ pub(crate) fn run_staged(
         }
     })?;
     Ok(
-        json!({"operation":"import_lifecycle","ok":result.disposition==ImportLifecycleDisposition::Complete,"status":result,
+        json!({"operation":"import_lifecycle","import_id":id,"ok":result.disposition==ImportLifecycleDisposition::Complete,"status":result,
         "insomnia":host.instance.processing_status(host.rel,Some(id))?}),
     )
 }

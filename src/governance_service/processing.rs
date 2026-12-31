@@ -109,7 +109,7 @@ impl GovernedService {
                 active.job.request_stop();
             }
             publish(serde_json::json!({
-                "import_id": job.map(|active| active.import_id.as_str()),
+                "import_id": recorded.map(|active| active.import_id.as_str()),
                 "running": job.is_some(),
                 "stop_requested": stop && job.is_some(),
                 "lifecycle":recorded.and_then(|record|record.job.lifecycle_status()),
@@ -422,7 +422,7 @@ impl GovernedService {
         }
         let mut instance = self.instance_with_principal(principal, grants)?;
         Arc::make_mut(&mut instance.inner).bind_processing_publication(fence);
-        let lifecycle = ImportLifecycle::new(&self.directory)?;
+        let lifecycle = ImportLifecycle::new(self.directory.join("import-lifecycle-profile"))?;
         let request = ImportLifecycleRequest {
             owner,
             import_id: accepted.id.clone(),
