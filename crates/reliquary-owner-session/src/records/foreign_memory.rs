@@ -471,6 +471,12 @@ impl ForeignMemoryReceipt {
 
     /// Raw source identity/body/metadata fingerprint independent of operator
     /// and subsequent classification decisions.
+    /// Compare the stable source evidence only; an existing accepted decision
+    /// is retained rather than rerunning its classification on a duplicate.
+    pub fn same_source(&self, other: &Self) -> Result<bool, String> {
+        Ok(self.source_fingerprint()? == other.source_fingerprint()?)
+    }
+
     pub(crate) fn source_fingerprint(&self) -> Result<[u8; 32], String> {
         let mut raw = self.clone();
         raw.admitted_by = "foreign-source".into();
@@ -594,6 +600,13 @@ impl ForeignCohortReceipt {
         Ok(())
     }
 
+    pub(crate) fn member_fingerprint(&self, id: MemoryId) -> Option<[u8; 32]> {
+        let index = self
+            .members
+            .binary_search_by_key(&id, |member| member.memory_id)
+            .ok()?;
+        Some(self.members[index].source_fingerprint)
+    }
     pub(crate) fn contains(&self, receipt: &ForeignMemoryReceipt) -> Result<bool, String> {
         let Ok(index) = self
             .members

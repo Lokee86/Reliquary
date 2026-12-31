@@ -24,9 +24,20 @@ const MAX_BODY_BYTES: usize = 128 * 1024;
 struct Mapping {
     source_namespace: String,
     #[serde(default)]
+    source_flavor: SourceFlavor,
+    #[serde(default)]
     private_user_id: Option<String>,
     #[serde(default)]
     project_memory_ids: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SourceFlavor {
+    #[default]
+    Unspecified,
+    OssV3,
+    PlatformV3,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -82,6 +93,7 @@ pub struct Mem0MigrationReport {
     pub source_sha256: String,
     pub mapping_sha256: String,
     pub source_namespace: String,
+    pub source_flavor: String,
     pub records: Vec<MigrationRecordReport>,
     pub source_count: usize,
     pub planned: usize,
@@ -219,6 +231,47 @@ fn classify(row: &Map<String, Value>) -> ClassificationPlan {
         requires_authority_evidence: true,
         decisions: Vec::new(),
     }
+}
+
+/// Coverage pass over a retained foreign source. Nonliteral source links
+/// remain foreign provenance without fabricated spans. Existing literal
+/// anchors are reused and never returned as newly discovered mentions.
+pub fn evaluate_foreign_missing_mentions(
+    endpoint: &dyn reliquary_switchboard::GeneralEndpoint,
+    receipt: &ForeignMemoryReceipt,
+    body: reliquary_owner_session::model::MemoryBody,
+) -> Result<
+    reliquary_entity_resolution::MissingMentionCoverage,
+    reliquary_entity_resolution::EntityExtractionError,
+> {
+    use reliquary_owner_session::model::{MemoryRoutingField, MemoryRoutingMention};
+    if !receipt.matches_body(&body.title, &body.content) {
+        return Err(reliquary_entity_resolution::EntityExtractionError::Input(
+            "foreign coverage Memory body does not match receipt".into(),
+        ));
+    }
+    let known = receipt
+        .entity_evidence()
+        .iter()
+        .filter_map(|entity| {
+            let [start_byte, end_byte] = entity.span?;
+            Some(MemoryRoutingMention {
+                field: MemoryRoutingField::Content,
+                start_byte,
+                end_byte,
+                text: entity.label.clone(),
+            })
+        })
+        .collect::<Vec<_>>();
+    reliquary_entity_resolution::extract_missing_memory_mentions(
+        endpoint,
+        &reliquary_entity_resolution::EntityExtractionInput {
+            memory_id: receipt.memory_id(),
+            body_id: receipt.body_id(),
+            body,
+        },
+        &known,
+    )
 }
 
 /// Classify only genuinely missing fields, one narrow decision at a time.
@@ -566,6 +619,25 @@ fn optional_id(row: &Map<String, Value>, key: &str) -> Result<Option<String>, &'
     }
 }
 
+fn normalized_run(
+    row: &Map<String, Value>,
+    flavor: SourceFlavor,
+) -> Result<Option<String>, &'static str> {
+    let run = optional_id(row, "run_id")?;
+    let session = optional_id(row, "session_id")?;
+    if let Some(session) = session {
+        if flavor != SourceFlavor::PlatformV3 {
+            return Err("session_id alias requires verified Platform v3 get-all/history source");
+        }
+        if run.as_ref().is_some_and(|run| run != &session) {
+            return Err("conflicting run_id and session_id source values");
+        }
+        Ok(Some(session))
+    } else {
+        Ok(run)
+    }
+}
+
 fn timestamp(row: &Map<String, Value>, field: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(row.get(field)?.as_str()?)
         .ok()?
@@ -618,6 +690,11 @@ pub fn prepare_mem0_migration(
         ));
     }
     let entity_rows = source.get("oss_entity_rows");
+    if entity_rows.is_some() && mapping.source_flavor != SourceFlavor::OssV3 {
+        return Err(invalid(
+            "OSS entity inventory requires explicit oss_v3 source flavor",
+        ));
+    }
     let inventory = inventory(entity_rows)?;
     let source_ids: BTreeSet<_> = rows
         .iter()
@@ -634,6 +711,11 @@ pub fn prepare_mem0_migration(
             source_sha256: hash(source_bytes),
             mapping_sha256: hash(mapping_bytes),
             source_namespace: mapping.source_namespace.clone(),
+            source_flavor: serde_json::to_value(mapping.source_flavor)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned(),
             records: Vec::with_capacity(rows.len()),
             source_count: rows.len(),
             planned: 0,
@@ -699,6 +781,11 @@ pub fn prepare_mem0_migration(
                             | "source"
                             | "source_id"
                             | "source_message_ids"
+                            | "timestamp"
+                            | "structured_attributes"
+                            | "replaced_by"
+                            | "synthesized"
+                            | "immutable"
                             | "expiration_date"
                     )
                 })
@@ -820,6 +907,7 @@ fn candidate(
         .map_err(unsupported)?
         .ok_or_else(|| unsupported("missing Mem0 ID"))?;
     let user = optional_id(row, "user_id").map_err(unsupported)?;
+    let canonical_run = normalized_run(row, mapping.source_flavor).map_err(unmapped)?;
     for key in ["agent_id", "app_id", "run_id", "session_id", "actor_id"] {
         optional_id(row, key).map_err(unsupported)?;
     }
@@ -911,6 +999,11 @@ fn candidate(
     }) {
         return Err(unsupported("expiration policy cannot be safely migrated"));
     }
+    if row.get("replaced_by").is_some_and(|v| !v.is_null()) {
+        return Err(unsupported(
+            "superseded source record requires lifecycle reconciliation",
+        ));
+    }
     if row.get("lifecycle_state").is_some_and(|v| {
         !v.is_null()
             && !v
@@ -958,10 +1051,23 @@ fn candidate(
         "source",
         "source_id",
         "source_message_ids",
+        "timestamp",
+        "structured_attributes",
+        "replaced_by",
+        "synthesized",
+        "immutable",
     ] {
         if let Some(value) = row.get(key) {
             origin.insert(key.into(), value.clone());
         }
+    }
+    origin.insert(
+        "source_flavor".into(),
+        serde_json::to_value(mapping.source_flavor)
+            .map_err(|_| unsupported("invalid source flavor"))?,
+    );
+    if let Some(run) = canonical_run {
+        origin.insert("normalized_run_id".into(), Value::String(run));
     }
     let mut origin = Value::Object(origin);
     strip_vectors(&mut origin);
@@ -1074,7 +1180,10 @@ impl Mem0MigrationPlan {
             report.proposed_foreign_receipt_digest =
                 Some(hex(&receipt.digest().map_err(ManagementError::Owner)?));
             if let Some(existing) = read.foreign_memory_receipt(id) {
-                if !existing.equivalent_source(&receipt) {
+                if !existing
+                    .same_source(&receipt)
+                    .map_err(ManagementError::Owner)?
+                {
                     report.status = MigrationStatus::Conflict;
                     report.reason = Some("source identity conflicts with retained foreign receipt");
                     continue;
@@ -1107,7 +1216,12 @@ impl Mem0MigrationPlan {
                 Err(error) => return Err(ManagementError::Owner(error.to_string())),
             }
         }
-        if !proposed.is_empty() {
+        if !proposed.is_empty()
+            && !self.report.records.iter().any(|report| {
+                report.destination == Some(destination)
+                    && report.status == MigrationStatus::Conflict
+            })
+        {
             let cohort = ForeignCohortReceipt::prepare(
                 read.owner_id,
                 principal,
@@ -1175,6 +1289,112 @@ mod tests {
                 Ok(json!({"value":null,"evidence":null}))
             }
         }
+    }
+
+    struct CoverageEndpoint;
+    impl reliquary_switchboard::GeneralEndpoint for CoverageEndpoint {
+        fn model(&self) -> &str {
+            "synthetic-coverage"
+        }
+        fn complete_json(
+            &self,
+            prompt: &str,
+            payload: &str,
+            schema: &str,
+            _: &Value,
+        ) -> Result<Value, reliquary_switchboard::GeneralEndpointError> {
+            assert_eq!(schema, "foreign_missing_entity_mentions");
+            assert!(prompt.contains("Return only additional"));
+            let input: Value = serde_json::from_str(payload).unwrap();
+            assert_eq!(input["known_entity_mentions"].as_array().unwrap().len(), 1);
+            assert_eq!(input["known_entity_mentions"][0]["text"], "Alice");
+            // Even when a model repeats known evidence, discard it and keep the
+            // missing literal occurrence; do not schedule Alice for resolution twice.
+            Ok(
+                json!({"memories":{"m0":{"entity_mentions":[{"field":"content","text":"Alice","occurrence":0},{"field":"content","text":"Bob","occurrence":0}]}}}),
+            )
+        }
+    }
+
+    #[test]
+    fn foreign_partial_inventory_reuses_one_and_discovers_missing_second_mention() {
+        let receipt = ForeignMemoryReceipt::prepare(
+            [9; 16],
+            "fixture",
+            ForeignSourceIdentity {
+                system: "mem0".into(),
+                namespace: "fixture".into(),
+                record_id: "m1".into(),
+            },
+            ForeignOwnerScope::Project,
+            r#"{"id":"m1","namespace":"fixture"}"#.into(),
+            "Alice met Bob.",
+            vec![
+                ForeignEntityEvidence {
+                    entity_id: "e1".into(),
+                    label: "Alice".into(),
+                    kind: "PROPER".into(),
+                    source_scope: [None, None, None],
+                    span: Some([0, 5]),
+                },
+                ForeignEntityEvidence {
+                    entity_id: "e2".into(),
+                    label: "Robert".into(),
+                    kind: "PROPER".into(),
+                    source_scope: [None, None, None],
+                    span: None,
+                },
+            ],
+            Vec::new(),
+            Some("fact".into()),
+            Some("relationship".into()),
+            None,
+            1,
+            1,
+        )
+        .unwrap();
+        let coverage = evaluate_foreign_missing_mentions(
+            &CoverageEndpoint,
+            &receipt,
+            reliquary_owner_session::model::MemoryBody {
+                title: String::new(),
+                content: "Alice met Bob.".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(coverage.reused.len(), 1);
+        assert_eq!(coverage.reused[0].text, "Alice");
+        assert_eq!(coverage.discovered.mentions.len(), 1);
+        assert_eq!(coverage.discovered.mentions[0].text, "Bob");
+        assert_eq!(
+            (
+                coverage.discovered.mentions[0].start_byte,
+                coverage.discovered.mentions[0].end_byte
+            ),
+            (10, 13)
+        );
+        assert!(receipt.entity_evidence()[1].span.is_none()); // do not guess Bob==Robert
+        assert_eq!(coverage.overlapping_additions, 0);
+    }
+
+    #[test]
+    fn foreign_mem0_session_alias_requires_verified_platform_flavor() {
+        let row = json!({"run_id":"r1","session_id":"r1"});
+        assert_eq!(
+            normalized_run(row.as_object().unwrap(), SourceFlavor::PlatformV3).unwrap(),
+            Some("r1".into())
+        );
+        assert!(normalized_run(row.as_object().unwrap(), SourceFlavor::OssV3).is_err());
+        assert!(normalized_run(row.as_object().unwrap(), SourceFlavor::Unspecified).is_err());
+        let conflicting = json!({"run_id":"r1","session_id":"different"});
+        assert!(
+            normalized_run(conflicting.as_object().unwrap(), SourceFlavor::PlatformV3).is_err()
+        );
+        let session = json!({"session_id":"r1"});
+        assert_eq!(
+            normalized_run(session.as_object().unwrap(), SourceFlavor::PlatformV3).unwrap(),
+            Some("r1".into())
+        );
     }
 
     #[test]

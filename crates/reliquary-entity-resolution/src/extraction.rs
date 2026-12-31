@@ -88,18 +88,100 @@ pub fn extract_memory_mentions(
     }
 }
 
+/// A bounded coverage pass for foreign inventories that may be incomplete.
+/// Keep validated existing anchors and ask for additional mentions only;
+/// returned duplicates cannot be sent for a second resolution.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MissingMentionCoverage {
+    pub reused: Vec<MemoryRoutingMention>,
+    pub discovered: MemoryRoutingMetadata,
+    pub overlapping_additions: usize,
+}
+
+pub fn extract_missing_memory_mentions(
+    endpoint: &dyn GeneralEndpoint,
+    input: &EntityExtractionInput,
+    known: &[MemoryRoutingMention],
+) -> Result<MissingMentionCoverage, EntityExtractionError> {
+    if known.len() > 128
+        || reliquary_memory_core::memory_body_id(&input.body.title, &input.body.content)
+            != input.body_id
+    {
+        return Err(EntityExtractionError::Input(
+            "invalid foreign mention coverage source".into(),
+        ));
+    }
+    for mention in known {
+        let field = match mention.field {
+            MemoryRoutingField::Title => &input.body.title,
+            MemoryRoutingField::Content => &input.body.content,
+        };
+        if field.get(mention.start_byte as usize..mention.end_byte as usize)
+            != Some(mention.text.as_str())
+            || mention.text.trim().is_empty()
+            || mention.text.len() > MAX_SPAN_BYTES
+        {
+            return Err(EntityExtractionError::Input(
+                "foreign reused mention is not an exact source anchor".into(),
+            ));
+        }
+    }
+    let inputs = std::slice::from_ref(input);
+    let mut output = extract_once_with_known(endpoint, inputs, Some(known))?;
+    let mut discovered = output.pop().ok_or_else(|| {
+        EntityExtractionError::Output("foreign missing-mention pass returned no receipt".into())
+    })?;
+    let mut overlap = 0;
+    discovered.mentions.retain(|mention| {
+        if known.iter().any(|prior| prior == mention) {
+            return false;
+        }
+        if known.iter().any(|prior| {
+            prior.field == mention.field
+                && prior.start_byte < mention.end_byte
+                && mention.start_byte < prior.end_byte
+        }) {
+            overlap += 1;
+            return false;
+        }
+        true
+    });
+    Ok(MissingMentionCoverage {
+        reused: known.to_vec(),
+        discovered,
+        overlapping_additions: overlap,
+    })
+}
+
 fn extract_once(
     endpoint: &dyn GeneralEndpoint,
     inputs: &[EntityExtractionInput],
 ) -> Result<Vec<MemoryRoutingMetadata>, EntityExtractionError> {
-    let payload = serde_json::to_string(&json!({
-        "memories": inputs.iter().enumerate().map(|(index, input)| json!({
-            "memory_key": memory_key(index),
-            "title": input.body.title,
-            "content": input.body.content
+    extract_once_with_known(endpoint, inputs, None)
+}
+
+fn extract_once_with_known(
+    endpoint: &dyn GeneralEndpoint,
+    inputs: &[EntityExtractionInput],
+    known: Option<&[MemoryRoutingMention]>,
+) -> Result<Vec<MemoryRoutingMetadata>, EntityExtractionError> {
+    let mut request = json!({
+        "memories": inputs.iter().enumerate().map(|(index,input)|json!({
+            "memory_key":memory_key(index),"title":input.body.title,"content":input.body.content
         })).collect::<Vec<_>>()
-    }))
-    .map_err(|error| EntityExtractionError::Input(error.to_string()))?;
+    });
+    let instruction;
+    let prompt = if let Some(known) = known {
+        request["known_entity_mentions"] = json!(known);
+        instruction = format!(
+            "{PROMPT} The source inventory is incomplete. Keep every supplied known_entity_mentions anchor exactly as supplied. Return only additional qualifying occurrences not covered by those anchors. Do not re-resolve or recategorize known anchors."
+        );
+        instruction.as_str()
+    } else {
+        PROMPT
+    };
+    let payload = serde_json::to_string(&request)
+        .map_err(|error| EntityExtractionError::Input(error.to_string()))?;
     if payload.len() > MAX_INPUT_BYTES {
         return Err(EntityExtractionError::Input(
             "Entity Extraction input exceeds its byte limit".into(),
@@ -107,9 +189,13 @@ fn extract_once(
     }
     let result = endpoint
         .complete_json(
-            PROMPT,
+            prompt,
             &payload,
-            "insomnia_memory_entity_mentions",
+            if known.is_some() {
+                "foreign_missing_entity_mentions"
+            } else {
+                "insomnia_memory_entity_mentions"
+            },
             &schema(inputs.len()),
         )
         .map_err(EntityExtractionError::Endpoint)?;

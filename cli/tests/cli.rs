@@ -949,6 +949,7 @@ fn mem0_migration_preview_classifications_and_private_routing() {
         &mapping,
         serde_json::to_vec(&serde_json::json!({
             "source_namespace":"fixture-mem0",
+            "source_flavor":"oss_v3",
             "private_user_id":"selected-user",
             "project_memory_ids":["shared-1","personal-1","wrong-user","actor-private"]
         }))

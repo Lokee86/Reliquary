@@ -40,6 +40,24 @@ fn receipt_frame(prefix: &[u8]) -> bool {
 }
 
 impl ForeignMemoryHistory {
+    fn check_cohort_membership_conflicts(
+        &self,
+        cohort: &ForeignCohortReceipt,
+    ) -> Result<(), OwnerSessionError> {
+        for id in cohort.member_ids() {
+            let proposed = cohort
+                .member_fingerprint(id)
+                .ok_or(OwnerSessionError::ManagementEvidence)?;
+            if self.cohorts.values().any(|existing| {
+                existing
+                    .member_fingerprint(id)
+                    .is_some_and(|prior| prior != proposed)
+            }) {
+                return Err(OwnerSessionError::ManagementConflict);
+            }
+        }
+        Ok(())
+    }
     fn validate_owner(
         container: &Container,
         receipt: &ForeignMemoryReceipt,
@@ -98,6 +116,7 @@ impl ForeignMemoryHistory {
                     return Err(invalid("invalid foreign cohort frame"));
                 }
                 let cohort = ForeignCohortReceipt::decode_frame(body).map_err(invalid)?;
+                history.check_cohort_membership_conflicts(&cohort)?;
                 for id in cohort.member_ids() {
                     if let Some(existing) = history.receipts.get(&id) {
                         if !cohort.contains(existing).map_err(invalid)? {
@@ -221,6 +240,7 @@ impl ForeignMemoryHistory {
                 }
             }
         }
+        self.check_cohort_membership_conflicts(&cohort)?;
         if self.cohorts.contains_key(&cohort.id()) {
             return Ok(false);
         }
