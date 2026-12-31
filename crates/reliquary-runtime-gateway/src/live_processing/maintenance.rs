@@ -369,7 +369,7 @@ impl Instance {
             stopped,
             guard,
             clock,
-            || Ok(()),
+            |_| Ok(()),
         )?;
         Ok(if complete {
             MaintenanceStep::Completed

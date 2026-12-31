@@ -38,13 +38,25 @@ pub fn publish_fixed_dream(
     excluded: &BTreeSet<MemoryId>,
     now: i64,
 ) -> Result<bool, DreamWorkflowError> {
+    publish_fixed_dream_touched(writer, id, excluded, now).map(|(complete, _)| complete)
+}
+
+/// Publication reports lifecycle IDs changed transitively by graph planning,
+/// so live ledger counters need not rescan unrelated import sources.
+pub fn publish_fixed_dream_touched(
+    writer: &mut DreamOwnerWriter<'_>,
+    id: [u8; 32],
+    excluded: &BTreeSet<MemoryId>,
+    now: i64,
+) -> Result<(bool, Vec<MemoryId>), DreamWorkflowError> {
+    let mut touched = BTreeSet::new();
     let capture = capture(writer, id)?;
     let (updates, jobs) = unfinished(writer, &capture, excluded)?;
     for page in updates.chunks(FIXED_DREAM_UPDATES) {
         save_fixed_dream(writer, id, page.to_vec())?;
     }
     if !jobs.is_empty() {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
     let capture = self::capture(writer, id)?;
     let maintenance = matches!(capture.scope, FixedDreamScope::Maintenance { .. });
@@ -131,6 +143,7 @@ pub fn publish_fixed_dream(
             if cut.pairs.is_empty() && cut.changes.is_empty() && cut.lifecycles.is_empty() {
                 continue;
             }
+            touched.extend(cut.lifecycles.iter().map(|intent| intent.memory_id));
             match writer {
                 DreamOwnerWriter::Rel(w) => w.commit_fixed_dream(id, cut),
                 DreamOwnerWriter::Phy(w) => w.commit_fixed_dream(id, cut),
@@ -144,7 +157,7 @@ pub fn publish_fixed_dream(
     for page in updates.chunks(FIXED_DREAM_UPDATES) {
         save_fixed_dream(writer, id, page.to_vec())?;
     }
-    Ok(jobs.is_empty())
+    Ok((jobs.is_empty(), touched.into_iter().collect()))
 }
 
 fn retain_archival_edges(cut: &mut DreamBatchCut, read: &ManagementRead<'_>) {
