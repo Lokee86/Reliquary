@@ -15,7 +15,7 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 mod managed;
 #[cfg(test)]
@@ -111,6 +111,7 @@ enum Attempt {
     Complete,
     Paused,
     WaitForLease,
+    WaitElapsed,
     Held(&'static str),
     Failed(&'static str),
     Retry {
@@ -386,6 +387,7 @@ impl ImportLifecycle {
             journal.status.disposition = ImportLifecycleDisposition::Running;
             self.persist(request, &journal)?;
         }
+        let mut managed_deadline = None;
         loop {
             // Revalidate the bound Archive receipt, grants and history on each
             // dispatch, including after sleeping or reopening a host.
@@ -407,10 +409,37 @@ impl ImportLifecycle {
                 self.persist(request, &journal)?;
                 return Ok(journal.status);
             }
+            // One invocation-wide allowance begins when native processing
+            // hands off to managed work. Cooling down and changing managed
+            // stages consume the same allowance, but worker drain is required.
+            let wait_left = if matches!(
+                journal.status.phase,
+                ImportLifecyclePhase::Perception | ImportLifecyclePhase::Ego
+            ) {
+                let deadline =
+                    *managed_deadline.get_or_insert_with(|| Instant::now() + self.managed_wait);
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    journal.status.disposition = ImportLifecycleDisposition::Deferred;
+                    if journal.status.retry_at_unix_ms.is_none() {
+                        journal.status.diagnostic_code = Some("managed_work_wait_elapsed".into());
+                        journal.status.stage = Some(phase_key(journal.status.phase).into());
+                    }
+                    self.persist(request, &journal)?;
+                    observe(&journal.status, None, None);
+                    return Ok(journal.status);
+                }
+                Some(left)
+            } else {
+                None
+            };
             if let Some(deadline) = journal.status.retry_at_unix_ms {
                 let remaining = deadline.saturating_sub(now_ms()?);
                 if remaining > 0 {
-                    std::thread::sleep(Duration::from_millis(remaining.min(100)));
+                    std::thread::sleep(
+                        Duration::from_millis(remaining.min(100))
+                            .min(wait_left.unwrap_or(Duration::MAX)),
+                    );
                     continue;
                 }
             }
@@ -456,7 +485,7 @@ impl ImportLifecycle {
                     &self.profile,
                     journal.status.phase,
                     stop,
-                    self.managed_wait,
+                    managed_deadline.expect("managed deadline established"),
                     |status| observe(&journal.status, None, Some(status)),
                 ),
                 ImportLifecyclePhase::Complete => Ok(Attempt::Complete),
@@ -531,6 +560,14 @@ impl ImportLifecycle {
                     if journal.status.phase == ImportLifecyclePhase::Complete {
                         journal.status.disposition = ImportLifecycleDisposition::Complete;
                     }
+                }
+                Attempt::WaitElapsed => {
+                    journal.status.disposition = ImportLifecycleDisposition::Deferred;
+                    journal.status.diagnostic_code = Some("managed_work_wait_elapsed".into());
+                    journal.status.stage = Some(phase_key(journal.status.phase).into());
+                    self.persist(request, &journal)?;
+                    observe(&journal.status, None, None);
+                    return Ok(journal.status);
                 }
                 Attempt::Paused => journal.status.disposition = ImportLifecycleDisposition::Paused,
                 Attempt::WaitForLease => {

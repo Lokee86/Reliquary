@@ -189,7 +189,10 @@ impl Gateway {
                 "managed lifecycle mount registry unavailable",
             )
         })?;
-        if mounts.keys().any(|owner| *owner != rel && *owner != phy) {
+        if mounts
+            .iter()
+            .any(|(owner, record)| record.mounted && *owner != rel && *owner != phy)
+        {
             return Err(ProductError::new(
                 ProductErrorKind::Conflict,
                 "managed lifecycle requires a dedicated REL and PHY Gateway",

@@ -222,3 +222,5 @@ Use rel work lifecycle PATH --import ID with the same profile, PHY and managed f
 
 The lifecycle response retains the native processing report in processing.report on rel import --process (or report on rel work lifecycle), alongside the lifecycle status. A terminal reopened plan with no new native attempt reports null rather than inventing a new processing receipt. Completed managed observation/settlement cuts and Ego revisions are retained as historical receipt evidence; subsequent unrelated owner changes do not nullify an accepted earlier import.
 Explicit managed import drain refreshes both the REL and PHY Ego summary when their exact cut changes, even below ordinary recurrence cadence. The shared REL audit must have reached durable idle before the independent backfill runs; an already-current summary does not repeat.
+
+The lifecycle --wait-seconds limit applies once to the managed portion of an invocation, across both stages and waiting on retry deadlines; native processing and required worker shutdown/drain are excluded. Expiry returns Deferred with the exact phase and existing retry deadline intact for subsequent resume.

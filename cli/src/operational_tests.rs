@@ -1643,7 +1643,7 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     let lifecycle_phy = "lifecycle-managed.phy";
     cli.json(&["rel", "create", lifecycle_rel]);
     cli.json(&["phy", "create", lifecycle_phy]);
-    let lifecycle = cli.json(&[
+    let (ok, output) = cli.execute(&[
         "rel",
         "import",
         lifecycle_rel,
@@ -1654,17 +1654,26 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         "--process",
         "--managed",
         "--wait-seconds",
-        "30",
+        "1",
         "--phy",
         lifecycle_phy,
         "--profile-dir",
         profile,
         "--config",
         config,
-    ]);
-    assert_eq!(lifecycle["processing"]["status"]["disposition"], "complete");
+    ], b"").unwrap();
+    assert!(!ok, "a one-second whole-managed budget must not report success");
+    let lifecycle: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(lifecycle["processing"]["status"]["disposition"], "deferred");
+    assert_eq!(lifecycle["processing"]["status"]["diagnostic_code"], "managed_work_wait_elapsed");
     assert_eq!(lifecycle["processing"]["report"]["state"], "ready");
     let lifecycle_id = lifecycle["import_id"].as_str().unwrap();
+    let finish = cli.json(&[
+        "rel", "work", "lifecycle", lifecycle_rel,
+        "--import", lifecycle_id, "--managed", "--phy", lifecycle_phy,
+        "--profile-dir", profile, "--config", config, "--wait-seconds", "30",
+    ]);
+    assert_eq!(finish["status"]["disposition"], "complete");
     let audit = cli.json(&[
         "rel",
         "managed",

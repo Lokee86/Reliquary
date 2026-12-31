@@ -597,3 +597,36 @@ fn shared_phy_lease_contention_waits_without_consuming_retry_budget() {
         0
     );
 }
+
+#[test]
+fn detached_unrelated_mount_does_not_block_managed_lifecycle() {
+    fs::create_dir_all(".test-tmp").unwrap();
+    let temp = tempfile::tempdir_in(".test-tmp").unwrap();
+    let rel = Rel::create(temp.path().join("selected.rel")).unwrap();
+    let phy = crate::Phylactery::create(temp.path().join("selected.phy")).unwrap();
+    let extra = crate::Phylactery::create(temp.path().join("inspection.phy")).unwrap();
+    let gateway = Gateway::new();
+    let rel = gateway.mount_rel(&rel, true).unwrap();
+    let phy = gateway.mount_phylactery(&phy, true).unwrap();
+    let extra = gateway.mount_phylactery(&extra, false).unwrap();
+    let token = "managed-mount-fixture-credential-01234567890123456789";
+    let (adapter, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+        "fixture",
+        token,
+        [
+            OwnerGrant::OperateRel(rel),
+            OwnerGrant::OperatePhylactery(phy),
+        ],
+    )])
+    .install(&gateway)
+    .unwrap();
+    let instance = adapter.authenticate(token).unwrap();
+    let rejection = gateway
+        .require_dedicated_import_gateway(&instance, rel, phy)
+        .unwrap_err();
+    assert_eq!(rejection.kind(), ProductErrorKind::Conflict);
+    gateway.detach_read_only_phylactery(extra).unwrap();
+    gateway
+        .require_dedicated_import_gateway(&instance, rel, phy)
+        .unwrap();
+}

@@ -41,7 +41,7 @@ pub(super) fn run(
     profile: &Path,
     phase: ImportLifecyclePhase,
     stop: &AtomicBool,
-    wait: Duration,
+    deadline: Instant,
     mut observe: impl FnMut(&ManagedAuditStatus),
 ) -> Result<Attempt, ProductError> {
     let phy = request
@@ -81,7 +81,6 @@ pub(super) fn run(
         )?);
     }
     let result = (|| -> Result<Attempt, ProductError> {
-        let started = Instant::now();
         let mut idle_since = None;
         loop {
             if stop.load(Ordering::Acquire) {
@@ -177,10 +176,11 @@ pub(super) fn run(
             } else {
                 idle_since = None;
             }
-            if started.elapsed() >= wait {
-                return Ok(Attempt::Held("managed_work_wait_elapsed"));
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(Attempt::WaitElapsed);
             }
-            std::thread::sleep(Duration::from_millis(250));
+            std::thread::sleep(Duration::from_millis(250).min(left));
         }
     })();
     if perception {
