@@ -52,7 +52,7 @@ impl Instance {
         mapping: &[u8],
         routes: &reliquary_application::memory_migration::apply::ForeignApplyRoutes<'_, E>,
     ) -> Result<
-        Option<reliquary_application::memory_migration::apply::ForeignApplyOutcome>,
+        Vec<reliquary_application::memory_migration::apply::ForeignApplyBatchResult>,
         GatewayError,
     > {
         use reliquary_application::memory_migration::apply::{

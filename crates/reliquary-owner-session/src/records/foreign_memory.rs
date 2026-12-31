@@ -603,6 +603,9 @@ impl ForeignCohortReceipt {
     pub(crate) fn principal(&self) -> &str {
         &self.admitted_by
     }
+    pub fn admits_principal(&self, principal: &str) -> bool {
+        self.admitted_by == principal
+    }
     pub fn activity_cut(&self) -> Option<ForeignActivityCut> {
         self.activity_cut
     }
@@ -619,7 +622,7 @@ impl ForeignCohortReceipt {
         self.activity_cut = Some(cut);
         Ok(())
     }
-    pub(crate) fn member_ids(&self) -> impl Iterator<Item = MemoryId> + '_ {
+    pub fn member_ids(&self) -> impl Iterator<Item = MemoryId> + '_ {
         self.members.iter().map(|member| member.memory_id)
     }
 
@@ -662,7 +665,7 @@ impl ForeignCohortReceipt {
             .ok()?;
         Some(self.members[index].source_fingerprint)
     }
-    pub(crate) fn contains(&self, receipt: &ForeignMemoryReceipt) -> Result<bool, String> {
+    pub fn contains(&self, receipt: &ForeignMemoryReceipt) -> Result<bool, String> {
         let Ok(index) = self
             .members
             .binary_search_by_key(&receipt.memory_id, |member| member.memory_id)

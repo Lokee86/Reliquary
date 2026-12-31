@@ -41,6 +41,8 @@ pub(super) struct ForeignMemoryHistory {
     #[serde(default)]
     freshness_births: BTreeMap<MemoryId, ForeignFreshnessBirth>,
     cohorts: BTreeMap<[u8; 32], ForeignCohortReceipt>,
+    #[serde(default)]
+    member_cohorts: BTreeMap<MemoryId, [u8; 32]>,
     births: BTreeSet<MemoryId>,
 }
 
@@ -90,18 +92,38 @@ impl ForeignMemoryHistory {
         cohort: &ForeignCohortReceipt,
     ) -> Result<(), OwnerSessionError> {
         for id in cohort.member_ids() {
-            let proposed = cohort
-                .member_fingerprint(id)
-                .ok_or(OwnerSessionError::ManagementEvidence)?;
-            if self.cohorts.values().any(|existing| {
-                existing
-                    .member_fingerprint(id)
-                    .is_some_and(|prior| prior != proposed)
-            }) {
-                return Err(OwnerSessionError::ManagementConflict);
+            if let Some(existing_id) = self.member_cohorts.get(&id) {
+                if *existing_id != cohort.id() {
+                    return Err(OwnerSessionError::ManagementConflict);
+                }
+                let existing = self
+                    .cohorts
+                    .get(existing_id)
+                    .ok_or(OwnerSessionError::ManagementEvidence)?;
+                if existing.principal() != cohort.principal()
+                    || existing.member_fingerprint(id) != cohort.member_fingerprint(id)
+                {
+                    return Err(OwnerSessionError::ManagementConflict);
+                }
             }
         }
         Ok(())
+    }
+    fn insert_cohort(&mut self, cohort: ForeignCohortReceipt) -> Result<(), OwnerSessionError> {
+        self.check_cohort_membership_conflicts(&cohort)?;
+        if self.cohorts.contains_key(&cohort.id()) {
+            return Err(invalid("duplicate physical foreign cohort"));
+        }
+        for id in cohort.member_ids() {
+            self.member_cohorts.insert(id, cohort.id());
+        }
+        self.cohorts.insert(cohort.id(), cohort);
+        Ok(())
+    }
+    pub(in crate::session) fn member_cohort(&self, id: MemoryId) -> Option<&ForeignCohortReceipt> {
+        self.member_cohorts
+            .get(&id)
+            .and_then(|c| self.cohorts.get(c))
     }
     fn validate_owner(
         container: &Container,
@@ -214,10 +236,10 @@ impl ForeignMemoryHistory {
                 if cohort.owner() != container.owner_id()
                     || (cohort.scope() == ForeignOwnerScope::Project)
                         != (container.identity().file_kind == FileKind::Reliquary)
-                    || history.cohorts.insert(cohort.id(), cohort).is_some()
                 {
-                    return Err(invalid("wrong-owner or duplicate foreign cohort"));
+                    return Err(invalid("wrong-owner foreign cohort"));
                 }
+                history.insert_cohort(cohort)?;
             } else if body.starts_with(REDACTED_RECEIPT_MARKER) {
                 if envelope.is_some() || !history.enabled {
                     return Err(invalid("redacted foreign receipt requires upgraded owner"));
@@ -533,7 +555,7 @@ impl ForeignMemoryHistory {
         cohort.bind_activity_cut(activity_cut).map_err(invalid)?;
         container.append(&cohort.encode_frame().map_err(invalid)?)?;
         container.sync()?;
-        self.cohorts.insert(cohort.id(), cohort);
+        self.insert_cohort(cohort)?;
         Ok(true)
     }
 
@@ -2250,8 +2272,35 @@ mod tests {
                 content,
             )
             .unwrap();
-        let later =
+        let duplicate =
             ForeignCohortReceipt::prepare(OWNER, "operator", [7; 32], [8; 32], &[receipt.clone()])
+                .unwrap();
+        assert!(matches!(
+            writer.begin_foreign_cohort("operator", duplicate),
+            Err(OwnerSessionError::ManagementConflict)
+        ));
+        let later_source = ForeignMemoryReceipt::prepare(
+            OWNER,
+            "operator",
+            ForeignSourceIdentity {
+                system: "mem0".into(),
+                namespace: "fixture".into(),
+                record_id: "m2".into(),
+            },
+            ForeignOwnerScope::Project,
+            r#"{"id":"m2","namespace":"fixture","role":"assistant"}"#.into(),
+            CONTENT,
+            Vec::new(),
+            Vec::new(),
+            Some("fact".into()),
+            Some("project".into()),
+            None,
+            1,
+            1,
+        )
+        .unwrap();
+        let later =
+            ForeignCohortReceipt::prepare(OWNER, "operator", [7; 32], [8; 32], &[later_source])
                 .unwrap();
         let later_id = later.id();
         assert!(writer.begin_foreign_cohort("operator", later).unwrap());

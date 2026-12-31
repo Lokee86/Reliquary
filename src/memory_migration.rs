@@ -36,7 +36,9 @@ impl Instance {
     }
 }
 
-pub use reliquary_application::memory_migration::apply::ForeignApplyOutcome;
+pub use reliquary_application::memory_migration::apply::{
+    ForeignApplyBatchResult, ForeignApplyOutcome,
+};
 
 /// Explicit filesystem staging. Never replaces or upgrades the source in
 /// place. The candidate is independently verified before returning.
@@ -83,7 +85,7 @@ impl Instance {
         now_ns: i64,
         count_tokens: &(dyn Fn(&str) -> u64 + Sync),
         acknowledge_linked_erasure_hold: bool,
-    ) -> Result<Vec<ForeignApplyOutcome>, ProductError> {
+    ) -> Result<Vec<ForeignApplyBatchResult>, ProductError> {
         use reliquary_application::memory_migration::apply::ForeignApplyRoutes;
         use reliquary_switchboard::DecisionConsumer;
         use reliquary_vectors::SwitchboardEmbeddingEndpoint;
@@ -180,16 +182,15 @@ impl Instance {
                 as_of,
                 now_ns,
             };
-            if let Some(result) = self.inner.apply_mem0_owner(
+            let result = self.inner.apply_mem0_owner(
                 owner.into(),
                 is_phy,
                 phy.is_some(),
                 source,
                 mapping,
                 &routes,
-            )? {
-                results.push(result);
-            }
+            )?;
+            results.extend(result);
         }
         Ok(results)
     }

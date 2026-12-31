@@ -1158,7 +1158,7 @@ pub use archive_vector_publication::{
     ArchiveVectorInput, ArchiveVectorRow, MAX_ARCHIVE_VECTOR_BATCH_ROWS,
     MAX_ARCHIVE_VECTOR_RESPONSE_BYTES,
 };
-pub use vector_publication::{MemoryVectorInput, MemoryVectorRow};
+pub use vector_publication::{MAX_MEMORY_VECTOR_BATCH_ROWS, MemoryVectorInput, MemoryVectorRow};
 mod community_recompute;
 pub use community_recompute::{CommunityRecomputeCut, CommunityRecomputeInput};
 mod management;

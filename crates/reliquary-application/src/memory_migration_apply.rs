@@ -75,6 +75,19 @@ pub struct ForeignApplyOutcome {
     pub foreign_ego_complete: bool,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub struct ForeignApplyBatchResult {
+    pub cohort: Option<[u8; 32]>,
+    pub members: usize,
+    pub member_ids: Vec<String>,
+    pub source_rows: usize,
+    pub new_births: usize,
+    pub missing_source: usize,
+    pub missing_source_ids: Vec<String>,
+    pub complete: Option<ForeignApplyOutcome>,
+    pub held: Option<String>,
+}
+
 /// Run the supported owner-local migration on a verified staged 2.3 copy. This
 /// function never upgrades, replaces or removes original files. Only the
 /// caller's authorized owner-specific routes are invoked. Retry reads durable
@@ -85,7 +98,7 @@ pub fn apply_foreign_owner<E: EmbeddingEndpoint>(
     writer: &mut MigrationWriter<'_>,
     principal: &str,
     routes: &ForeignApplyRoutes<'_, E>,
-) -> Result<Option<ForeignApplyOutcome>, String> {
+) -> Result<Vec<ForeignApplyBatchResult>, String> {
     let destination = writer.destination();
     {
         let owner = writer.read();
@@ -104,20 +117,99 @@ pub fn apply_foreign_owner<E: EmbeddingEndpoint>(
     }) {
         return Err("foreign apply has unresolved mapping or conflicts".into());
     }
-    plan.classify_owner(destination, routes.classification)
-        .map_err(|e| e.to_string())?;
-    let admissions = {
+    let batches = {
         let owner = writer.read();
         let read = owner.management_read().map_err(|e| e.to_string())?;
-        plan.prepared_admissions(&read, principal, destination)?
+        plan.prepared_batches(&read, principal, destination)?
     };
-    let Some((cohort, rows)) = admissions else {
-        return Ok(None);
-    };
+    let mut results = Vec::with_capacity(batches.len());
+    let mut profile = routes.profile;
+    for batch in batches {
+        let cid = batch.cohort.as_ref().map(ForeignCohortReceipt::id);
+        let members = batch.rows.len() + batch.missing.len();
+        let member_ids = batch
+            .cohort
+            .as_ref()
+            .map(|cohort| cohort.member_ids().map(|id| hex(&id.0)).collect::<Vec<_>>())
+            .unwrap_or_else(|| {
+                batch
+                    .rows
+                    .iter()
+                    .map(|r| hex(&r.receipt.memory_id().0))
+                    .collect()
+            });
+        let source_rows = batch.rows.iter().filter(|r| r.index.is_some()).count();
+        let missing_source = batch.missing.len();
+        let missing_source_ids = batch.missing.iter().map(|id| hex(&id.0)).collect();
+        let mut result = ForeignApplyBatchResult {
+            cohort: cid,
+            members,
+            member_ids,
+            source_rows,
+            new_births: 0,
+            missing_source,
+            missing_source_ids,
+            complete: None,
+            held: None,
+        };
+        if batch.oversized || missing_source > 0 {
+            result.held = Some(if missing_source > 0 {
+                "pending prior cohort has source members absent from this export and without retained body".into()
+            } else {
+                "individual Memory or legacy cohort exceeds supported source audit bound".into()
+            });
+            results.push(result);
+            continue;
+        }
+        let before = {
+            let owner = writer.read();
+            let read = owner.management_read().map_err(|e| e.to_string())?;
+            cid.and_then(|c| read.foreign_cohort_status(c))
+                .map_or(0, |s| s.admitted_births)
+        };
+        match apply_foreign_batch(plan, writer, principal, routes, batch, &mut profile) {
+            Ok(outcome) => result.complete = Some(outcome),
+            Err(error) => result.held = Some(error),
+        }
+        let after = {
+            let owner = writer.read();
+            let read = owner.management_read().map_err(|e| e.to_string())?;
+            cid.and_then(|c| read.foreign_cohort_status(c))
+                .map_or(0, |s| s.admitted_births)
+        };
+        result.new_births = after.saturating_sub(before);
+        results.push(result);
+    }
+    Ok(results)
+}
+
+fn apply_foreign_batch<E: EmbeddingEndpoint>(
+    plan: &mut Mem0MigrationPlan,
+    writer: &mut MigrationWriter<'_>,
+    principal: &str,
+    routes: &ForeignApplyRoutes<'_, E>,
+    batch: PlannedForeignBatch,
+    selected_profile: &mut Option<CompatibilityProfileId>,
+) -> Result<ForeignApplyOutcome, String> {
+    let cohort = batch.cohort.ok_or("missing foreign cohort")?;
+    let mut rows = batch.rows;
     let cid = cohort.id();
     // Select only a destination profile compatible with its configured route;
     // do not import source vectors. Existing settled cohorts need no probe.
-    let profile = if let Some(profile) = routes.profile {
+    let pinned = {
+        let owner = writer.read();
+        let read = owner.management_read().map_err(|e| e.to_string())?;
+        rows.iter()
+            .filter_map(|r| {
+                read.foreign_dream_begin(r.receipt.memory_id())
+                    .map(|b| b.profile)
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    if pinned.len() > 1 {
+        return Err("foreign cohort has conflicting pinned destination profiles".into());
+    }
+    let profile = if let Some(profile) = pinned.first().copied().or(*selected_profile) {
         if writer
             .read()
             .active_compatibility_profile(profile)
@@ -135,54 +227,57 @@ pub fn apply_foreign_owner<E: EmbeddingEndpoint>(
             .into_iter()
             .map(|i| i.compatibility_profile_id)
             .collect::<BTreeSet<_>>();
-        let pinned = {
-            let owner = writer.read();
-            let read = owner.management_read().map_err(|e| e.to_string())?;
-            rows.iter()
-                .filter_map(|(r, _)| read.foreign_dream_begin(r.memory_id()).map(|b| b.profile))
-                .collect::<BTreeSet<_>>()
-        };
-        if pinned.len() > 1 {
-            return Err("foreign cohort has conflicting pinned destination profiles".into());
-        }
-        if let Some(id) = pinned.first().copied() {
-            if writer.read().active_compatibility_profile(id).is_none() {
-                return Err("foreign pinned destination profile unavailable".into());
-            }
-            id
-        } else {
-            let mut accepted = None;
-            for id in &existing {
-                if let Some(p) = writer.read().active_compatibility_profile(*id) {
-                    if crate::verify_compatibility_profile(&p, routes.embedding).is_ok() {
-                        accepted = Some(*id);
-                        break;
-                    }
+        let mut accepted = None;
+        for id in &existing {
+            if let Some(p) = writer.read().active_compatibility_profile(*id) {
+                if crate::verify_compatibility_profile(&p, routes.embedding).is_ok() {
+                    accepted = Some(*id);
+                    break;
                 }
             }
-            if let Some(id) = accepted {
-                id
-            } else if existing.is_empty() {
-                let p = crate::prepare_compatibility_profile(routes.embedding)
-                    .map_err(|e| e.to_string())?;
-                both!(writer, publish_compatibility_profile(p))?
-            } else {
-                return Err(
-                    "configured embedding route matches no retained destination vector profile"
-                        .into(),
-                );
-            }
+        }
+        if let Some(id) = accepted {
+            id
+        } else if existing.is_empty() {
+            let p = crate::prepare_compatibility_profile(routes.embedding)
+                .map_err(|e| e.to_string())?;
+            both!(writer, publish_compatibility_profile(p))?
+        } else {
+            return Err(
+                "configured embedding route matches no retained destination vector profile".into(),
+            );
         }
     };
-    let ids = rows.iter().map(|(r, _)| r.memory_id()).collect::<Vec<_>>();
-    both!(writer, begin_foreign_cohort(principal, cohort))?;
-    for (receipt, content) in &rows {
+    if selected_profile.is_none() {
+        *selected_profile = Some(profile);
+    }
+    let ids = rows
+        .iter()
+        .map(|r| r.receipt.memory_id())
+        .collect::<Vec<_>>();
+    both!(writer, begin_foreign_cohort(principal, cohort.clone()))?;
+    // Classify immediately before each durable receipt/birth. No discarded
+    // all-export speculative model pass and no repeat for retained receipts.
+    for row in &mut rows {
+        if !row.retained {
+            plan.classify_planned_row(
+                row,
+                writer.read().owner_id(),
+                principal,
+                routes.classification,
+            )?;
+            if !cohort.contains(&row.receipt)? {
+                return Err("classification changed immutable source membership".into());
+            }
+        }
         both!(
             writer,
-            publish_foreign_memory(principal, cid, receipt.clone(), content)
+            publish_foreign_memory(principal, cid, row.receipt.clone(), &row.content)
         )?;
     }
-    for (receipt, content) in &rows {
+    for row in &rows {
+        let receipt = &row.receipt;
+        let content = &row.content;
         let id = receipt.memory_id();
         let existing = {
             let owner = writer.read();
@@ -274,11 +369,8 @@ pub fn apply_foreign_owner<E: EmbeddingEndpoint>(
             .filter(|id| !read.foreign_dream_settled(*id))
             .collect::<Vec<MemoryId>>()
     };
-    if !missing_ids.is_empty() {
-        let input = both!(
-            writer,
-            foreign_memory_vector_input(cid, profile, &missing_ids)
-        )?;
+    for chunk in missing_ids.chunks(reliquary_owner_session::MAX_MEMORY_VECTOR_BATCH_ROWS) {
+        let input = both!(writer, foreign_memory_vector_input(cid, profile, chunk))?;
         let computed =
             crate::evaluate_memory_vectors(input, routes.embedding).map_err(|e| e.to_string())?;
         match writer {
@@ -360,7 +452,7 @@ pub fn apply_foreign_owner<E: EmbeddingEndpoint>(
             .foreign_audit_receipt(cid, ForeignAuditKind::Ego)
             .is_some(),
     };
-    Ok(Some(outcome))
+    Ok(outcome)
 }
 
 #[cfg(test)]
@@ -415,6 +507,9 @@ mod tests {
             self.0.lock().unwrap().push(schema.into());
             let input: Value = serde_json::from_str(payload).unwrap();
             Ok(match schema {
+                "dream_pair_classification" => {
+                    json!({"relation":"none","direction":"none","evidence":[]})
+                }
                 "foreign_missing_entity_mentions" => {
                     json!({"memories":{"m0":{"entity_mentions":[]}}})
                 }
@@ -456,7 +551,8 @@ mod tests {
                 );
             }
             assert!(questions.get("verify").is_some());
-            Ok(json!({"answers":{"verify":{"type":"choice","choice":"stands_as_written"}}}))
+            let answers=questions.as_object().unwrap().keys().map(|key|(key.clone(),json!({"type":"choice","choice":if key=="verify"{"stands_as_written"}else{"no_material_effect"}}))).collect::<serde_json::Map<_,_>>();
+            Ok(json!({"answers":answers}))
         }
     }
     #[test]
@@ -509,7 +605,10 @@ mod tests {
         let mut stage = MigrationWriter::Rel(&mut writer);
         let outcome = apply_foreign_owner(&mut plan, &mut stage, "operator", &routes)
             .unwrap()
-            .unwrap();
+            .remove(0);
+        let outcome = outcome
+            .complete
+            .unwrap_or_else(|| panic!("batch held: {:?}", outcome.held));
         assert_eq!(outcome.admitted, 1);
         assert_eq!(outcome.entity_complete, 1);
         assert_eq!(outcome.vectors_ready, 1);
@@ -528,7 +627,10 @@ mod tests {
         let mut stage = MigrationWriter::Rel(&mut writer);
         let replay = apply_foreign_owner(&mut plan, &mut stage, "operator", &routes)
             .unwrap()
-            .unwrap();
+            .remove(0);
+        let replay = replay
+            .complete
+            .unwrap_or_else(|| panic!("batch held: {:?}", replay.held));
         assert_eq!(outcome.cohort, replay.cohort);
         assert_eq!(replay.admitted, 1);
         assert_eq!(
@@ -578,5 +680,213 @@ mod tests {
         assert_eq!(std::fs::read(&migrated.0).unwrap(), staged_before);
         assert_eq!(std::fs::read(&original.0).unwrap(), original_bytes);
         original_bytes.clear();
+    }
+    #[test]
+    fn foreign_segmented_large_export_and_overlap_resume() {
+        struct Temp(std::path::PathBuf);
+        impl Drop for Temp {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&dir).unwrap();
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let original = Temp(dir.join(format!("foreign-segmented-{nonce}-original.rel")));
+        let staged = Temp(dir.join(format!("foreign-segmented-{nonce}-staged.rel")));
+        drop(RelWriter::create_current_path(&original.0, [41; 16]).unwrap());
+        reliquary_owner_session::prepare_foreign_staged_copy(
+            &original.0,
+            &staged.0,
+            ForeignOwnerScope::Project,
+        )
+        .unwrap();
+        let original_bytes = std::fs::read(&original.0).unwrap();
+        let inputs = |ids: &[String]| {
+            let results=ids.iter().map(|id|json!({"id":id,"memory":"The workshop has a blue door.","agent_id":"workshop","created_at":"2025-02-01T12:00:00Z","updated_at":"2025-02-02T12:00:00Z","categories":["project","constraints"],"embedding":[0.0,1.0]})).collect::<Vec<_>>();
+            (serde_json::to_vec(&json!({"results":results})).unwrap(),serde_json::to_vec(&json!({"source_namespace":"large-fixture","source_flavor":"oss_v3","project_memory_ids":ids})).unwrap())
+        };
+        let general = General(Mutex::new(Vec::new()));
+        let decision = Decision(Mutex::new(0));
+        let embedding = Embedding(Mutex::new(0));
+        let mut writer = RelWriter::open_path_current(&staged.0).unwrap();
+        let profile = writer
+            .publish_compatibility_profile(
+                crate::prepare_compatibility_profile(&embedding).unwrap(),
+            )
+            .unwrap();
+        let count = |s: &str| s.len() as u64;
+        let routes = ForeignApplyRoutes {
+            classification: &decision,
+            entity: &general,
+            entity_extraction: &general,
+            dream: &general,
+            dream_verification: &general,
+            audit: &general,
+            ego: &general,
+            audit_verification: &decision,
+            embedding: &embedding,
+            profile: Some(profile),
+            token_count: &count,
+            as_of: "2026-12-30",
+            now_ns: 2000000000000000000,
+        };
+        let mut ids = (0..130)
+            .map(|i| format!("large-{i:03}"))
+            .collect::<Vec<_>>();
+        let (source, mapping) = inputs(&ids);
+        let mut plan = prepare_mem0_migration(&source, &mapping, false).unwrap();
+        plan.preview_owner(
+            &writer.read_session().management_read(),
+            "operator",
+            MigrationDestination::Rel,
+        )
+        .unwrap();
+        assert_eq!(
+            plan.report
+                .rel
+                .batches
+                .iter()
+                .map(|b| b.members)
+                .collect::<Vec<_>>(),
+            [125, 5]
+        );
+        let mut stage = MigrationWriter::Rel(&mut writer);
+        let outcomes = apply_foreign_owner(&mut plan, &mut stage, "operator", &routes).unwrap();
+        assert_eq!(outcomes.len(), 2);
+        assert_eq!(outcomes.iter().map(|r| r.new_births).sum::<usize>(), 130);
+        assert!(
+            outcomes.iter().all(|r| r.complete.is_some()),
+            "held results: {outcomes:?}"
+        );
+        assert_eq!(
+            outcomes
+                .iter()
+                .map(|r| r.complete.as_ref().unwrap().admitted)
+                .sum::<usize>(),
+            130
+        );
+        let cohorts = outcomes
+            .iter()
+            .map(|r| r.cohort.unwrap())
+            .collect::<BTreeSet<_>>();
+        let calls = (
+            general.0.lock().unwrap().len(),
+            *decision.0.lock().unwrap(),
+            *embedding.0.lock().unwrap(),
+        );
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&staged.0).unwrap();
+        // Reorder the export and mapping; durable prior membership is exact,
+        // irrespective of the new transport digest or row order.
+        ids.reverse();
+        let (source, mapping) = inputs(&ids);
+        let mut plan = prepare_mem0_migration(&source, &mapping, false).unwrap();
+        let results = apply_foreign_owner(
+            &mut plan,
+            &mut MigrationWriter::Rel(&mut writer),
+            "operator",
+            &routes,
+        )
+        .unwrap();
+        assert!(results.iter().all(|r| r.complete.is_some()));
+        assert_eq!(results.iter().map(|r| r.new_births).sum::<usize>(), 0);
+        assert_eq!(
+            results
+                .iter()
+                .map(|r| r.cohort.unwrap())
+                .collect::<BTreeSet<_>>(),
+            cohorts
+        );
+        assert_eq!(
+            calls,
+            (
+                general.0.lock().unwrap().len(),
+                *decision.0.lock().unwrap(),
+                *embedding.0.lock().unwrap()
+            )
+        );
+        // Intent-only cohort: interruption before receipt/birth. An overlap
+        // missing one pending source cannot fabricate it or reassign membership.
+        let pending = vec!["pending-a".to_owned(), "pending-b".to_owned()];
+        let (source, mapping) = inputs(&pending);
+        let mut plan = prepare_mem0_migration(&source, &mapping, false).unwrap();
+        let read = writer.read_session().management_read();
+        plan.preview_owner(&read, "operator", MigrationDestination::Rel)
+            .unwrap();
+        let mut batches = plan
+            .prepared_batches(&read, "operator", MigrationDestination::Rel)
+            .unwrap();
+        let batch = batches.remove(0);
+        let cohort = batch.cohort.unwrap();
+        let cid = cohort.id();
+        let prior_ids = cohort.member_ids().collect::<Vec<_>>();
+        writer
+            .begin_foreign_cohort("operator", cohort.clone())
+            .unwrap();
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&staged.0).unwrap();
+        let overlap = vec![pending[0].clone(), "healthy-new".into(), ids[0].clone()];
+        let (source, mapping) = inputs(&overlap);
+        let mut plan = prepare_mem0_migration(&source, &mapping, false).unwrap();
+        let results = apply_foreign_owner(
+            &mut plan,
+            &mut MigrationWriter::Rel(&mut writer),
+            "operator",
+            &routes,
+        )
+        .unwrap();
+        assert!(
+            results
+                .iter()
+                .any(|r| r.cohort == Some(cid) && r.missing_source == 1 && r.complete.is_none())
+        );
+        assert_eq!(results.iter().filter(|r| r.complete.is_some()).count(), 2);
+        let read = writer.read_session().management_read();
+        for id in &prior_ids {
+            assert_eq!(read.foreign_member_cohort(*id).unwrap().id(), cid);
+            assert!(read.foreign_memory_receipt(*id).is_none());
+        }
+        let (source, mapping) = inputs(&pending);
+        let mut plan = prepare_mem0_migration(&source, &mapping, false).unwrap();
+        let results = apply_foreign_owner(
+            &mut plan,
+            &mut MigrationWriter::Rel(&mut writer),
+            "operator",
+            &routes,
+        )
+        .unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].cohort, Some(cid));
+        assert_eq!(results[0].complete.as_ref().unwrap().admitted, 2);
+        assert_eq!(writer.read_session().management_read().memory_count(), 133);
+        assert_eq!(std::fs::read(&original.0).unwrap(), original_bytes);
+    }
+
+    #[test]
+    fn foreign_chunk_plan_is_deterministic_under_order_and_byte_bound() {
+        let row = |i: u8, len: usize| (MemoryId([i; 32]), len);
+        let input = vec![
+            row(4, 32769),
+            row(0, 14000),
+            row(3, 500),
+            row(2, 10000),
+            row(1, 10000),
+        ];
+        let (chunks, held) = new_foreign_chunks(input.clone(), |r| r.0, |r| r.1);
+        let (other, other_held) =
+            new_foreign_chunks(input.into_iter().rev().collect(), |r| r.0, |r| r.1);
+        assert_eq!(chunks, other);
+        assert_eq!(held, other_held);
+        assert_eq!(chunks.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+        assert_eq!(held.len(), 1);
+        assert!(
+            chunks
+                .iter()
+                .all(|c| c.iter().map(|r| r.1).sum::<usize>() <= FOREIGN_BATCH_TEXT_BYTES)
+        );
     }
 }

@@ -6,6 +6,8 @@ use reliquary_vector_store::{
 };
 use std::collections::BTreeSet;
 
+pub const MAX_MEMORY_VECTOR_BATCH_ROWS: usize = 64;
+
 #[derive(Clone, Debug)]
 pub struct MemoryVectorInput {
     owner_id: [u8; 16],
@@ -44,7 +46,7 @@ impl CommonState {
         ids: &[MemoryId],
     ) -> Result<MemoryVectorInput, OwnerSessionError> {
         if ids.is_empty()
-            || ids.len() > 64
+            || ids.len() > MAX_MEMORY_VECTOR_BATCH_ROWS
             || ids.iter().copied().collect::<BTreeSet<_>>().len() != ids.len()
         {
             return Err(invalid("invalid vector source population"));

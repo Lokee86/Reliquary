@@ -100,8 +100,8 @@ pub use session::{
     RelationshipParticipantEvidence, RelationshipRetirementRequest, WithdrawEntityMentionRequest,
 };
 pub use session::{EntityPruneReport, prune_terminal_entity_descriptions_copy};
+pub use session::{MAX_MEMORY_VECTOR_BATCH_ROWS, MemoryVectorInput, MemoryVectorRow};
 pub use session::{MAX_REL_DEPENDENCIES, RelDependencyDeclaration, canonical_rel_dependency_ids};
-pub use session::{MemoryVectorInput, MemoryVectorRow};
 pub use session::{
     PhyAuditChange, PhyAuditChangesPage, PhyAuditCursor, PhyAuditCut, PhyAuditInitialPage,
 };

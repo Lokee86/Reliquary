@@ -25,6 +25,43 @@ impl RelSession {
 }
 
 impl ManagementRead<'_> {
+    /// Exact prior membership, including cohorts interrupted before birth.
+    pub fn foreign_member_cohort(
+        &self,
+        id: MemoryId,
+    ) -> Option<&crate::records::foreign_memory::ForeignCohortReceipt> {
+        self.common.foreign_memory.member_cohort(id)
+    }
+    /// Recover the body of an admitted foreign birth without depending on
+    /// a later export page. Pending/missing or retired bodies are never invented.
+    pub fn foreign_retained_admission(
+        &self,
+        id: MemoryId,
+    ) -> Result<
+        Option<(crate::records::foreign_memory::ForeignMemoryReceipt, String)>,
+        OwnerSessionError,
+    > {
+        let Some(receipt) = self.common.foreign_memory.receipt(id) else {
+            return Ok(None);
+        };
+        if self
+            .common
+            .memories
+            .terminal_at_cut(id, self.common.memories.memory_version())
+            .is_some()
+        {
+            return Err(OwnerSessionError::ManagementConflict);
+        }
+        if self.common.memories.revision_record(id, Some(1)).is_err() {
+            return Ok(None);
+        }
+        let (_, body) = self.common.memories.revision_projection(id, Some(1))?;
+        let body = body.ok_or(OwnerSessionError::ManagementMissing)?;
+        if !receipt.matches_body(&body.title, &body.content) {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
+        Ok(Some((receipt.clone(), body.content.clone())))
+    }
     pub fn foreign_admission_enabled(&self) -> bool {
         self.common.foreign_memory.enabled
     }

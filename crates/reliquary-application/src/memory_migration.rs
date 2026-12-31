@@ -99,6 +99,7 @@ pub struct MigrationDestinationCounts {
     pub planned: usize,
     pub duplicates: usize,
     pub conflicts: usize,
+    pub batches: Vec<ForeignBatchPreview>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -774,6 +775,65 @@ struct Candidate {
     updated_at_ns: i64,
 }
 
+pub const FOREIGN_BATCH_MEMORIES: usize = 125;
+pub const FOREIGN_BATCH_TEXT_BYTES: usize = 32 * 1024;
+#[derive(Clone, Debug, Serialize)]
+pub struct ForeignBatchPreview {
+    pub cohort_id: Option<String>,
+    pub members: usize,
+    pub member_ids: Vec<String>,
+    pub source_rows: usize,
+    pub held_missing_source: usize,
+    pub missing_source_ids: Vec<String>,
+    pub held_oversized: bool,
+    pub existing: Option<ForeignCohortStatus>,
+    pub entity: Option<reliquary_owner_session::records::foreign_memory::ForeignEntityStageStatus>,
+    pub dream: Option<reliquary_owner_session::records::foreign_memory::ForeignDreamStageStatus>,
+    pub foreign_audits: Vec<reliquary_owner_session::records::foreign_memory::ForeignAuditReceipt>,
+}
+struct PlannedForeignRow {
+    index: Option<usize>,
+    receipt: ForeignMemoryReceipt,
+    content: String,
+    retained: bool,
+}
+struct PlannedForeignBatch {
+    cohort: Option<ForeignCohortReceipt>,
+    rows: Vec<PlannedForeignRow>,
+    missing: Vec<reliquary_owner_session::model::MemoryId>,
+    oversized: bool,
+}
+fn new_foreign_chunks<T>(
+    mut rows: Vec<T>,
+    id: impl Fn(&T) -> reliquary_owner_session::model::MemoryId,
+    bytes: impl Fn(&T) -> usize,
+) -> (Vec<Vec<T>>, Vec<T>) {
+    rows.sort_by_key(|r| id(r));
+    let mut chunks = Vec::new();
+    let mut oversized = Vec::new();
+    let mut current = Vec::new();
+    let mut used = 0;
+    for row in rows {
+        let len = bytes(&row);
+        if len > FOREIGN_BATCH_TEXT_BYTES {
+            oversized.push(row);
+            continue;
+        }
+        if !current.is_empty()
+            && (current.len() == FOREIGN_BATCH_MEMORIES || used + len > FOREIGN_BATCH_TEXT_BYTES)
+        {
+            chunks.push(std::mem::take(&mut current));
+            used = 0;
+        }
+        used += len;
+        current.push(row);
+    }
+    if !current.is_empty() {
+        chunks.push(current)
+    }
+    (chunks, oversized)
+}
+
 pub struct Mem0MigrationPlan {
     report: Mem0MigrationReport,
     candidates: Vec<Candidate>,
@@ -1394,7 +1454,7 @@ impl Mem0MigrationPlan {
                 }
             };
             let id = receipt.memory_id();
-            proposed.push(receipt.clone());
+            proposed.push((receipt.clone(), candidate.content.len()));
             report.destination_owner = Some(hex(&read.owner_id));
             report.memory_id = Some(hex(&id.0));
             report.proposed_foreign_receipt_digest =
@@ -1436,51 +1496,198 @@ impl Mem0MigrationPlan {
                 Err(error) => return Err(ManagementError::Owner(error.to_string())),
             }
         }
-        if !proposed.is_empty()
-            && !self.report.records.iter().any(|report| {
-                report.destination == Some(destination)
-                    && report.status == MigrationStatus::Conflict
-            })
+        if !self
+            .report
+            .records
+            .iter()
+            .any(|r| r.destination == Some(destination) && r.status == MigrationStatus::Conflict)
         {
-            let cohort = ForeignCohortReceipt::prepare(
-                read.owner_id,
-                principal,
-                self.source_digest,
-                self.mapping_digest,
-                &proposed,
-            )
-            .map_err(ManagementError::Owner)?;
-            counts.proposed_cohort_id = Some(hex(&cohort.id()));
-            counts.existing_cohort = read.foreign_cohort_status(cohort.id());
-            if counts.existing_cohort.is_some() {
-                counts.existing_entity = Some(
-                    read.foreign_entity_stage_status(cohort.id())
-                        .map_err(|e| ManagementError::Owner(e.to_string()))?,
-                );
-                counts.existing_dream = Some(
-                    read.foreign_dream_stage_status(cohort.id())
-                        .map_err(|e| ManagementError::Owner(e.to_string()))?,
-                );
-                use reliquary_owner_session::records::foreign_memory::ForeignAuditKind;
-                counts.foreign_audits = [ForeignAuditKind::Perception, ForeignAuditKind::Ego]
-                    .into_iter()
-                    .filter_map(|kind| read.foreign_audit_receipt(cohort.id(), kind).cloned())
-                    .collect();
+            use reliquary_owner_session::records::foreign_memory::ForeignAuditKind;
+            let mut prior = BTreeMap::<
+                [u8; 32],
+                (
+                    ForeignCohortReceipt,
+                    Vec<reliquary_owner_session::model::MemoryId>,
+                ),
+            >::new();
+            let mut fresh = Vec::new();
+            for (receipt, len) in proposed {
+                if let Some(existing) = read.foreign_member_cohort(receipt.memory_id()) {
+                    if !existing
+                        .contains(&receipt)
+                        .map_err(ManagementError::Owner)?
+                    {
+                        return Err(ManagementError::InvalidInput(
+                            "foreign source conflicts with prior cohort membership",
+                        ));
+                    }
+                    prior
+                        .entry(existing.id())
+                        .or_insert_with(|| (existing.clone(), Vec::new()))
+                        .1
+                        .push(receipt.memory_id());
+                } else {
+                    fresh.push((receipt, len));
+                }
+            }
+            counts.batches.clear();
+            for (cid, (cohort, input_ids)) in prior {
+                let missing = cohort
+                    .member_ids()
+                    .filter(|id| {
+                        !input_ids.contains(id) && read.memory_record(*id, Some(1)).is_err()
+                    })
+                    .map(|id| hex(&id.0))
+                    .collect::<Vec<_>>();
+                counts.batches.push(ForeignBatchPreview {
+                    cohort_id: Some(hex(&cid)),
+                    members: cohort.member_ids().count(),
+                    member_ids: cohort.member_ids().map(|id| hex(&id.0)).collect(),
+                    source_rows: input_ids.len(),
+                    held_missing_source: missing.len(),
+                    missing_source_ids: missing,
+                    held_oversized: false,
+                    existing: read.foreign_cohort_status(cid),
+                    entity: Some(
+                        read.foreign_entity_stage_status(cid)
+                            .map_err(|e| ManagementError::Owner(e.to_string()))?,
+                    ),
+                    dream: Some(
+                        read.foreign_dream_stage_status(cid)
+                            .map_err(|e| ManagementError::Owner(e.to_string()))?,
+                    ),
+                    foreign_audits: [ForeignAuditKind::Perception, ForeignAuditKind::Ego]
+                        .into_iter()
+                        .filter_map(|kind| read.foreign_audit_receipt(cid, kind).cloned())
+                        .collect(),
+                });
+            }
+            let (chunks, oversized) = new_foreign_chunks(fresh, |r| r.0.memory_id(), |r| r.1);
+            for chunk in chunks {
+                let receipts = chunk.into_iter().map(|(r, _)| r).collect::<Vec<_>>();
+                let cohort = ForeignCohortReceipt::prepare(
+                    read.owner_id,
+                    principal,
+                    self.source_digest,
+                    self.mapping_digest,
+                    &receipts,
+                )
+                .map_err(ManagementError::Owner)?;
+                counts.batches.push(ForeignBatchPreview {
+                    cohort_id: Some(hex(&cohort.id())),
+                    members: receipts.len(),
+                    member_ids: cohort.member_ids().map(|id| hex(&id.0)).collect(),
+                    source_rows: receipts.len(),
+                    held_missing_source: 0,
+                    missing_source_ids: Vec::new(),
+                    held_oversized: false,
+                    existing: None,
+                    entity: None,
+                    dream: None,
+                    foreign_audits: Vec::new(),
+                });
+            }
+            for (receipt, _) in oversized {
+                counts.batches.push(ForeignBatchPreview {
+                    cohort_id: None,
+                    members: 1,
+                    member_ids: vec![hex(&receipt.memory_id().0)],
+                    source_rows: 1,
+                    held_missing_source: 0,
+                    missing_source_ids: Vec::new(),
+                    held_oversized: true,
+                    existing: None,
+                    entity: None,
+                    dream: None,
+                    foreign_audits: Vec::new(),
+                });
+            }
+            if counts.batches.len() == 1 {
+                let batch = &counts.batches[0];
+                counts.proposed_cohort_id = batch.cohort_id.clone();
+                counts.existing_cohort = batch.existing.clone();
+                counts.existing_entity = batch.entity.clone();
+                counts.existing_dream = batch.dream.clone();
+                counts.foreign_audits = batch.foreign_audits.clone();
+            } else {
+                counts.proposed_cohort_id = None;
+                counts.existing_cohort = None;
+                counts.existing_entity = None;
+                counts.existing_dream = None;
+                counts.foreign_audits.clear();
             }
         }
         Ok(())
     }
 
-    /// Prepare a supported bounded destination and retain exact receipts for
-    /// an explicit staged-copy apply. All classifications and conflicts are
-    /// checked before beginning the cohort. An existing source receipt is
-    /// reused verbatim, not reclassified.
-    fn prepared_admissions(
+    fn make_row_receipt(
+        &self,
+        owner: [u8; 16],
+        principal: &str,
+        candidate: &Candidate,
+    ) -> Result<ForeignMemoryReceipt, String> {
+        let classification = self.report.records[candidate.index]
+            .classifications
+            .as_ref()
+            .ok_or("foreign classification missing")?;
+        ForeignMemoryReceipt::prepare(
+            owner,
+            principal,
+            ForeignSourceIdentity {
+                system: "mem0".into(),
+                namespace: self.report.source_namespace.clone(),
+                record_id: candidate.source_id.clone(),
+            },
+            match candidate.destination {
+                MigrationDestination::Rel => ForeignOwnerScope::Project,
+                MigrationDestination::Phy => ForeignOwnerScope::User,
+            },
+            candidate.origin_json.clone(),
+            &candidate.content,
+            candidate.entities.clone(),
+            classification.decisions.clone(),
+            classification.category.clone(),
+            classification.memory_type.clone(),
+            classification.temporal_status.clone(),
+            candidate.created_at_ns,
+            candidate.updated_at_ns,
+        )
+    }
+    fn classify_planned_row(
+        &mut self,
+        row: &mut PlannedForeignRow,
+        owner: [u8; 16],
+        principal: &str,
+        endpoint: &dyn reliquary_switchboard::DecisionEndpoint,
+    ) -> Result<(), String> {
+        if row.retained {
+            return Ok(());
+        }
+        let index = row.index.ok_or("missing pending source row")?;
+        let classification = self.report.records[index]
+            .classifications
+            .as_ref()
+            .ok_or("foreign classification missing")?;
+        let result = decide_missing_classifications(endpoint, &row.content, classification)
+            .map_err(|e| e.to_string())?;
+        if result.category.is_none() || result.memory_type.is_none() {
+            return Err("foreign classification still unresolved".into());
+        }
+        self.report.records[index].classifications = Some(result);
+        let position = self
+            .candidates
+            .binary_search_by_key(&index, |c| c.index)
+            .map_err(|_| "missing planned candidate")?;
+        let candidate = &self.candidates[position];
+        row.receipt = self.make_row_receipt(owner, principal, candidate)?;
+        Ok(())
+    }
+    fn prepared_batches(
         &self,
         read: &ManagementRead<'_>,
         principal: &str,
         destination: MigrationDestination,
-    ) -> Result<Option<(ForeignCohortReceipt, Vec<(ForeignMemoryReceipt, String)>)>, String> {
+    ) -> Result<Vec<PlannedForeignBatch>, String> {
         if !read.foreign_admission_enabled() {
             return Err("foreign apply requires explicitly upgraded staged 2.3 owner".into());
         }
@@ -1496,74 +1703,119 @@ impl Mem0MigrationPlan {
                 "foreign apply has unsupported, unmapped or conflicting source rows".into(),
             );
         }
-        let mut rows = Vec::new();
+        let mut prior = BTreeMap::<
+            [u8; 32],
+            (
+                ForeignCohortReceipt,
+                BTreeMap<reliquary_owner_session::model::MemoryId, PlannedForeignRow>,
+            ),
+        >::new();
+        let mut fresh = Vec::new();
         for candidate in self
             .candidates
             .iter()
             .filter(|c| c.destination == destination)
         {
-            let report = &self.report.records[candidate.index];
             if !matches!(
-                report.status,
+                self.report.records[candidate.index].status,
                 MigrationStatus::Duplicate | MigrationStatus::NeedsAdmission
             ) {
                 continue;
             }
-            let classification = report
-                .classifications
-                .as_ref()
-                .ok_or("foreign classification missing")?;
-            let receipt = ForeignMemoryReceipt::prepare(
+            let receipt = self.make_row_receipt(read.owner_id, principal, candidate)?;
+            let (receipt, retained) =
+                if let Some(old) = read.foreign_memory_receipt(receipt.memory_id()) {
+                    if !old.same_source(&receipt)? {
+                        return Err("foreign source conflicts with retained receipt".into());
+                    }
+                    (old.clone(), true)
+                } else {
+                    (receipt, false)
+                };
+            receipt.encode()?;
+            let id = receipt.memory_id();
+            let row = PlannedForeignRow {
+                index: Some(candidate.index),
+                receipt,
+                content: candidate.content.clone(),
+                retained,
+            };
+            if let Some(cohort) = read.foreign_member_cohort(id) {
+                if !cohort.contains(&row.receipt)? || !cohort.admits_principal(principal) {
+                    return Err("foreign source conflicts with prior membership or operator".into());
+                }
+                prior
+                    .entry(cohort.id())
+                    .or_insert_with(|| (cohort.clone(), BTreeMap::new()))
+                    .1
+                    .insert(id, row);
+            } else {
+                fresh.push(row)
+            }
+        }
+        let mut batches = Vec::new();
+        for (_, (cohort, mut input)) in prior {
+            let mut rows = Vec::new();
+            let mut missing = Vec::new();
+            for id in cohort.member_ids() {
+                if let Some(row) = input.remove(&id) {
+                    rows.push(row);
+                } else if let Some((receipt, content)) = read
+                    .foreign_retained_admission(id)
+                    .map_err(|e| e.to_string())?
+                {
+                    if !cohort.contains(&receipt)? {
+                        return Err("retained body differs from prior cohort".into());
+                    }
+                    rows.push(PlannedForeignRow {
+                        index: None,
+                        receipt,
+                        content,
+                        retained: true,
+                    });
+                } else {
+                    missing.push(id);
+                }
+            }
+            let oversized = rows.len() > FOREIGN_BATCH_MEMORIES
+                || rows.iter().map(|r| r.content.len()).sum::<usize>() > FOREIGN_BATCH_TEXT_BYTES;
+            batches.push(PlannedForeignBatch {
+                cohort: Some(cohort),
+                rows,
+                missing,
+                oversized,
+            });
+        }
+        let (chunks, oversized) = new_foreign_chunks(
+            fresh,
+            |row| row.receipt.memory_id(),
+            |row| row.content.len(),
+        );
+        for rows in chunks {
+            let receipts = rows.iter().map(|r| r.receipt.clone()).collect::<Vec<_>>();
+            let cohort = ForeignCohortReceipt::prepare(
                 read.owner_id,
                 principal,
-                ForeignSourceIdentity {
-                    system: "mem0".into(),
-                    namespace: self.report.source_namespace.clone(),
-                    record_id: candidate.source_id.clone(),
-                },
-                match destination {
-                    MigrationDestination::Rel => ForeignOwnerScope::Project,
-                    MigrationDestination::Phy => ForeignOwnerScope::User,
-                },
-                candidate.origin_json.clone(),
-                &candidate.content,
-                candidate.entities.clone(),
-                classification.decisions.clone(),
-                classification.category.clone(),
-                classification.memory_type.clone(),
-                classification.temporal_status.clone(),
-                candidate.created_at_ns,
-                candidate.updated_at_ns,
+                self.source_digest,
+                self.mapping_digest,
+                &receipts,
             )?;
-            let receipt = if let Some(old) = read.foreign_memory_receipt(receipt.memory_id()) {
-                if !old.same_source(&receipt)? {
-                    return Err("foreign source conflicts with retained receipt".into());
-                }
-                old.clone()
-            } else {
-                if classification.category.is_none() || classification.memory_type.is_none() {
-                    return Err("foreign classification still unresolved".into());
-                }
-                receipt
-            };
-            receipt.encode()?;
-            rows.push((receipt, candidate.content.clone()));
+            batches.push(PlannedForeignBatch {
+                cohort: Some(cohort),
+                rows,
+                missing: Vec::new(),
+                oversized: false,
+            });
         }
-        if rows.is_empty() {
-            return Ok(None);
+        for row in oversized {
+            batches.push(PlannedForeignBatch {
+                cohort: None,
+                rows: vec![row],
+                missing: Vec::new(),
+                oversized: true,
+            })
         }
-        if rows.len() > 125 || rows.iter().map(|(_, c)| c.len()).sum::<usize>() > 32 * 1024 {
-            return Err("foreign apply cohort exceeds supported audit bound; export smaller explicit source cohort".into());
-        }
-        let receipts = rows.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>();
-        let cohort = ForeignCohortReceipt::prepare(
-            read.owner_id,
-            principal,
-            self.source_digest,
-            self.mapping_digest,
-            &receipts,
-        )?;
-        Ok(Some((cohort, rows)))
+        Ok(batches)
     }
     pub fn report(mut self) -> Mem0MigrationReport {
         for row in &self.report.records {

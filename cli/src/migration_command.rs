@@ -107,7 +107,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             true,
         )?;
         return Ok(
-            json!({"operation":"mem0_migration","mode":"staged_apply","ok":true,"cohorts":outcome,"foreign_authority":"unknown","linked_derived_erasure":"held","native_identity_assertions":false}),
+            json!({"operation":"mem0_migration","mode":"staged_apply","ok":outcome.iter().all(|batch|batch.held.is_none()),"cohorts":outcome,"foreign_authority":"unknown","linked_derived_erasure":"held","native_identity_assertions":false}),
         );
     }
     if let Some(path) = stage_rel {
