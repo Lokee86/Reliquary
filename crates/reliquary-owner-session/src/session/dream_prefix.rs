@@ -57,6 +57,7 @@ fn compact_prefix_frame(prefix: &[u8]) -> bool {
             | b"RELASC01"
             | b"CVDREAM1"
             | crate::records::IMPORT_PROCESSING_MAGIC
+            | crate::records::import::foreground::MAGIC
     ) || [
         b"RELDR".as_slice(),
         b"RELFRS",
@@ -138,6 +139,7 @@ fn collect_compact_dream_prefix(
             || magic.starts_with(b"RELIEP")
             || magic == *b"RELIFRS1"
             || magic == *crate::records::IMPORT_PROCESSING_MAGIC
+            || magic == *crate::records::import::foreground::MAGIC
             || matches!(&magic, b"RELINSC7" | b"RELINSC8")
             || magic == *b"CVDREAM2"
             || matches!(&magic, b"RELGRF01" | b"RELASC01")
@@ -186,6 +188,25 @@ fn collect_compact_dream_prefix(
                 imports
                     .ingest_prefix(&payload)
                     .map_err(OwnerSessionError::Record)?;
+                continue;
+            }
+            if magic == *crate::records::import::foreground::MAGIC {
+                let prior = imports.open_epoch().map(|start| start.import_id.clone());
+                imports
+                    .ingest_prefix(&payload)
+                    .map_err(OwnerSessionError::Record)?;
+                if let Some(start) = imports.open_epoch() {
+                    // Admission/ready retain the active logical epoch. A
+                    // background Resume takes a new current semantic cut.
+                    if prior.as_deref() != Some(start.import_id.as_str()) {
+                        if start.pre.memory_version != head {
+                            unsupported = true;
+                        }
+                        import_head = Some(head);
+                    }
+                } else {
+                    import_head = None;
+                }
                 continue;
             }
             if magic.starts_with(b"RELIEP") {
