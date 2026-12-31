@@ -100,24 +100,21 @@ impl ReliquaryConfig {
             })
         };
         for (slot, route) in [
-            (
-                ModelSlot::General,
-                general("gpt-5.6-luna", codex_alt.clone()),
-            ),
-            (ModelSlot::Insomnia, general("gpt-6-sol", codex.clone())),
+            (ModelSlot::General, general("gpt-6-luna", codex_alt.clone())),
+            (ModelSlot::Insomnia, general("gpt-6.2-sol", codex.clone())),
             (
                 ModelSlot::InsomniaMetadata,
                 general("gpt-6-luna", codex.clone()),
             ),
             (
                 ModelSlot::EntityExtraction,
-                general("gpt-5.6-sol", codex_alt.clone()),
+                general("gpt-6.2-sol", codex_alt.clone()),
             ),
             (
                 ModelSlot::EntityResolution,
-                general("gpt-5.6-sol", codex_alt.clone()),
+                general("gpt-6.2-sol", codex_alt.clone()),
             ),
-            (ModelSlot::Dream, general("gpt-5.6-luna", codex_alt)),
+            (ModelSlot::Dream, general("gpt-6-luna", codex_alt)),
         ] {
             self.set_model(slot, &route)
                 .expect("valid standard model route");
@@ -125,7 +122,7 @@ impl ReliquaryConfig {
         self.set_model(
             ModelSlot::EntityResolutionDecision,
             &ModelRoute::Decision(DecisionModelEndpoint {
-                model: "typesafe/jev-1.13".into(),
+                model: "typesafe/jev-1.16".into(),
                 url: "https://openrouter.ai/api/alpha/decisions".into(),
                 credential_id: openrouter.clone(),
             }),

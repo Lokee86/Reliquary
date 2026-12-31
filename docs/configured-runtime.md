@@ -66,16 +66,16 @@ Fresh `ReliquaryConfig::new` standard model defaults are:
 
 | Slot | Provider/model | Additional default |
 | --- | --- | --- |
-| General | OpenAI Codex `gpt-5.6-luna` | low reasoning; credential ID `codex-alt` |
-| Insomnia | OpenAI Codex `gpt-6-sol` | low reasoning; `codex` |
+| General | OpenAI Codex `gpt-6-luna` | low reasoning; credential ID `codex-alt` |
+| Insomnia | OpenAI Codex `gpt-6.2-sol` | low reasoning; `codex` |
 | Insomnia metadata | OpenAI Codex `gpt-6-luna` | low reasoning; `codex` |
-| Entity extraction | OpenAI Codex `gpt-5.6-sol` | low reasoning; `codex-alt` |
-| Entity resolution | OpenAI Codex `gpt-5.6-sol` | low reasoning; `codex-alt` |
-| Dream | OpenAI Codex `gpt-5.6-luna` | low reasoning; `codex-alt` |
-| Entity-resolution decision | OpenAI-compatible `typesafe/jev-1.13` | OpenRouter decisions URL; `embedding` |
+| Entity extraction | OpenAI Codex `gpt-6.2-sol` | low reasoning; `codex-alt` |
+| Entity resolution | OpenAI Codex `gpt-6.2-sol` | low reasoning; `codex-alt` |
+| Dream | OpenAI Codex `gpt-6-luna` | low reasoning; `codex-alt` |
+| Entity-resolution decision | OpenAI-compatible `typesafe/jev-1.16` | OpenRouter decisions URL; `embedding` |
 | Embedding | OpenAI-compatible `qwen/qwen3-embedding-8b` | OpenRouter embeddings URL; 1024 dimensions; L2; `embedding` |
 
-The standard profile does not create credentials for those IDs. Switchboard selects routes as follows:
+The standard profile does not create credentials for those IDs. Existing profiles are never rewritten by this default refresh. `config show` includes `model_advisories` for explicitly configured older Codex model IDs and the older standard Entity Resolution Decision model, naming the suggested replacement and route update command. This is an offline recommendation, not a claim that a particular account can use the replacement. Use `config verify --online --route LABEL` to test an explicit model route with synthetic content. Failed provider probes identify the configured model and route when available; changing an unavailable model requires an explicit `config model set-ROUTE` with the selected model, credential ID and other required settings. Preserve deliberate model overrides, absent decision routes, and the accepted embedding profile. Switchboard selects routes as follows:
 
 | Consumer | Route selection |
 | --- | --- |
