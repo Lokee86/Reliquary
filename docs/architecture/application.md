@@ -90,6 +90,8 @@ External Memory preparation opts into bounded wording repair when any candidate 
 
 Entity evaluation may run on bounded owner-specific snapshots concurrently. Proposals are invalidated and recomputed when newly committed candidate evidence changes their source cut, and a recommendation to create a new Entity is never interpreted as proof of identity. The coordinator preserves the existing validation on every publication.
 
+Application prepares Archive vectors using the whole-turn policy bound into the accepted profile, independently from the Memory-vector dispatch transformation. A changed profile or incompatible redaction semantics is a compatibility error, not a reason to weaken publication checks or alter stored evidence.
+
 ## Code map and protecting tests
 
 - Workflow composition and validation: [`crates/reliquary-application/src/lib.rs`](../../crates/reliquary-application/src/lib.rs).

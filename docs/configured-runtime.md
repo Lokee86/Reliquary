@@ -236,3 +236,39 @@ A configured worker can record the missing route or projected provider failure i
 ## Notes
 
 Root defaults and product-object validation are in [src/configuration.rs](../src/configuration.rs); fragment and retrieval limits are defined in [archive fragment](../crates/reliquary-archive/src/fragment.rs) and [retrieval policy](../crates/reliquary-retrieval/src/lib.rs). Persisted framing is in [Switchboard's config document](../crates/reliquary-switchboard/src/config_document.rs), while route binding, credential encryption and key migration live in [Switchboard protected configuration](../crates/reliquary-switchboard/src/protected_config.rs). `ConfigObject` is a Switchboard implementation type and is not exported as a Root configuration API. Historical OC02 records and disposable-copy checks are evidence, not current provider availability claims.
+
+### Outbound inference redaction
+
+The versioned runtime policy supports optional `redaction` at the profile (all systems) and individual `systems.<system>.redaction` levels. A system object replaces the inherited redaction object for that system. Privacy settings are profile/system scoped rather than owner overrides because a model request can combine source and destination owner evidence. The existing system names, including Entity Extraction, Entity Resolution (including its Decision fast path), Insomnia, Dream, Identity, Perception, Ego, retrieval, Memory Context, vectors and Archive, are used; the Decision consumer selects the system rather than the shared model slot.
+
+Example policy (merge into the existing preset; do not replace unrelated route settings):
+
+```json
+{
+  "format_version": 1,
+  "redaction": {
+    "credentials": true,
+    "pii": true,
+    "include_providers": [],
+    "exclude_providers": ["localhost", "127.0.0.1"]
+  },
+  "systems": {
+    "vectors": {
+      "redaction": {
+        "credentials": true,
+        "pii": false,
+        "include_providers": ["api.example.test"],
+        "exclude_providers": []
+      }
+    }
+  }
+}
+```
+
+The filter names are canonical lowercase recipient hostnames without a trailing DNS root dot, not model names or credential IDs. An empty include list includes all providers; for known direct recipients, exclusion wins. A `provider_overrides` object maps exact hostnames to optional `credentials` and `pii` flags, inheriting missing flags from the enclosing policy. Provider overrides apply after the include/exclude filters, including within each system. Unknown recipients use the union of all potentially applicable protection categories. Unknown hosted recipients are treated conservatively. OpenRouter can select an unknown downstream recipient and receives the input first; enabled protection therefore applies before handing the request to it. A provider rejection is not a trigger to change provider, relax policy, or disguise the request.
+
+The detectors reuse Archive's credential and PII heuristics. General and Decision calls sanitize nested JSON, exact repeated values, and tool results. Request-local opaque aliases preserve original UTF-8 byte offsets; local restoration of exact aliases happens before evidence validation. Original source text, REL/PHY records, citations, candidate IDs and credential headers are not changed. Ambiguous very short private values and typed numeric private fields fail closed instead of being transmitted or silently changing their type. Detection is heuristic, not a guarantee that all personal information has been found.
+
+Archive vectors keep the legacy credentials+PII protection when no policy is specified; additional systems retain their prior unredacted behavior unless enabled. Explicit Archive policy is applied to whole original turns before fragment clipping, and its query policy matches the same document policy. Memory-vector input uses the vectors policy. The combined input policy is recorded in the embedding compatibility profile; legacy versions 2/3 remain compatible, newly redacted profiles require the same relevant input-policy flags for the selected Archive or Memory vector scope. Provider requests replace detected sensitive values wherever they recur within the same embedding batch; unlabeled secrets without any detectable context cannot be guaranteed to be identified. A different redaction policy must not reuse old vectors silently. Rebuild the appropriate vector generation explicitly if changing embedding privacy settings. Changing general/Decision redaction does not itself change existing vectors.
+
+Inspect the resolved per-system policy using the existing effective policy command. No provider requests are required to validate or preview configuration.

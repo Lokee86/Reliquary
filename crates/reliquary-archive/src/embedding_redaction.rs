@@ -240,28 +240,36 @@ pub fn redact_embedding_text(text: &str) -> Cow<'_, str> {
 
 /// Detect sensitive spans in the original turn before clipping to a passage.
 pub(crate) fn redact_embedding_range(text: &str, range: Range<usize>) -> Cow<'_, str> {
-    let mut matches = Vec::new();
-    // Individual matchers can use their literal prefilters. The combined
-    // matcher scanned the entire turn first, even for short passage ranges.
-    for rule in RULES.iter() {
-        for captures in rule.pattern.captures_iter(text) {
-            let captured = captures.name("value");
-            let matched = captured.unwrap_or_else(|| captures.get(0).expect("full match"));
-            if matched.start() >= range.end {
-                break;
-            }
-            if range.start < matched.end() && (rule.accepts)(text, matched) {
-                let span = unquoted_range(matched);
-                if span.start < range.end && range.start < span.end {
-                    matches.push((span, rule.label));
-                }
-            }
+    redact_embedding_range_with_policy(text, range, true, true)
+}
+
+pub fn redact_embedding_text_with_policy(text: &str, credentials: bool, pii: bool) -> Cow<'_, str> {
+    redact_embedding_range_with_policy(text, 0..text.len(), credentials, pii)
+}
+
+pub(crate) fn redact_embedding_range_with_policy(
+    text: &str,
+    range: Range<usize>,
+    credentials: bool,
+    pii: bool,
+) -> Cow<'_, str> {
+    // A labelled sensitive value elsewhere in the same original turn can recur in
+    // an unlabelled passage. Discover before slicing and mask every exact repeat.
+    let detected = sensitive_spans(text, 0..text.len(), credentials, pii);
+    let mut matches = detected.clone();
+    for (span, label) in &detected {
+        if !span.is_empty() {
+            matches.extend(
+                text.match_indices(&text[span.clone()])
+                    .map(|(start, value)| (start..start + value.len(), *label)),
+            );
         }
     }
+    matches.retain(|(span, _)| span.start < range.end && range.start < span.end);
+    matches.sort_by_key(|(span, label)| (span.start, std::cmp::Reverse(span.end), *label));
     if matches.is_empty() {
         return Cow::Borrowed(&text[range]);
     }
-    matches.sort_by_key(|(span, _)| (span.start, std::cmp::Reverse(span.end)));
     let mut redacted = String::with_capacity(range.len());
     let mut cursor = range.start;
     for (matched, label) in matches {
@@ -278,6 +286,43 @@ pub(crate) fn redact_embedding_range(text: &str, range: Range<usize>) -> Cow<'_,
     }
     redacted.push_str(&text[cursor..range.end]);
     Cow::Owned(redacted)
+}
+
+/// Locate original UTF-8 byte spans using the same detectors as archive redaction.
+/// Callers can opt into credentials and personally identifying information separately.
+pub fn sensitive_spans(
+    text: &str,
+    range: Range<usize>,
+    credentials: bool,
+    pii: bool,
+) -> Vec<(Range<usize>, &'static str)> {
+    let mut matches = Vec::new();
+    // Individual matchers can use their literal prefilters. The combined
+    // matcher scanned the entire turn first, even for short passage ranges.
+    for rule in RULES.iter() {
+        let credential = matches!(
+            rule.label,
+            "[PRIVATE_KEY]" | "[API_KEY]" | "[TOKEN]" | "[CREDENTIALS]" | "[COOKIE]" | "[SECRET]"
+        );
+        if (credential && !credentials) || (!credential && !pii) {
+            continue;
+        }
+        for captures in rule.pattern.captures_iter(text) {
+            let captured = captures.name("value");
+            let matched = captured.unwrap_or_else(|| captures.get(0).expect("full match"));
+            if matched.start() >= range.end {
+                break;
+            }
+            if range.start < matched.end() && (rule.accepts)(text, matched) {
+                let span = unquoted_range(matched);
+                if span.start < range.end && range.start < span.end {
+                    matches.push((span, rule.label));
+                }
+            }
+        }
+    }
+    matches.sort_by_key(|(span, _)| (span.start, std::cmp::Reverse(span.end)));
+    matches
 }
 
 fn unquoted_range(matched: Match<'_>) -> Range<usize> {
@@ -464,4 +509,19 @@ mod tests {
             "[SECRET]' end"
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn repeated_credential_is_redacted_even_in_a_passage_without_the_label() {
+    let source = "The value fictional-secret is copied.\npassword=fictional-secret";
+    let end = source.find('\n').unwrap();
+    assert_eq!(
+        redact_embedding_range(source, 0..end),
+        "The value [SECRET] is copied."
+    );
+    assert_eq!(
+        redact_embedding_range(source, end + 1..source.len()),
+        "password=[SECRET]"
+    );
 }

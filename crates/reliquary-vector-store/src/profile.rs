@@ -15,7 +15,7 @@ const FIXED_LEN: usize = 60;
 const REFERENCE_HEADER_LEN: usize = 8;
 const PROBE_SUITE_VERSION: u32 = 1;
 const POLICY_VERSION_MIN: u32 = 2;
-const POLICY_VERSION_MAX: u32 = 3;
+const POLICY_VERSION_MAX: u32 = 18;
 
 #[derive(Debug)]
 pub enum ProfileStoreError {

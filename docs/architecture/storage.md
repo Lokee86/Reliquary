@@ -125,6 +125,8 @@ The physical layer rejects unsupported or mixed headers and identity mismatches 
 
 [ArchiveLayout](../../crates/reliquary-archive/src/fragment.rs) selects the window and the UTF-8 passage budget. [Passage enumeration](../../crates/reliquary-archive/src/archive/fragment_passages.rs) derives deterministic spans within the existing maximum of 12,000 bytes. The existing parent and byte bounds identify a passage after reopen. Changing a layout leaves the source nodes and historical definitions readable.
 
+Archive passage preparation redacts the original whole turn before clipping, according to the authenticated embedding profile's independent Archive policy. Memory vectors use their own policy. Effective privacy flags participate in profile identity, so changed redaction semantics cannot silently reuse incompatible stored vectors; pre-existing local evidence remains unchanged.
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

@@ -7,12 +7,15 @@ use reliquary_owner_session::{
     MemoryVectorInput, MemoryVectorRow, OwnerSessionError, PhyWriter, RelWriter,
 };
 use reliquary_vectors::{
-    EmbeddingEndpoint, EmbeddingEndpointError, VectorNormalization, embed_batch_bounded,
-    validate_embedding_batch,
+    EmbeddingEndpoint, EmbeddingEndpointError, VectorNormalization, embed_archive_batch_bounded,
+    embed_batch_bounded, validate_embedding_batch,
 };
 
 struct Bounded<'a, E>(&'a E);
 impl<E: EmbeddingEndpoint> EmbeddingEndpoint for Bounded<'_, E> {
+    fn input_privacy_policy(&self) -> u32 {
+        self.0.input_privacy_policy()
+    }
     fn dimensions(&self) -> u32 {
         self.0.dimensions()
     }
@@ -59,7 +62,7 @@ pub fn verify_compatibility_profile(
     if !endpoint.supports_bounded_embedding() {
         return Err(VectorWorkflowError::IncompatibleEndpoint);
     }
-    let report = reliquary_vectors::verify_endpoint(profile, &Bounded(endpoint))
+    let report = reliquary_vectors::verify_memory_endpoint(profile, &Bounded(endpoint))
         .map_err(|error| VectorWorkflowError::Probe(error.to_string()))?;
     if report.compatible {
         Ok(())
@@ -104,7 +107,7 @@ pub fn evaluate_memory_vectors(
         if !endpoint.supports_bounded_embedding() {
             return Err(VectorWorkflowError::IncompatibleEndpoint);
         }
-        let report = reliquary_vectors::verify_endpoint(input.profile(), &Bounded(endpoint))
+        let report = reliquary_vectors::verify_memory_endpoint(input.profile(), &Bounded(endpoint))
             .map_err(|e| VectorWorkflowError::Probe(e.to_string()))?;
         if !report.compatible {
             return Err(VectorWorkflowError::IncompatibleEndpoint);
@@ -192,7 +195,7 @@ pub fn evaluate_archive_vectors(
         return Ok(Vec::new());
     }
     if !endpoint.supports_bounded_embedding()
-        || !reliquary_vectors::verify_endpoint(input.profile(), &Bounded(endpoint))
+        || !reliquary_vectors::verify_archive_endpoint(input.profile(), &Bounded(endpoint))
             .map_err(|error| VectorWorkflowError::Probe(error.to_string()))?
             .compatible
     {
@@ -207,7 +210,7 @@ pub fn evaluate_archive_vectors(
             .iter()
             .map(|source| source.text.clone())
             .collect::<Vec<_>>();
-        let vectors = embed_batch_bounded(
+        let vectors = embed_archive_batch_bounded(
             endpoint,
             EmbeddingMode::Document,
             &texts,
