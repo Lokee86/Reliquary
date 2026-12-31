@@ -272,7 +272,7 @@ impl RuntimePolicy {
     }
     pub fn catalog() -> Value {
         json!({"format_version":1,"modes":["automatic","manual","off"],"systems":SYSTEMS,
-        "workers":{"dream":[1,8],"insomnia":[1,8]},"operations":contracts::OPERATIONS,
+        "workers":{"dream":[1,8],"insomnia":[1,8],"entity_extraction":[1,16],"entity_resolution":[1,16]},"operations":contracts::OPERATIONS,
         "dream":{"pool_size":[1,128],"candidates_per_source":[1,12],"maintenance_interval_ms":[250,86400000]},
         "insomnia":{"max_episodes":[1,1024],"lease_duration_ms":[1000,86400000]},
         "archive":{"turns":8,"overlap":2,"passage_bytes":12000},
@@ -301,7 +301,10 @@ impl RuntimePolicy {
                     }
                 };
                 let mut v = json!({"mode":r.mode(s),"origin":origin(|o|o.mode.is_some())});
-                if matches!(s, "dream" | "insomnia") {
+                if matches!(
+                    s,
+                    "dream" | "insomnia" | "entity_extraction" | "entity_resolution"
+                ) {
                     v["workers"] = json!(r.workers(s));
                     v["workers_origin"] = json!(origin(|o| o.workers.is_some()));
                 }
@@ -446,8 +449,12 @@ impl RuntimePolicy {
             )?;
             if let Some(workers) = s.workers {
                 range(
-                    matches!(name.as_str(), "insomnia" | "dream") && (1..=8).contains(&workers),
-                    "workers supported for Dream and Insomnia in 1..=8",
+                    match name.as_str() {
+                        "insomnia" | "dream" => (1..=8).contains(&workers),
+                        "entity_extraction" | "entity_resolution" => (1..=16).contains(&workers),
+                        _ => false,
+                    },
+                    "workers supported for Dream and Insomnia in 1..=8, and Entity stages in 1..=16",
                 )?;
             }
         }

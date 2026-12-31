@@ -151,7 +151,7 @@ pub fn evaluate_identity_pair(
 fn public_endpoint_error(error: GeneralEndpointError) -> EntityResolverError {
     // Transport failures can include a provider body or request coordinates.
     let error = match error {
-        GeneralEndpointError::HttpStatus(_) => error,
+        GeneralEndpointError::HttpStatus(_) | GeneralEndpointError::LocalCapacityTimeout => error,
         GeneralEndpointError::Backpressure { retry_after, .. } => {
             GeneralEndpointError::Backpressure {
                 message: "Entity identity endpoint is busy".into(),

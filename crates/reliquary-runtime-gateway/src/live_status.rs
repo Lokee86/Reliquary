@@ -895,7 +895,8 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
         GatewayError::StaleRelContext | GatewayError::StaleRetrieval => DiagnosticCode::StaleCut,
         GatewayError::OwnerSession(error) if error.is_processing_race() => DiagnosticCode::StaleCut,
         GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
-        GatewayError::PerceptionInference { failure, .. } => {
+        GatewayError::PerceptionInference { failure, .. }
+        | GatewayError::EntityInference { failure } => {
             return DiagnosticDetail::inference(*failure);
         }
         _ => DiagnosticCode::HostUnavailable,

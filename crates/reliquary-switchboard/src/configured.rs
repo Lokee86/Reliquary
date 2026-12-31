@@ -40,6 +40,7 @@ pub enum ConfiguredRuntimeError {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RuntimeEndpointFailure {
+    LocalCapacityTimeout,
     InvalidConfiguration,
     RequestFailed,
     HttpStatus(u16),
@@ -50,6 +51,7 @@ pub enum RuntimeEndpointFailure {
 impl From<&GeneralEndpointError> for RuntimeEndpointFailure {
     fn from(error: &GeneralEndpointError) -> Self {
         match error {
+            GeneralEndpointError::LocalCapacityTimeout => Self::LocalCapacityTimeout,
             GeneralEndpointError::InvalidConfiguration(_) => Self::InvalidConfiguration,
             GeneralEndpointError::Failure(_) => Self::RequestFailed,
             GeneralEndpointError::HttpStatus(status) => Self::HttpStatus(*status),
@@ -64,6 +66,7 @@ impl From<&GeneralEndpointError> for RuntimeEndpointFailure {
 impl From<&DecisionEndpointError> for RuntimeEndpointFailure {
     fn from(error: &DecisionEndpointError) -> Self {
         match error {
+            DecisionEndpointError::LocalCapacityTimeout => Self::LocalCapacityTimeout,
             DecisionEndpointError::InvalidConfiguration(_) => Self::InvalidConfiguration,
             DecisionEndpointError::Failure(_) => Self::RequestFailed,
             DecisionEndpointError::HttpStatus(status) => Self::HttpStatus(*status),
@@ -78,6 +81,7 @@ impl From<&DecisionEndpointError> for RuntimeEndpointFailure {
 impl From<&EmbeddingEndpointError> for RuntimeEndpointFailure {
     fn from(error: &EmbeddingEndpointError) -> Self {
         match error {
+            EmbeddingEndpointError::LocalCapacityTimeout => Self::LocalCapacityTimeout,
             EmbeddingEndpointError::InvalidConfiguration(_) => Self::InvalidConfiguration,
             EmbeddingEndpointError::Failure(_) => Self::RequestFailed,
             EmbeddingEndpointError::HttpStatus(status) => Self::HttpStatus(*status),
@@ -679,6 +683,15 @@ impl ConfiguredRoutes {
         }
         .endpoint
         .clone()
+    }
+
+    /// Return an explicitly configured confidence-bearing Entity Decision route.
+    /// Hosted General adapters cannot supply calibrated choice probabilities.
+    pub fn entity_fast_decision_endpoint(&self) -> Option<Arc<dyn DecisionEndpoint>> {
+        matches!(self.entity.source, Some(ENTITY_DECISION | SHARED))
+            .then(|| self.entity.endpoint.clone())
+            .flatten()
+            .filter(|endpoint| endpoint.supports_choice_probabilities())
     }
 
     pub fn embedding_endpoint(&self) -> Option<Arc<dyn EmbeddingEndpoint>> {
