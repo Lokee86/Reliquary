@@ -201,17 +201,17 @@ pub(crate) fn run_import_stages(
             });
         }
         live.rel.running(LiveStage::Dream);
-        live.rel
-            .native_dream_progress(instance.import_dream_counts_for(
-                owner,
-                owner,
-                import_id,
-                &targets[0].1,
-            )?);
+        let local_dream =
+            instance.import_dream_counts_for(owner, owner, import_id, &targets[0].1)?;
+        let local_settled = local_dream.settled;
+        live.rel.native_dream_progress(local_dream);
+        let mut phy_settled = 0;
         if let Some(destination) = phy {
-            live.owner(false, LiveStage::Dream).native_dream_progress(
-                instance.import_dream_counts_for(owner, destination, import_id, &routed)?,
-            );
+            let phy_dream =
+                instance.import_dream_counts_for(owner, destination, import_id, &routed)?;
+            phy_settled = phy_dream.settled;
+            live.owner(false, LiveStage::Dream)
+                .native_dream_progress(phy_dream);
         }
         if let Some(destination) = routed_phy {
             let settled = instance.with_entity_phy_writer(destination, |writer| {
@@ -229,7 +229,7 @@ pub(crate) fn run_import_stages(
                 report(ImportStage::Dream, StageState::Executed, 0);
                 match settle_phy(profile, dream) {
                     Ok(_) if stopped() => return Ok(ProcessingState::Stopped),
-                    Ok(_) => {}
+                    Ok(count) => phy_settled = count,
                     Err(GatewayError::HostStatusUnknown) => {
                         report(ImportStage::Dream, StageState::Held, 0);
                         return Ok(ProcessingState::Held);
@@ -244,7 +244,7 @@ pub(crate) fn run_import_stages(
         report(
             ImportStage::Dream,
             StageState::Complete,
-            targets[0].1.len() + routed.len(),
+            local_settled + phy_settled,
         );
         let resolution = entities
             .resolve(
@@ -684,10 +684,22 @@ fn verify_import_seal(
             "sealed REL vector coverage is incomplete",
         ));
     }
+    // The sealed coverage check reports durable vectors, not just provider
+    // calls executed during this verification. Empty scopes remain zero.
+    let local_ids = instance.native_import_memory_ids(owner, import_id)?;
+    let mut covered = if local_ids.is_empty() {
+        0
+    } else {
+        instance
+            .with_management_read(owner, false, |read| {
+                read.memory_vector_mapping_counts(profile, &local_ids)
+            })??
+            .1
+    };
     if let Some(phy) = phy {
         let routed = instance.native_import_routed_memory_ids(owner, import_id, phy)?;
         for ids in routed.chunks(VECTOR_BATCH) {
-            instance.with_entity_phy_writer(phy, |writer| {
+            covered += instance.with_entity_phy_writer(phy, |writer| {
                 let active = active_routed_vector_ids(writer, ids)?;
                 let has_vectors = active.is_empty()
                     || writer
@@ -709,7 +721,7 @@ fn verify_import_seal(
                         ));
                     }
                 }
-                Ok(())
+                Ok(active.len())
             })??;
         }
     }
@@ -731,9 +743,8 @@ fn verify_import_seal(
         ..NativeImportPostprocessingPlan::default()
     };
     instance.finish_native_import_postprocessing(owner, import_id, &plan, now_ns())?;
-    for stage in [ImportStage::Vectors, ImportStage::HistoricalFreshness] {
-        report(stage, StageState::Complete, 0);
-    }
+    report(ImportStage::Vectors, StageState::Complete, covered);
+    report(ImportStage::HistoricalFreshness, StageState::Complete, 0);
     report(ImportStage::Relationship, StageState::NotConfigured, 0);
     Ok(profile)
 }

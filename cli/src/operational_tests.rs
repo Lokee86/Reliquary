@@ -946,6 +946,15 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
             .is_some_and(|items| !items.is_empty()),
         "terminal job lost its routed owner cut"
     );
+    for owner in ["status", "destination_status"] {
+        let items = events.last().unwrap()[owner]["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        assert!(
+            items.iter().all(|item| item["state"] == "complete"),
+            "selected Entity target is complete, even while import remains open"
+        );
+    }
+
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
@@ -960,6 +969,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     );
     assert!(stages.iter().all(|stage| stage["state"] == "complete"));
     assert_eq!(stages[0]["completed"], 2);
+    assert_eq!(stages[1]["completed"], 2);
     assert_eq!(stages[2]["completed"], 2);
     assert_eq!(stages[3]["completed"], 1);
     let after_dream = status();
@@ -1016,6 +1026,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);
     assert_eq!(sealed_entity["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(sealed_entity["report"]["stages"][1]["completed"], 2);
     assert_eq!(sealed_entity["report"]["stages"][2]["completed"], 2);
     assert_eq!(sealed_entity["report"]["stages"][3]["state"], "complete");
     assert_eq!(tracked_calls(), sealed_requests);
