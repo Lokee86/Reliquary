@@ -38,7 +38,7 @@ impl GeneralEndpoint for Endpoint {
         if key == "second" && !self.release.load(Ordering::Acquire) {
             return Err(GeneralEndpointError::Backpressure {
                 message: "fixture pause".into(),
-                retry_after: Some(Duration::from_secs(5)),
+                retry_after: Some(Duration::from_secs(15)),
             });
         }
         let mut turns = serde_json::Map::new();
