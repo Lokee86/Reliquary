@@ -139,3 +139,5 @@ Archive passage preparation redacts the original whole turn before clipping, acc
 ## Notes
 
 Format conversion and migration commands are specified by the relevant reference/operations owners; this page only identifies the normal runtime ownership boundary.
+
+Perception audit history exposes a content-safe proof of the exact accepted publication version and digest, including checkpoint-only audit records. Verification searches validated history by publication version rather than substituting the newest checkpoint, so later legitimate publishes do not invalidate historical import receipts and a restored or divergent owner cannot falsely satisfy them.
