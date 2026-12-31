@@ -297,6 +297,52 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
             .foreground,
         status.foreground
     );
+    // Stage a distinct later import into the exact same REL before touching
+    // the held tail. Its own receipt must not overwrite the first import.
+    let next_source = temp.path().join("next.json");
+    fs::write(&next_source, json!({
+        "schema":"reliquary-native-live-2day-v1","window_start":"1970-01-01T00:00:05Z","window_end_exclusive":"1970-01-01T00:00:07Z",
+        "conversations":[{"id":"later","title":"Later"}],
+        "turns":[{"conversation_id":"later","id":"later1","role":"user","timestamp_ns":5000000001i64,"content":"first fixture later","branch_id":"main","canonical":true}],
+        "branches":[{"conversation_id":"later","id":"main","leaf_node_id":"later1","canonical":true}],
+        "episodes":[{"conversation_id":"later","start_node_id":"later1","end_node_id":"later1","turn_count":1}]
+    }).to_string()).unwrap();
+    let next = instance
+        .stage_native_import(
+            owner,
+            NativeImportPlan::from_path(&next_source, NativeImportFormat::Normalized, None)
+                .unwrap(),
+        )
+        .unwrap();
+    let next_request = ImportLifecycleRequest {
+        owner,
+        import_id: next.import_id,
+        destination: None,
+        plan: ImportLifecyclePlan::default(),
+        resume_paused: false,
+    };
+    let next_status = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime(),
+            &next_request,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(
+        next_status.disposition,
+        ImportLifecycleDisposition::Complete
+    );
+    assert_eq!(
+        lifecycle
+            .status(&instance, &request)
+            .unwrap()
+            .unwrap()
+            .foreground,
+        status.foreground
+    );
     request.resume_paused = false;
     let before_background = calls.lock().unwrap().clone();
     let tail = lifecycle
@@ -685,4 +731,152 @@ fn managed_stage_receipt_distinguishes_completed_held_and_dependency_deferred_ow
     assert_eq!((e.completed, e.held, e.deferred), (1, 0, 1));
     assert_ne!(perception[1].disposition, ManagedOwnerDisposition::Complete);
     assert_ne!(ego[1].disposition, ManagedOwnerDisposition::Complete);
+}
+
+#[test]
+fn all_held_native_import_does_not_claim_managed_ego_or_audit_completion() {
+    fs::create_dir_all(".test-tmp").unwrap();
+    let temp = tempfile::tempdir_in(".test-tmp").unwrap();
+    let rel_path = temp.path().join("all-held.rel");
+    let phy_path = temp.path().join("all-held.phy");
+    let source = temp.path().join("held.json");
+    drop(Rel::create(&rel_path).unwrap());
+    drop(crate::Phylactery::create(&phy_path).unwrap());
+    let open = || {
+        let gateway = Gateway::new();
+        let owner = gateway
+            .mount_rel(&Rel::open(&rel_path).unwrap(), true)
+            .unwrap();
+        let phy = gateway
+            .mount_phylactery(&crate::Phylactery::open(&phy_path).unwrap(), true)
+            .unwrap();
+        let token = "all-held-managed-fixture-local-credential-0123456789";
+        let (admission, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+            "fixture",
+            token,
+            [
+                OwnerGrant::ManageRel(owner),
+                OwnerGrant::OperateRel(owner),
+                OwnerGrant::OperatePhylactery(phy),
+            ],
+        )])
+        .install(&gateway)
+        .unwrap();
+        let instance = admission.authenticate(token).unwrap();
+        (gateway, owner, phy, instance)
+    };
+    fs::write(&source, json!({
+        "schema":"reliquary-native-live-2day-v1","window_start":"1970-01-01T00:00:01Z","window_end_exclusive":"1970-01-01T00:00:03Z",
+        "conversations":[{"id":"held","title":"Held"}],
+        "turns":[{"conversation_id":"held","id":"h1","role":"user","timestamp_ns":1000000001i64,"content":"held fixture","branch_id":"main","canonical":true}],
+        "branches":[{"conversation_id":"held","id":"main","leaf_node_id":"h1","canonical":true}],
+        "episodes":[{"conversation_id":"held","start_node_id":"h1","end_node_id":"h1","turn_count":1}]
+    }).to_string()).unwrap();
+    let (gateway, owner, phy, instance) = open();
+    let staged = instance
+        .stage_native_import(
+            owner,
+            NativeImportPlan::from_path(&source, NativeImportFormat::Normalized, None).unwrap(),
+        )
+        .unwrap();
+    drop(instance);
+    drop(gateway);
+    {
+        let mut writer = RelWriter::open_path_current(&rel_path).unwrap();
+        let episode = EpisodeId(staged.episode_ids[0]);
+        let now = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+        )
+        .unwrap();
+        let claim = writer
+            .claim_native_import_episode(
+                &staged.import_id,
+                episode,
+                "fixture hold",
+                now,
+                120_000_000_000,
+            )
+            .unwrap();
+        writer
+            .hold_native_import_claim(
+                &staged.import_id,
+                &claim,
+                now + 1,
+                "synthetic review exception".into(),
+                None,
+            )
+            .unwrap();
+    }
+    let calls = Arc::new(Mutex::new(BTreeMap::new()));
+    let runtime = ConfiguredRuntime::hosted(
+        Arc::new(Endpoint {
+            calls: calls.clone(),
+            release: Arc::new(AtomicBool::new(true)),
+        }),
+        Arc::new(Embedding),
+        HostedInferenceIdentity::new(
+            "fixture",
+            "fixture",
+            "fixture",
+            "fixture",
+            2,
+            HostedEmbeddingInputSemantics::Shared,
+            EmbeddingNormalization::L2,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let (gateway, _, _, instance) = open();
+    let lifecycle = ImportLifecycle::new(temp.path()).unwrap();
+    let request = ImportLifecycleRequest {
+        owner,
+        import_id: staged.import_id,
+        destination: Some(phy),
+        plan: ImportLifecyclePlan {
+            perception: true,
+            ego: true,
+        },
+        resume_paused: false,
+    };
+    let status = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime,
+            &request,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(status.disposition, ImportLifecycleDisposition::Complete);
+    let receipt = status.foreground.as_ref().unwrap();
+    assert!(receipt.completed_with_outstanding);
+    assert!(
+        receipt
+            .perception
+            .iter()
+            .chain(&receipt.ego)
+            .all(
+                |outcome| outcome.disposition == ManagedOwnerDisposition::DependencyDeferred
+                    && outcome.diagnostic_code.as_deref() == Some("native_dependency_deferred")
+            )
+    );
+    assert!(
+        calls.lock().unwrap().is_empty(),
+        "no accepted source work must not dispatch managed or held inference"
+    );
+    drop(instance);
+    drop(gateway);
+    let (_, _, _, instance) = open();
+    assert_eq!(
+        lifecycle
+            .status(&instance, &request)
+            .unwrap()
+            .unwrap()
+            .foreground,
+        status.foreground
+    );
 }
