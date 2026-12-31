@@ -46,10 +46,6 @@ struct Provider {
 }
 
 impl Provider {
-    fn start() -> Self {
-        Self::with_fault(ProcessingFault::None)
-    }
-
     fn with_fault(fault: ProcessingFault) -> Self {
         Self::with_limit(fault, 64)
     }
@@ -201,6 +197,13 @@ fn provider_reply(request: &Value, fault: ProcessingFault) -> Value {
         return json!({"data":data});
     }
     if let Some(state) = request.get("state") {
+        if request["questions"]["resolution"]["criteria"]["unresolved"].is_string() {
+            // Existing named mention on the second import exercises the real
+            // Decision fast path. This nonterminal answer leaves the separate
+            // General resolver authoritative, as in the production contract.
+            return json!({"answers":{"resolution":{"type":"choice","choice":"unresolved",
+                "probabilities":{"unresolved":1.0}}}});
+        }
         return decision_reply(state);
     }
 
