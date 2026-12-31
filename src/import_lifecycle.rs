@@ -84,6 +84,10 @@ struct Journal {
     destination: Option<OwnerId>,
     plan: ImportLifecyclePlan,
     status: ImportLifecycleStatus,
+    #[serde(default)]
+    perception_receipt: Option<[u64; 4]>,
+    #[serde(default)]
+    ego_receipt: Option<[u64; 2]>,
 }
 
 pub struct ImportLifecycle {
@@ -106,6 +110,7 @@ impl Drop for Lease {
 enum Attempt {
     Complete,
     Paused,
+    WaitForLease,
     Held(&'static str),
     Failed(&'static str),
     Retry {
@@ -225,6 +230,8 @@ impl ImportLifecycle {
             history,
             destination: request.destination,
             plan: request.plan,
+            perception_receipt: None,
+            ego_receipt: None,
             status: ImportLifecycleStatus {
                 phase: ImportLifecyclePhase::Native,
                 disposition: ImportLifecycleDisposition::Running,
@@ -320,6 +327,9 @@ impl ImportLifecycle {
         request: &ImportLifecycleRequest,
     ) -> Result<Option<ImportLifecycleStatus>, ProductError> {
         let (journal, is_new) = self.prepare(instance, request, true)?;
+        if !is_new && journal.status.disposition == ImportLifecycleDisposition::Complete {
+            self.confirm_complete(instance, request, &journal)?;
+        }
         Ok((!is_new).then_some(journal.status))
     }
 
@@ -388,7 +398,7 @@ impl ImportLifecycle {
                     | ImportLifecycleDisposition::Paused
             ) {
                 if journal.status.disposition == ImportLifecycleDisposition::Complete {
-                    self.confirm_complete(instance, request)?;
+                    self.confirm_complete(instance, request, &journal)?;
                 }
                 return Ok(journal.status);
             }
@@ -455,7 +465,9 @@ impl ImportLifecycle {
                 Ok(attempt) => attempt,
                 Err(error) => {
                     let detail = error.safe_diagnostic();
-                    if detail.blocks_provider() {
+                    if detail.code() == crate::DiagnosticCode::ProcessingLeaseBusy {
+                        Attempt::WaitForLease
+                    } else if detail.blocks_provider() {
                         Attempt::Held(detail.code().as_str())
                     } else if detail.is_processing_retry() {
                         Attempt::Retry {
@@ -470,6 +482,39 @@ impl ImportLifecycle {
             };
             match attempt {
                 Attempt::Complete => {
+                    if matches!(
+                        journal.status.phase,
+                        ImportLifecyclePhase::Perception | ImportLifecyclePhase::Ego
+                    ) {
+                        let phy = request
+                            .destination
+                            .ok_or_else(|| invalid("managed lifecycle requires PHY"))?;
+                        let status = instance.managed_audit_status(request.owner, phy)?;
+                        match journal.status.phase {
+                            ImportLifecyclePhase::Perception => {
+                                if !managed::perception_complete(&status) {
+                                    return Err(ProductError::new(
+                                        ProductErrorKind::Stale,
+                                        "Perception completion changed before recording its receipt",
+                                    ));
+                                }
+                                journal.perception_receipt = Some(perception_cut(&status));
+                            }
+                            ImportLifecyclePhase::Ego => {
+                                if !status.rel_ego_current || !status.phy_ego_current {
+                                    return Err(ProductError::new(
+                                        ProductErrorKind::Stale,
+                                        "Ego completion changed before recording its receipt",
+                                    ));
+                                }
+                                journal.ego_receipt =
+                                    Some(ego_cut(&status).ok_or_else(|| {
+                                        invalid("Ego completion receipt missing")
+                                    })?);
+                            }
+                            _ => {}
+                        }
+                    }
                     journal.status.phase = match journal.status.phase {
                         ImportLifecyclePhase::Native if request.plan.perception => {
                             ImportLifecyclePhase::Perception
@@ -488,6 +533,14 @@ impl ImportLifecycle {
                     }
                 }
                 Attempt::Paused => journal.status.disposition = ImportLifecycleDisposition::Paused,
+                Attempt::WaitForLease => {
+                    journal.status.disposition = ImportLifecycleDisposition::Deferred;
+                    journal.status.stage = Some(phase_key(journal.status.phase).into());
+                    journal.status.diagnostic_code = Some("processing_lease_busy".into());
+                    journal.status.retry_at_unix_ms = Some(now_ms()?.saturating_add(1000));
+                    // Admission contention has done no model work. Do not consume
+                    // the bounded failure budget while another owner owns the PHY.
+                }
                 Attempt::Held(code) => {
                     journal.status.disposition = ImportLifecycleDisposition::Held;
                     journal.status.diagnostic_code = Some(code.into());
@@ -533,6 +586,7 @@ impl ImportLifecycle {
         &self,
         instance: &Instance,
         request: &ImportLifecycleRequest,
+        journal: &Journal,
     ) -> Result<(), ProductError> {
         let native = instance
             .native_import_status(request.owner, &request.import_id)?
@@ -542,11 +596,25 @@ impl ImportLifecycle {
             && (request.plan.perception || request.plan.ego)
         {
             let status = instance.managed_audit_status(request.owner, phy)?;
+            // The original completion is historical; later valid owner work
+            // may advance the frontier but must not invalidate its receipt.
             if request.plan.perception {
-                verified &= managed::perception_complete(&status);
+                verified &= journal.perception_receipt.is_some_and(|receipt| {
+                    perception_cut(&status)
+                        .iter()
+                        .zip(receipt)
+                        .all(|(actual, expected)| *actual >= expected)
+                });
             }
             if request.plan.ego {
-                verified &= status.rel_ego_current && status.phy_ego_current;
+                verified &= journal.ego_receipt.is_some_and(|receipt| {
+                    ego_cut(&status).is_some_and(|actual| {
+                        actual
+                            .iter()
+                            .zip(receipt)
+                            .all(|(actual, expected)| *actual >= expected)
+                    })
+                });
             }
         }
         if verified {
@@ -554,7 +622,7 @@ impl ImportLifecycle {
         } else {
             Err(ProductError::new(
                 ProductErrorKind::Stale,
-                "lifecycle completion does not match current durable owner receipts",
+                "lifecycle completion does not match durable owner receipts",
             ))
         }
     }
@@ -626,6 +694,18 @@ impl ImportLifecycle {
             _ => Attempt::Held("processing_incomplete"),
         })
     }
+}
+
+fn perception_cut(status: &ManagedAuditStatus) -> [u64; 4] {
+    [
+        status.rel_perception.observation_version,
+        status.rel_perception.settlement_version,
+        status.phy_perception.observation_version,
+        status.phy_perception.settlement_version,
+    ]
+}
+fn ego_cut(status: &ManagedAuditStatus) -> Option<[u64; 2]> {
+    Some([status.rel_ego_revision?, status.phy_ego_revision?])
 }
 
 fn phase_key(phase: ImportLifecyclePhase) -> &'static str {

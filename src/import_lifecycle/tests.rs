@@ -453,3 +453,147 @@ fn later_stage_retry_journal_survives_reopen_without_reextracting() {
         NativeImportState::Completed
     );
 }
+
+struct HoldRoute;
+impl GeneralEndpoint for HoldRoute {
+    fn model(&self) -> &str {
+        "fixture"
+    }
+    fn complete_json(
+        &self,
+        _: &str,
+        _: &str,
+        _: &str,
+        _: &Value,
+    ) -> Result<Value, GeneralEndpointError> {
+        Err(GeneralEndpointError::Backpressure {
+            message: "fixture admission holder".into(),
+            retry_after: Some(Duration::from_secs(2)),
+        })
+    }
+}
+#[test]
+fn shared_phy_lease_contention_waits_without_consuming_retry_budget() {
+    fs::create_dir_all(".test-tmp").unwrap();
+    let temp = tempfile::tempdir_in(".test-tmp").unwrap();
+    let source = temp.path().join("fixture.json");
+    let a = Rel::create(temp.path().join("a.rel")).unwrap();
+    let b = Rel::create(temp.path().join("b.rel")).unwrap();
+    let phy = crate::Phylactery::create(temp.path().join("shared.phy")).unwrap();
+    let gateway = Gateway::new();
+    let a = gateway.mount_rel(&a, true).unwrap();
+    let b = gateway.mount_rel(&b, true).unwrap();
+    let phy = gateway.mount_phylactery(&phy, true).unwrap();
+    let token = "shared-phy-lifecycle-fixture-credential-01234567890123456789";
+    let (adapter, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+        "fixture",
+        token,
+        [
+            OwnerGrant::OperateRel(a),
+            OwnerGrant::OperateRel(b),
+            OwnerGrant::OperatePhylactery(phy),
+        ],
+    )])
+    .install(&gateway)
+    .unwrap();
+    let instance = adapter.authenticate(token).unwrap();
+    fs::write(&source,json!({
+        "schema":"reliquary-native-live-2day-v1","window_start":"1970-01-01T00:00:01Z","window_end_exclusive":"1970-01-01T00:00:04Z",
+        "conversations":[{"id":"a","title":"First"}],
+        "turns":[{"conversation_id":"a","id":"a1","role":"user","timestamp_ns":1000000001i64,"content":"first fixture","branch_id":"main","canonical":true}],
+        "branches":[{"conversation_id":"a","id":"main","leaf_node_id":"a1","canonical":true}],
+        "episodes":[{"conversation_id":"a","start_node_id":"a1","end_node_id":"a1","turn_count":1}]
+    }).to_string()).unwrap();
+    let source_plan =
+        || NativeImportPlan::from_path(&source, NativeImportFormat::Normalized, None).unwrap();
+    let first = instance.stage_native_import(a, source_plan()).unwrap();
+    let second = instance.stage_native_import(b, source_plan()).unwrap();
+    let identity = || {
+        HostedInferenceIdentity::new(
+            "fixture",
+            "fixture",
+            "fixture",
+            "fixture",
+            2,
+            HostedEmbeddingInputSemantics::Shared,
+            EmbeddingNormalization::L2,
+        )
+        .unwrap()
+    };
+    let holder =
+        ConfiguredRuntime::hosted(Arc::new(HoldRoute), Arc::new(Embedding), identity()).unwrap();
+    let active = instance
+        .start_import_processing_unattended(
+            a,
+            &holder,
+            ProcessOptions {
+                import_id: Some(first.import_id.clone()),
+                destination: Some(phy),
+                ..Default::default()
+            },
+            false,
+        )
+        .unwrap();
+    let calls = Arc::new(Mutex::new(BTreeMap::new()));
+    let runtime = ConfiguredRuntime::hosted(
+        Arc::new(Endpoint {
+            calls: calls.clone(),
+            release: Arc::new(AtomicBool::new(true)),
+        }),
+        Arc::new(Embedding),
+        identity(),
+    )
+    .unwrap();
+    let lifecycle = ImportLifecycle::new(temp.path()).unwrap();
+    let mut request = ImportLifecycleRequest {
+        owner: b,
+        import_id: second.import_id,
+        destination: Some(phy),
+        plan: ImportLifecyclePlan::default(),
+        resume_paused: false,
+    };
+    let stop = AtomicBool::new(false);
+    let paused = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime,
+            &request,
+            &stop,
+            |status, _, _| {
+                if status.diagnostic_code.as_deref() == Some("processing_lease_busy") {
+                    stop.store(true, Ordering::Release);
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(paused.disposition, ImportLifecycleDisposition::Paused);
+    assert!(
+        paused.retry_counts.is_empty(),
+        "lease contention causes no provider failure"
+    );
+    assert!(calls.lock().unwrap().is_empty());
+    active.request_stop();
+    let _ = active.join().unwrap();
+    request.resume_paused = true;
+    let complete = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime,
+            &request,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(complete.disposition, ImportLifecycleDisposition::Complete);
+    assert!(complete.retry_counts.is_empty());
+    assert_eq!(calls.lock().unwrap()["first"], 1);
+    assert_eq!(
+        instance
+            .processing_status(a, Some(&first.import_id))
+            .unwrap()
+            .complete,
+        0
+    );
+}

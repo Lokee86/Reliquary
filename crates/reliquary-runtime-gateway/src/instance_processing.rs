@@ -516,10 +516,8 @@ impl Gateway {
             .chain(destination)
             .map(|owner| (owner, PROCESSING_LEASE))
             .collect::<Vec<_>>();
-        let _lease =
-            ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?.ok_or_else(|| {
-                GatewayError::HostAdapter("owner processing is already active".into())
-            })?;
+        let _lease = ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?
+            .ok_or_else(|| GatewayError::ProcessingLeaseBusy)?;
         let worker = format!("saved-episode-{}", uuid::Uuid::new_v4());
         let claim = instance.with_rel_writer(owner, |writer| {
             writer.claim_targeted_native_import_episode(
@@ -702,10 +700,8 @@ impl Gateway {
             .chain(options.destination)
             .map(|owner| (owner, PROCESSING_LEASE))
             .collect::<Vec<_>>();
-        let lease =
-            ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?.ok_or_else(|| {
-                GatewayError::HostAdapter("owner processing is already active".into())
-            })?;
+        let lease = ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?
+            .ok_or_else(|| GatewayError::ProcessingLeaseBusy)?;
         if let Some(id) = options.import_id.as_deref() {
             instance.with_rel_writer(owner, |writer| {
                 writer.bind_native_import_processing(
@@ -1282,6 +1278,21 @@ impl Instance {
         // even when another Episode was already due before the throttle.
         if import_id.is_some() {
             let progress = self.insomnia_progress(owner, import_id)?;
+            // A route-wide authorization refusal wins over any retryable
+            // cooldown. Explicit named recovery remains a separate policy.
+            if target.is_none()
+                && let Some(detail) = progress
+                    .provider_block
+                    .and_then(DiagnosticDetail::restored_insomnia_block)
+            {
+                return Ok((
+                    progress,
+                    Some(InsomniaProviderStop {
+                        detail,
+                        deadline_ns: None,
+                    }),
+                ));
+            }
             if let Some(pause) = progress.provider_pause
                 && let Some(detail) = DiagnosticDetail::restored_insomnia_pause(pause)
             {

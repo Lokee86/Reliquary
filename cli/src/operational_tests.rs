@@ -706,25 +706,30 @@ fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reem
     let imported = cli.json(&[
         "rel", "import", rel, "--source", input, "--format", "chatgpt",
     ]);
-    let process = [
-        "rel",
-        "process",
-        rel,
-        "--config",
-        config,
-        "--until",
-        "ready",
-        "--import",
-        imported["import_id"].as_str().unwrap(),
-        "--phy",
-        phy,
-        "--max-episodes",
-        "1",
-    ];
-    let (ok, output) = cli.execute(&process, b"").unwrap();
+    // The one-click import must preserve the existing native report projection.
+    let (ok, output) = cli
+        .execute(
+            &[
+                "rel",
+                "import",
+                rel,
+                "--source",
+                input,
+                "--format",
+                "chatgpt",
+                "--process",
+                "--config",
+                config,
+                "--phy",
+                phy,
+            ],
+            b"",
+        )
+        .unwrap();
     assert!(!ok);
     assert!(!output.contains("UNTRUSTED_FIXTURE_SENTINEL"));
-    let held: Value = serde_json::from_str(&output).unwrap();
+    let response: Value = serde_json::from_str(&output).unwrap();
+    let held = &response["processing"];
     assert_eq!(held["report"]["state"], "held");
     let blocked = &held["report"]["blocked"];
     assert_eq!(blocked["provider_status"], 403);
@@ -757,7 +762,21 @@ fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reem
     assert!(vectors > 0);
     let extraction = count("insomnia_memory_entity_mentions");
     // An explicit operator retry uses the same accepted owners and vectors.
-    assert_eq!(cli.json(&process)["report"]["state"], "ready");
+    let resumed = cli.json(&[
+        "rel",
+        "work",
+        "lifecycle",
+        rel,
+        "--import",
+        imported["import_id"].as_str().unwrap(),
+        "--phy",
+        phy,
+        "--config",
+        config,
+        "--resume-paused",
+    ]);
+    assert_eq!(resumed["report"]["state"], "ready");
+    assert_eq!(resumed["status"]["disposition"], "complete");
     assert_eq!(count("embedding_imported_memory"), vectors);
     assert_eq!(count("insomnia_memory_entity_mentions"), extraction);
 }
@@ -1631,6 +1650,8 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         "chatgpt",
         "--process",
         "--managed",
+        "--wait-seconds",
+        "30",
         "--phy",
         lifecycle_phy,
         "--profile-dir",
@@ -1639,6 +1660,7 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         config,
     ]);
     assert_eq!(lifecycle["processing"]["status"]["disposition"], "complete");
+    assert_eq!(lifecycle["processing"]["report"]["state"], "ready");
     let lifecycle_id = lifecycle["import_id"].as_str().unwrap();
     let audit = cli.json(&[
         "rel",
@@ -1650,6 +1672,31 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     ]);
     assert_eq!(audit["durable"]["rel_ego_current"], true);
     assert_eq!(audit["durable"]["phy_ego_current"], true);
+    // Later source work makes the current summary stale but does not undo this
+    // completed import receipt or cause its managed phases to repeat.
+    cli.json(&[
+        "rel",
+        "memory",
+        "add",
+        lifecycle_rel,
+        "--title",
+        "Later project fact",
+        "--content",
+        "A later fact belongs to the next import.",
+        "--category",
+        "project",
+        "--type",
+        "fact",
+    ]);
+    let changed = cli.json(&[
+        "rel",
+        "managed",
+        "status",
+        lifecycle_rel,
+        "--phy",
+        lifecycle_phy,
+    ]);
+    assert_eq!(changed["durable"]["rel_ego_current"], false);
     let before_resume = provider.requests.load(Ordering::Relaxed);
     let reopened = cli.json(&[
         "rel",

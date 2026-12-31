@@ -250,7 +250,8 @@ impl From<GatewayError> for ProductError {
             | GatewayError::PerceptionInference { .. }
             | GatewayError::EntityInference { .. }
             | GatewayError::RegistryPoisoned
-            | GatewayError::HostAdapter(_) => ProductErrorKind::Unavailable,
+            | GatewayError::HostAdapter(_)
+            | GatewayError::ProcessingLeaseBusy => ProductErrorKind::Unavailable,
             GatewayError::UnsupportedHostCapability(_)
             | GatewayError::IncompleteHostContract(_) => ProductErrorKind::Unsupported,
             GatewayError::InvalidPrincipal
@@ -275,6 +276,9 @@ impl From<GatewayError> for ProductError {
             } => DiagnosticDetail::inference_at(*failure, *stage, *route, *counts),
             GatewayError::HostStatusUnknown => {
                 DiagnosticDetail::new(DiagnosticCode::DeliveryUnconfirmed)
+            }
+            GatewayError::ProcessingLeaseBusy => {
+                DiagnosticDetail::new(DiagnosticCode::ProcessingLeaseBusy)
             }
             GatewayError::ExternalSource(ExternalSourceError::TemporalDecisionBackpressure {
                 retry_after_ns,

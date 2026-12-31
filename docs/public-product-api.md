@@ -404,3 +404,5 @@ The explicitly scoped `Instance::managed_stage_availability` check distinguishes
 ### Import lifecycle
 
 ImportLifecycle records the caller-selected ImportLifecyclePlan in a private profile-local journal keyed by the authenticated principal, REL history, accepted import receipt, exact imported batch and destination PHY. Use run with the same authenticated Instance and a dedicated Gateway for managed work. The native stage, Perception and Ego remain separately selected and durably checkpointed; failures retain safe code and absolute retry eligibility. The journal does not authorize data access or replace owner receipts. The governed host uses its existing source controls and publication fence.
+
+A lifecycle lease wait is a typed admission outcome, distinct from the bounded provider retry budget. Completed managed stage revisions and observation/settlement clocks are recorded and revalidated on reopen even after a later import advances the same owner. CLI processing receipts retain the native report.

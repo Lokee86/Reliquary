@@ -109,8 +109,10 @@ pub(crate) fn run_staged(
     };
     let interrupt = interruption::InterruptGuard::install()?;
     let mut last = None;
+    let mut last_report = None;
     let mut when = Instant::now();
     let result=lifecycle.run(&host.gateway,&host.instance,runtime,&request,interrupt.flag(),|status,processing,managed|{
+        if let Some(report)=processing {last_report=Some((*report).clone());}
         let current=(status.phase,status.disposition);
         if last!=Some(current)||when.elapsed()>=Duration::from_secs(1) {
             eprintln!("{}",json!({"operation":"import_lifecycle_progress","status":status,"processing":processing,"managed":managed}));
@@ -118,7 +120,7 @@ pub(crate) fn run_staged(
         }
     })?;
     Ok(
-        json!({"operation":"import_lifecycle","import_id":id,"ok":result.disposition==ImportLifecycleDisposition::Complete,"status":result,
+        json!({"operation":"process","until":"ready","import_id":id,"ok":result.disposition==ImportLifecycleDisposition::Complete,"status":result,"report":last_report,
         "insomnia":host.instance.processing_status(host.rel,Some(id))?}),
     )
 }

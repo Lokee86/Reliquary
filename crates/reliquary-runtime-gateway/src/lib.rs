@@ -140,6 +140,8 @@ pub enum GatewayError {
     NativeImportConflict,
     RegistryPoisoned,
     WriterUnavailable,
+    /// The exact REL or its authorized PHY already has a processing lease.
+    ProcessingLeaseBusy,
 }
 impl fmt::Display for GatewayError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -221,6 +223,7 @@ impl fmt::Display for GatewayError {
             }
             Self::RegistryPoisoned => f.write_str("gateway owner registry is unavailable"),
             Self::WriterUnavailable => f.write_str("owner writer session is unavailable"),
+            Self::ProcessingLeaseBusy => f.write_str("owner processing is already active"),
         }
     }
 }

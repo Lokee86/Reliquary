@@ -169,3 +169,5 @@ Add owner/domain semantics to Application or the relevant semantic package, not 
 ## Notes
 
 The adapter trait defines obligations for an integration. It cannot establish that an external host implementation satisfies them.
+
+The lifecycle treats owner processing lease contention as a distinct wait, not a failed stage or inference retry. A shared PHY remains exclusively leased by its current owner job; waiting jobs revalidate their exact accepted receipt and grants before retrying admission. A confirmed route refusal wins over any persisted peer cooldown. The countdown is derived from the stored deadline, not falsely presented as a provider-supplied hint.

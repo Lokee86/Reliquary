@@ -98,6 +98,7 @@ pub enum DiagnosticCode {
     StaleCut,
     Conflict,
     WriterUnavailable,
+    ProcessingLeaseBusy,
     PublicationCollision,
     Io,
     Verification,
@@ -191,6 +192,11 @@ impl DiagnosticCode {
                 "conflict",
                 "The operation conflicts with current owner state.",
                 None,
+            ),
+            Self::ProcessingLeaseBusy => (
+                "processing_lease_busy",
+                "The exact REL or destination PHY already has an active processing lease.",
+                Wait,
             ),
             Self::WriterUnavailable => (
                 "writer_unavailable",
@@ -514,8 +520,9 @@ impl DiagnosticDetail {
         let detail = Self {
             provider_status: pause.provider_status,
             ..Self::new(code)
-        }
-        .delay(Duration::from_millis(pause.retry_ms));
+        };
+        // The durable deadline includes local backoff, not necessarily a
+        // provider-supplied retry-after hint. Report countdown separately.
         detail.pauses_provider().then_some(detail)
     }
 
