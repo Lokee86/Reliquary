@@ -1186,6 +1186,15 @@ fn foreground_round_pins_accepted_siblings_and_preserves_retry_and_hold() {
         .native_import_missing_memory_vectors(id, profile)
         .unwrap();
     assert_eq!(missing.len(), 2);
+    for memory in &missing {
+        let record = writer
+            .read_session()
+            .current_memory(*memory)
+            .unwrap()
+            .record;
+        assert_eq!(record.source_time_ns, Some(retry.turns[0].timestamp_ns));
+        assert_eq!(record.source_episode_id, Some(pending[1].0));
+    }
     let rows = memory_vectors(writer.read_session(), &missing);
     writer
         .publish_native_import_memory_vectors(id, profile, &rows)
