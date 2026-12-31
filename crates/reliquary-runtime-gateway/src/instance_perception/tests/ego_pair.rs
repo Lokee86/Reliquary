@@ -259,6 +259,59 @@ fn mounted_ego_phy_refresh_waits_for_five_distinct_accepted_memories() {
     fs::remove_file(profile_dir.join("ego-pending.sqlite3")).unwrap();
 }
 
+#[test]
+fn explicit_phy_ego_import_resumes_below_cadence_checkpoint() {
+    let fixture = Fixture::new();
+    let phy_path = fixture.path.with_extension("phy");
+    drop(PhyWriter::create_path(&phy_path, AUDIT_PHY).unwrap());
+    {
+        let mut container = Container::open_writer(&phy_path).unwrap();
+        publish_accepted_phy_memory(&mut container, 0);
+    }
+    let profile_dir = fixture.path.with_extension("sqlite");
+    fs::create_dir(&profile_dir).unwrap();
+    let (gateway, instance, phy, mut worker) = start_mounted_phy_worker(&phy_path, &profile_dir);
+    wait_for_phy_revision(&instance, phy, 1);
+    worker.stop().unwrap();
+    drop(instance);
+    drop(gateway);
+    {
+        let mut container = Container::open_writer(&phy_path).unwrap();
+        publish_accepted_phy_memory(&mut container, 1);
+    }
+    let (gateway, instance, phy, mut worker) = start_mounted_phy_worker(&phy_path, &profile_dir);
+    wait_for_phy_waiting_checkpoint(&profile_dir, phy);
+    assert_eq!(
+        instance
+            .inspect_ego_phy_summary(phy, None)
+            .unwrap()
+            .unwrap()
+            .revision,
+        1
+    );
+    worker.stop().unwrap();
+    drop(instance);
+    drop(gateway);
+    let (gateway, instance, phy, mut worker) =
+        start_mounted_phy_worker_with_refresh(&phy_path, &profile_dir, true);
+    let summary = wait_for_phy_revision(&instance, phy, 2);
+    assert_eq!(summary.completion.cut.memory_version, 2);
+    worker.stop().unwrap();
+    drop(instance);
+    drop(gateway);
+    let reopened = PhySession::open_path_current(&phy_path).unwrap();
+    assert_eq!(
+        reopened
+            .ego_phy_summary()
+            .unwrap()
+            .completion
+            .cut
+            .memory_version,
+        2
+    );
+    fs::remove_file(profile_dir.join("ego-pending.sqlite3")).unwrap();
+}
+
 fn publish_accepted_phy_memory(container: &mut Container, index: u64) -> MemoryRecord {
     publish_phy_evidence(container, index, PROFILE_EVIDENCE)
 }
@@ -522,11 +575,19 @@ fn start_mounted_phy_worker(
     phy_path: &Path,
     profile_dir: &Path,
 ) -> (Gateway, Arc<Instance>, OwnerId, EgoWorkerHandle) {
+    start_mounted_phy_worker_with_refresh(phy_path, profile_dir, false)
+}
+
+fn start_mounted_phy_worker_with_refresh(
+    phy_path: &Path,
+    profile_dir: &Path,
+    refresh_phy_below_cadence: bool,
+) -> (Gateway, Arc<Instance>, OwnerId, EgoWorkerHandle) {
     let gateway = Gateway::new();
     let phy = gateway.mount_writable_phylactery_current(phy_path).unwrap();
     let instance = Arc::new(gateway.instance("alice", [], [phy]).unwrap());
     let worker = gateway
-        .start_ego_worker(
+        .start_ego_worker_with_phy_refresh(
             instance.clone(),
             phy,
             vec![],
@@ -538,6 +599,8 @@ fn start_mounted_phy_worker(
                 embedding_profile: [5; 32],
                 count_tokens: Arc::new(|text| text.len() as u64),
             },
+            None,
+            refresh_phy_below_cadence,
         )
         .unwrap();
     (gateway, instance, phy, worker)
@@ -721,7 +784,7 @@ fn shared_phy_managed_status_distinguishes_one_change_and_fifth_change() {
     }
     let profile = fixture.path.with_extension("sqlite");
     fs::create_dir(&profile).unwrap();
-    let run = |expected_revision: u64, exact_current: bool| {
+    let run = |expected_revision: u64, exact_current: bool, explicit_import: bool| {
         let gateway = Gateway::new();
         let rel = gateway
             .mount_writable_reliquary_current(&fixture.path)
@@ -761,7 +824,7 @@ fn shared_phy_managed_status_distinguishes_one_change_and_fifth_change() {
             .start_phy_perception(&lifecycle, instance.clone(), phy)
             .unwrap();
         let mut ego = gateway
-            .start_ego_worker_with_perception(
+            .start_ego_worker_with_phy_refresh(
                 instance.clone(),
                 phy,
                 vec![],
@@ -774,6 +837,7 @@ fn shared_phy_managed_status_distinguishes_one_change_and_fifth_change() {
                     count_tokens: Arc::new(|text| text.len() as u64),
                 },
                 Some(&lifecycle),
+                explicit_import,
             )
             .unwrap();
 
@@ -781,7 +845,7 @@ fn shared_phy_managed_status_distinguishes_one_change_and_fifth_change() {
         loop {
             let status = instance.managed_audit_status(rel, phy).unwrap();
             if status.phy_ego_revision == Some(expected_revision)
-                && status.phy_ego_shared_idle
+                && (explicit_import || status.phy_ego_shared_idle)
                 && status.phy_perception.bootstrap_complete
                 && !status.phy_perception.active_work
             {
@@ -803,18 +867,24 @@ fn shared_phy_managed_status_distinguishes_one_change_and_fifth_change() {
         drop(gateway);
     };
 
-    run(1, true);
+    run(1, true, false);
     {
         let mut container = Container::open_writer(&phy_path).unwrap();
         publish_accepted_phy_memory(&mut container, 1);
     }
-    run(1, false);
+    run(1, false, false);
     {
         let mut container = Container::open_writer(&phy_path).unwrap();
         for index in 2..=5 {
             publish_accepted_phy_memory(&mut container, index);
         }
     }
-    run(2, true);
+    run(2, true, false);
+    {
+        let mut container = Container::open_writer(&phy_path).unwrap();
+        publish_accepted_phy_memory(&mut container, 6);
+    }
+    run(2, false, false);
+    run(3, true, true);
     fs::remove_file(profile.join("ego-pending.sqlite3")).unwrap();
 }
