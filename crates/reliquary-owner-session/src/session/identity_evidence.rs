@@ -158,7 +158,12 @@ impl CommonState {
     fn identity_memory(&self, id: MemoryId) -> Option<&MemoryRecord> {
         self.memories
             .record_at_cut(id, self.memories.memory_version())
-            .filter(|record| !record.archived && record.superseded_by.is_none())
+            .filter(|record| {
+                !record.archived
+                    && record.superseded_by.is_none()
+                    && record.authority_kind
+                        != crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+            })
     }
 
     fn identity_mentions(

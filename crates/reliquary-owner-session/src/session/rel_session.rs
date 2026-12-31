@@ -231,6 +231,11 @@ impl RelSession {
                 }
             },
             |payload, freshness| {
+                if payload.starts_with(b"RELFFB") {
+                    return common
+                        .foreign_memory
+                        .decode_freshness_birth(payload, freshness);
+                }
                 let record = crate::records::dream_empty::InitialDreamSettlement::decode(payload)?
                     .ok_or("missing Dream settlement")?;
                 super::dream_empty::validate_rel_freshness(
@@ -243,6 +248,7 @@ impl RelSession {
             },
         )
         .map_err(OwnerSessionError::Record)?;
+        common.foreign_memory.verify_freshness_births(&freshness)?;
         let observation_scores = super::observations::restore_scores(
             &archive,
             &common.memories,

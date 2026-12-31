@@ -1,8 +1,9 @@
 use super::*;
 use crate::records::foreign_memory::{
     COHORT_MARKER, FOREIGN_AUTHORITY_KIND, ForeignActivityCut, ForeignCohortReceipt,
-    ForeignCohortStatus, ForeignCohortVectorStatus, ForeignMemoryReceipt, ForeignOwnerScope,
-    ForeignReceiptFrame, RECEIPT_MARKER,
+    ForeignCohortStatus, ForeignCohortVectorStatus, ForeignFreshnessBirth, ForeignMemoryReceipt,
+    ForeignOwnerScope, ForeignReceiptFrame, ForeignRedactedReceipt, ForeignRetirementIntent,
+    ForeignRetirementRequest, RECEIPT_MARKER, REDACTED_RECEIPT_MARKER,
 };
 use serde::{Deserialize, Serialize};
 use std::io::Read;
@@ -12,6 +13,16 @@ pub(super) struct ForeignMemoryHistory {
     #[serde(default)]
     pub(super) enabled: bool,
     receipts: BTreeMap<MemoryId, ForeignMemoryReceipt>,
+    #[serde(default)]
+    redacted: BTreeMap<MemoryId, ForeignRedactedReceipt>,
+    #[serde(default)]
+    retirement_intents: BTreeMap<MemoryId, ForeignRetirementIntent>,
+    #[serde(default)]
+    retired: BTreeSet<MemoryId>,
+    #[serde(default)]
+    receipt_cohorts: BTreeMap<MemoryId, [u8; 32]>,
+    #[serde(default)]
+    freshness_births: BTreeMap<MemoryId, ForeignFreshnessBirth>,
     cohorts: BTreeMap<[u8; 32], ForeignCohortReceipt>,
     births: BTreeSet<MemoryId>,
 }
@@ -27,6 +38,9 @@ fn matches_frame(prefix: &[u8]) -> bool {
         .map_or(prefix, |envelope| envelope.body);
     body.starts_with(b"RELFMEM")
         || body.starts_with(b"RELFCOH")
+        || body.starts_with(b"RELFFB")
+        || body.starts_with(b"RELFMRT")
+        || body.starts_with(b"RELMTMB1")
         || body.starts_with(b"RELMCRT1")
         || body.starts_with(b"RELDRB01")
 }
@@ -36,7 +50,10 @@ fn receipt_frame(prefix: &[u8]) -> bool {
         .ok()
         .flatten()
         .map_or(prefix, |e| e.body);
-    body.starts_with(b"RELFMEM") || body.starts_with(b"RELFCOH")
+    body.starts_with(b"RELFMEM")
+        || body.starts_with(b"RELFCOH")
+        || body.starts_with(b"RELFFB")
+        || body.starts_with(b"RELFMRT")
 }
 
 impl ForeignMemoryHistory {
@@ -77,6 +94,7 @@ impl ForeignMemoryHistory {
         memories: &MemoryStore,
         dreams: &DreamEvidenceStore,
         archive_cuts: Option<&BTreeMap<u64, (u64, u64)>>,
+        pruned_bodies: &BTreeSet<MemoryBodyId>,
     ) -> Result<Self, OwnerSessionError> {
         // A normal owner cannot contain the new authority family. Avoid a
         // history scan unless the file is foreign-enabled or a foreign birth
@@ -169,24 +187,103 @@ impl ForeignMemoryHistory {
                 {
                     return Err(invalid("wrong-owner or duplicate foreign cohort"));
                 }
+            } else if body.starts_with(REDACTED_RECEIPT_MARKER) {
+                if envelope.is_some() || !history.enabled {
+                    return Err(invalid("redacted foreign receipt requires upgraded owner"));
+                }
+                let witness = ForeignRedactedReceipt::decode(body).map_err(invalid)?;
+                let cohort = history
+                    .cohorts
+                    .get(&witness.cohort)
+                    .ok_or_else(|| invalid("redacted foreign receipt lacks prior cohort"))?;
+                if witness.owner != container.owner_id()
+                    || !pruned_bodies.contains(&witness.body)
+                    || cohort.member_fingerprint(witness.memory) != Some(witness.source_fingerprint)
+                    || history.receipts.contains_key(&witness.memory)
+                    || history
+                        .receipt_cohorts
+                        .insert(witness.memory, witness.cohort)
+                        .is_some()
+                    || history.redacted.insert(witness.memory, witness).is_some()
+                {
+                    return Err(invalid(
+                        "redacted foreign receipt lacks terminal source manifest",
+                    ));
+                }
             } else if body.starts_with(b"RELFMEM") {
                 if envelope.is_some() || !body.starts_with(RECEIPT_MARKER) {
                     return Err(invalid("invalid foreign receipt frame"));
                 }
                 let frame = ForeignReceiptFrame::decode(body).map_err(invalid)?;
                 let receipt = frame.receipt;
+                let memory_id = receipt.memory_id();
                 Self::validate_owner(container, &receipt)?;
                 let cohort = history
                     .cohorts
                     .get(&frame.cohort)
                     .ok_or_else(|| invalid("foreign receipt lacks prior cohort"))?;
                 if !cohort.contains(&receipt).map_err(invalid)?
+                    || cohort.principal() != receipt.admitted_by()
+                    || history.redacted.contains_key(&memory_id)
                     || history
                         .receipts
                         .insert(receipt.memory_id(), receipt)
                         .is_some()
                 {
                     return Err(invalid("foreign receipt conflicts with cohort membership"));
+                }
+                history.receipt_cohorts.insert(memory_id, frame.cohort);
+            } else if body.starts_with(b"RELFFB") {
+                if envelope.is_some()
+                    || !history.enabled
+                    || container.identity().file_kind != FileKind::Reliquary
+                {
+                    return Err(invalid("foreign Freshness baseline requires upgraded REL"));
+                }
+                let baseline = ForeignFreshnessBirth::decode(body).map_err(invalid)?;
+                let expected = history.expected_freshness_birth(baseline.memory)?;
+                if baseline != expected
+                    || history
+                        .freshness_births
+                        .insert(baseline.memory, baseline)
+                        .is_some()
+                {
+                    return Err(invalid(
+                        "foreign Freshness baseline conflicts with prior receipt and birth",
+                    ));
+                }
+            } else if body.starts_with(b"RELFMRT") {
+                if envelope.is_some() || !history.enabled {
+                    return Err(invalid("foreign retirement intent requires upgraded owner"));
+                }
+                let intent = ForeignRetirementIntent::decode(body).map_err(invalid)?;
+                let actual = history.expected_retirement_intent(&intent.request)?;
+                if intent != actual
+                    || history
+                        .retirement_intents
+                        .insert(intent.request.memory, intent)
+                        .is_some()
+                {
+                    return Err(invalid(
+                        "foreign retirement intent conflicts with prior birth",
+                    ));
+                }
+            } else if body.starts_with(b"RELMTMB1") {
+                let (memory, version) = reliquary_memory_core::history_change_in_frame(body)?
+                    .ok_or_else(|| invalid("missing terminal Memory frame"))?;
+                if foreign_ids.contains(&memory) {
+                    let intent = history.retirement_intents.get(&memory).ok_or_else(|| {
+                        invalid("foreign terminal Memory lacks prior retirement intent")
+                    })?;
+                    let tombstone = memories
+                        .terminal_at_cut(memory, version)
+                        .ok_or_else(|| invalid("foreign terminal Memory tombstone missing"))?;
+                    if tombstone.revision != intent.request.expected_revision + 1
+                        || tombstone.memory_version != version
+                        || !history.retired.insert(memory)
+                    {
+                        return Err(invalid("foreign tombstone differs from retirement intent"));
+                    }
                 }
             } else if body.starts_with(b"RELDRB01") {
                 let batch = crate::records::dream_batch::DreamBatchRecord::decode(body)
@@ -196,13 +293,19 @@ impl ForeignMemoryHistory {
             } else if body.starts_with(b"RELMCRT1") && !foreign_ids.is_empty() {
                 let record = reliquary_memory_core::decode_grouped_creation(body)?;
                 if foreign_ids.contains(&record.id) {
-                    let receipt = history
-                        .receipts
-                        .get(&record.id)
-                        .ok_or_else(|| invalid("foreign Memory has no prior receipt"))?;
-                    if !receipt.verifies_birth(&record).map_err(invalid)?
-                        || !history.births.insert(record.id)
-                    {
+                    let matches = if let Some(receipt) = history.receipts.get(&record.id) {
+                        receipt.verifies_birth(&record).map_err(invalid)?
+                    } else if let Some(witness) = history.redacted.get(&record.id) {
+                        let scope = history
+                            .cohorts
+                            .get(&witness.cohort)
+                            .ok_or_else(|| invalid("redacted receipt lacks cohort"))?
+                            .scope();
+                        witness.verifies_birth(&record, scope)
+                    } else {
+                        return Err(invalid("foreign Memory has no prior receipt"));
+                    };
+                    if !matches || !history.births.insert(record.id) {
                         return Err(invalid("foreign Memory birth does not match its receipt"));
                     }
                 }
@@ -213,16 +316,36 @@ impl ForeignMemoryHistory {
                 .revision_records_at_cut(id, memories.memory_version())
                 .unwrap_or_default();
             if foreign_ids.contains(&id) {
-                let receipt = history
-                    .receipts
-                    .get(&id)
-                    .ok_or_else(|| invalid("missing foreign birth receipt"))?;
                 let (_, body) = memories.revision_projection(id, Some(1))?;
-                let body = body.ok_or_else(|| invalid("foreign source body cannot be absent before provenance erasure is supported"))?;
-                if !receipt.matches_body(&body.title, &body.content) {
-                    return Err(invalid("foreign source body differs from its receipt"));
+                if let Some(receipt) = history.receipts.get(&id) {
+                    let body = body.ok_or_else(|| {
+                        invalid("foreign source body absent without redacted receipt")
+                    })?;
+                    if !receipt.matches_body(&body.title, &body.content) {
+                        return Err(invalid("foreign source body differs from its receipt"));
+                    }
+                    receipt.validate_spans(&body.content).map_err(invalid)?;
+                } else if let Some(witness) = history.redacted.get(&id) {
+                    if body.is_some()
+                        || !pruned_bodies.contains(&witness.body)
+                        || memories
+                            .terminal_at_cut(id, memories.memory_version())
+                            .is_none()
+                    {
+                        return Err(invalid(
+                            "foreign redacted witness lacks terminal body/tombstone proof",
+                        ));
+                    }
+                } else {
+                    return Err(invalid("missing foreign birth receipt"));
                 }
-                receipt.validate_spans(&body.content).map_err(invalid)?;
+                if memories
+                    .terminal_at_cut(id, memories.memory_version())
+                    .is_some()
+                    != history.retired.contains(&id)
+                {
+                    return Err(invalid("foreign terminal state lacks governed retirement"));
+                }
                 let first = &revisions[0];
                 if revisions.iter().any(|r| {
                     r.authority_kind != FOREIGN_AUTHORITY_KIND
@@ -241,6 +364,13 @@ impl ForeignMemoryHistory {
             {
                 return Err(invalid("non-foreign Memory revision has foreign authority"));
             }
+        }
+        if history
+            .redacted
+            .keys()
+            .any(|id| !history.births.contains(id))
+        {
+            return Err(invalid("foreign redacted witness has no retained birth"));
         }
         if history.births != foreign_ids {
             return Err(invalid(
@@ -306,10 +436,198 @@ impl ForeignMemoryHistory {
             activity_cut: cohort.activity_cut()?,
             members,
             admitted_births,
+            freshness_births: cohort
+                .member_ids()
+                .filter(|id| self.freshness_births.contains_key(id))
+                .count(),
             receipt_pending_birth,
             pending_classification_or_receipt: members - admitted_births - receipt_pending_birth,
             downstream_processing_implemented: false,
         })
+    }
+
+    fn expected_freshness_birth(
+        &self,
+        memory: MemoryId,
+    ) -> Result<ForeignFreshnessBirth, OwnerSessionError> {
+        if !self.births.contains(&memory) {
+            return Err(invalid("foreign Freshness lacks prior Memory birth"));
+        }
+        let (owner, receipt_digest) = if let Some(receipt) = self.receipts.get(&memory) {
+            (receipt.owner(), receipt.digest().map_err(invalid)?)
+        } else if let Some(witness) = self.redacted.get(&memory) {
+            (witness.owner, witness.receipt_digest)
+        } else {
+            return Err(invalid("foreign Freshness lacks receipt"));
+        };
+        let cohort_id = *self
+            .receipt_cohorts
+            .get(&memory)
+            .ok_or_else(|| invalid("foreign Freshness lacks original cohort"))?;
+        let cohort = self
+            .cohorts
+            .get(&cohort_id)
+            .ok_or_else(|| invalid("foreign Freshness original cohort missing"))?;
+        let Some(ForeignActivityCut::Rel {
+            archive_version,
+            rel_turn,
+        }) = cohort.activity_cut()
+        else {
+            return Err(invalid(
+                "foreign Freshness requires REL activity coordinate",
+            ));
+        };
+        Ok(ForeignFreshnessBirth {
+            owner,
+            cohort: cohort_id,
+            memory,
+            receipt_digest,
+            archive_version,
+            rel_turn,
+        })
+    }
+
+    /// Replay has already checked this carrier at its exact physical prefix.
+    pub(super) fn decode_freshness_birth(
+        &self,
+        frame: &[u8],
+        freshness: &FreshnessStore,
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let baseline = ForeignFreshnessBirth::decode(frame)?;
+        if self.freshness_births.get(&baseline.memory) != Some(&baseline) {
+            return Err("foreign Freshness baseline is not owner-admitted".into());
+        }
+        Ok(vec![freshness.prepare_foreign_birth(
+            FreshnessMemoryId(baseline.memory.0),
+            baseline.rel_turn,
+        )?])
+    }
+
+    pub(super) fn verify_freshness_births(
+        &self,
+        freshness: &FreshnessStore,
+    ) -> Result<(), OwnerSessionError> {
+        for memory in &self.births {
+            if freshness.has_durable_birth(FreshnessMemoryId(memory.0))
+                != self.freshness_births.contains_key(memory)
+            {
+                return Err(invalid(
+                    "foreign Freshness enrollment is not receipt-backed",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn enroll_freshness_birth(
+        &mut self,
+        container: &mut Container,
+        freshness: &mut FreshnessStore,
+        memory: MemoryId,
+    ) -> Result<(), OwnerSessionError> {
+        let expected = self.expected_freshness_birth(memory)?;
+        if let Some(existing) = self.freshness_births.get(&memory) {
+            if existing != &expected || !freshness.has_durable_birth(FreshnessMemoryId(memory.0)) {
+                return Err(invalid(
+                    "foreign Freshness retry conflicts with accepted baseline",
+                ));
+            }
+            return Ok(());
+        }
+        let effect = freshness
+            .prepare_foreign_birth(FreshnessMemoryId(memory.0), expected.rel_turn)
+            .map_err(invalid)?;
+        container.append(&expected.encode().map_err(invalid)?)?;
+        container.sync()?;
+        freshness.ingest_payload(&effect).map_err(invalid)?;
+        self.freshness_births.insert(memory, expected);
+        Ok(())
+    }
+
+    fn expected_retirement_intent(
+        &self,
+        request: &ForeignRetirementRequest,
+    ) -> Result<ForeignRetirementIntent, OwnerSessionError> {
+        // First implemented scope: unlinked original foreign birth. Do not
+        // pretend arbitrary derived revisions can be erased by this path.
+        if request.expected_revision != 1 || !self.births.contains(&request.memory) {
+            return Err(invalid(
+                "foreign retirement requires an unlinked original birth",
+            ));
+        }
+        let (owner, body, digest) = if let Some(receipt) = self.receipts.get(&request.memory) {
+            (
+                receipt.owner(),
+                receipt.body_id(),
+                receipt.digest().map_err(invalid)?,
+            )
+        } else if let Some(witness) = self.redacted.get(&request.memory) {
+            (witness.owner, witness.body, witness.receipt_digest)
+        } else {
+            return Err(invalid("foreign retirement lacks source proof"));
+        };
+        if (owner, body, digest) != (request.owner, request.body, request.receipt_digest) {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
+        let cohort_id = *self
+            .receipt_cohorts
+            .get(&request.memory)
+            .ok_or_else(|| invalid("foreign retirement lacks cohort"))?;
+        let cohort = self
+            .cohorts
+            .get(&cohort_id)
+            .ok_or_else(|| invalid("foreign retirement lacks original cohort"))?;
+        Ok(ForeignRetirementIntent {
+            request: *request,
+            cohort: cohort_id,
+            operator_digest: ForeignRetirementIntent::operator_digest(cohort.principal()),
+        })
+    }
+
+    fn retire(
+        &mut self,
+        container: &mut Container,
+        memories: &mut MemoryStore,
+        principal: &str,
+        request: ForeignRetirementRequest,
+    ) -> Result<TerminalTombstone, OwnerSessionError> {
+        let intent = self.expected_retirement_intent(&request)?;
+        if intent.operator_digest != ForeignRetirementIntent::operator_digest(principal)
+            || !self.enabled
+            || container.owner_id() != request.owner
+            || self.redacted.contains_key(&request.memory)
+        {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
+        if let Some(tombstone) = memories.terminal_at_cut(request.memory, memories.memory_version())
+        {
+            if self.retired.contains(&request.memory)
+                && self.retirement_intents.get(&request.memory) == Some(&intent)
+            {
+                return Ok(tombstone);
+            }
+            return Err(OwnerSessionError::ManagementConflict);
+        }
+        let record = memories.revision_record(request.memory, None)?;
+        if record.revision != request.expected_revision
+            || record.body_id != request.body
+            || record.authority_kind != FOREIGN_AUTHORITY_KIND
+        {
+            return Err(OwnerSessionError::ManagementStale);
+        }
+        if let Some(existing) = self.retirement_intents.get(&request.memory) {
+            if existing != &intent {
+                return Err(OwnerSessionError::ManagementConflict);
+            }
+        } else {
+            container.append(&intent.encode().map_err(invalid)?)?;
+            container.sync()?;
+            self.retirement_intents.insert(request.memory, intent);
+        }
+        let tombstone = memories.tombstone(container, request.memory, request.expected_revision)?;
+        container.sync()?;
+        self.retired.insert(request.memory);
+        Ok(tombstone)
     }
 
     fn admit(
@@ -333,6 +651,9 @@ impl ForeignMemoryHistory {
             return Err(OwnerSessionError::ManagementEvidence);
         }
         let id = proposed.memory_id();
+        if self.redacted.contains_key(&id) {
+            return Err(OwnerSessionError::ManagementConflict);
+        }
         let receipt = if let Some(existing) = self.receipts.get(&id) {
             if !existing.equivalent_source(&proposed) {
                 return Err(OwnerSessionError::ManagementConflict);
@@ -365,6 +686,9 @@ impl ForeignMemoryHistory {
             return Ok((old, false));
         }
         if !self.receipts.contains_key(&id) {
+            if principal != cohort.principal() {
+                return Err(OwnerSessionError::ManagementEvidence);
+            }
             // A durable intent precedes ordinary physical birth. If the next
             // append fails, reopen sees a pending receipt, never a forged
             // completed import. The original source can resume exactly.
@@ -378,6 +702,7 @@ impl ForeignMemoryHistory {
             )?;
             container.sync()?;
             self.receipts.insert(id, receipt.clone());
+            self.receipt_cohorts.insert(id, cohort_id);
         }
         let result = memories.publish(container, None, 0, draft)?;
         container.sync()?;
@@ -393,6 +718,39 @@ impl ForeignMemoryHistory {
 }
 
 impl CommonState {
+    fn validate_foreign_retirement_refs(
+        &self,
+        request: &ForeignRetirementRequest,
+    ) -> Result<(), OwnerSessionError> {
+        if self
+            .perception
+            .mentions_for_memory(request.memory.0)
+            .next()
+            .is_some()
+            || self.graph.history().any(|relation| {
+                [relation.source, relation.target].contains(&NodeRef::Memory(request.memory.0))
+            })
+            || self.perception.relationships().any(|relationship| {
+                relationship
+                    .evidence
+                    .iter()
+                    .any(|evidence| evidence.memory_id == request.memory.0)
+            })
+            || self
+                .ego
+                .phy_publications()
+                .filter_map(|publication| publication.replacement.as_ref())
+                .flat_map(|text| &text.paragraphs)
+                .flat_map(|paragraph| &paragraph.citations)
+                .any(|citation| citation.body_id == request.body.0)
+        {
+            return Err(invalid(
+                "foreign retirement requires joint erasure of retained derived Entity/Graph/audit evidence",
+            ));
+        }
+        Ok(())
+    }
+
     fn validate_foreign_vector_members(
         &self,
         cohort: [u8; 32],
@@ -580,6 +938,48 @@ pub(super) fn validate_dream_authority(
 }
 
 impl RelWriter {
+    /// Governed low-level terminal action for an unlinked foreign birth. A
+    /// product caller must authenticate and authorize this owner operator.
+    pub fn retire_foreign_memory(
+        &mut self,
+        principal: &str,
+        request: ForeignRetirementRequest,
+    ) -> Result<TerminalTombstone, OwnerSessionError> {
+        self.ensure_write_ready()?;
+        let before = self.container.writer_lease_proof();
+        if before.is_none() || before != self.session.writer_lease_proof {
+            return Err(OwnerSessionError::ManagementStale);
+        }
+        let common = &mut self.session.common;
+        common.validate_foreign_retirement_refs(&request)?;
+        if self
+            .session
+            .observations
+            .requires_memory_body(&[request.body.0].into_iter().collect())
+        {
+            return Err(invalid(
+                "foreign retirement blocked by retained observation",
+            ));
+        }
+        let result = common.foreign_memory.retire(
+            &mut self.container,
+            &mut common.memories,
+            principal,
+            request,
+        );
+        if result.is_ok() {
+            self.session.writer_lease_proof = self.container.writer_lease_proof();
+            if let Err(error) = common.refresh_dream_index(&[request.memory]) {
+                self.session.write_poisoned = true;
+                return Err(error);
+            }
+        } else if before != self.container.writer_lease_proof()
+            || matches!(&result, Err(OwnerSessionError::Container(_)))
+        {
+            self.session.write_poisoned = true;
+        }
+        result
+    }
     pub fn begin_foreign_cohort(
         &mut self,
         principal: &str,
@@ -636,6 +1036,14 @@ impl RelWriter {
         );
         match result {
             Ok((revision, published)) => {
+                if let Err(error) = common.foreign_memory.enroll_freshness_birth(
+                    &mut self.container,
+                    &mut self.session.freshness,
+                    revision.record.id,
+                ) {
+                    self.session.write_poisoned = true;
+                    return Err(error);
+                }
                 self.session.writer_lease_proof = self.container.writer_lease_proof();
                 if published {
                     if let Err(error) = common.refresh_dream_index(&[revision.record.id]) {
@@ -658,6 +1066,45 @@ impl RelWriter {
 }
 
 impl PhyWriter {
+    pub fn retire_foreign_memory(
+        &mut self,
+        principal: &str,
+        request: ForeignRetirementRequest,
+    ) -> Result<TerminalTombstone, OwnerSessionError> {
+        let before = self.container.writer_lease_proof();
+        if self.poisoned || before.is_none() || before != self.writer_lease_proof {
+            return Err(OwnerSessionError::ManagementStale);
+        }
+        self.common.validate_foreign_retirement_refs(&request)?;
+        if self
+            .common
+            .phy_observations
+            .store
+            .requires_memory_body(&[request.body.0].into_iter().collect())
+        {
+            return Err(invalid(
+                "foreign retirement blocked by retained observation",
+            ));
+        }
+        let result = self.common.foreign_memory.retire(
+            &mut self.container,
+            &mut self.common.memories,
+            principal,
+            request,
+        );
+        if result.is_ok() {
+            self.writer_lease_proof = self.container.writer_lease_proof();
+            if let Err(error) = self.common.refresh_dream_index(&[request.memory]) {
+                self.poisoned = true;
+                return Err(error);
+            }
+        } else if before != self.container.writer_lease_proof()
+            || matches!(&result, Err(OwnerSessionError::Container(_)))
+        {
+            self.poisoned = true;
+        }
+        result
+    }
     pub fn begin_foreign_cohort(
         &mut self,
         principal: &str,
@@ -839,6 +1286,37 @@ mod tests {
         assert_eq!(birth.record.authority_kind, FOREIGN_AUTHORITY_KIND);
         assert_eq!(birth.record.lifecycle_state, "extracted");
         assert_eq!(birth.record.temporal_status, "unknown");
+        let freshness_id = FreshnessMemoryId(receipt.memory_id().0);
+        assert!(writer.session.freshness.has_durable_birth(freshness_id));
+        assert_eq!(
+            writer
+                .session
+                .freshness
+                .record_at(freshness_id, 0)
+                .unwrap()
+                .unwrap()
+                .admitted_at_turn,
+            None
+        );
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(cohort_id)
+                .unwrap()
+                .freshness_births,
+            1
+        );
+        assert!(
+            birth
+                .record
+                .source_ref
+                .as_ref()
+                .unwrap()
+                .principal_id
+                .is_none()
+        );
         assert!(birth.record.source_episode_id.is_none());
         assert!(!super::super::perception_lifecycle::support::has_direct_source(&birth.record));
         assert!(
@@ -916,7 +1394,7 @@ mod tests {
             writer
                 .stage_terminal_memory_prune(&prune, &[receipt.memory_id()], None)
                 .unwrap_err()
-                .contains("foreign provenance erasure")
+                .contains("terminal Memory tombstone")
         );
         assert!(!prune.exists());
         drop(writer);
@@ -942,6 +1420,407 @@ mod tests {
                 .receipt(receipt.memory_id()),
             Some(&receipt)
         );
+    }
+
+    #[test]
+    fn foreign_linked_entity_graph_retirement_is_fail_closed() {
+        use reliquary_graph::{RelationChange, RelationKind, RelationOrigin};
+        use reliquary_perception_store::{EntityDraft, EntityResolutionReason};
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let original = dir.path().join("original.rel");
+        let migrated = dir.path().join("foreign.rel");
+        let source = RelWriter::create_current_path(&original, OWNER).unwrap();
+        drop(
+            source
+                .container
+                .upgrade_foreign_copy(&migrated, None)
+                .unwrap(),
+        );
+        drop(source);
+        let receipt = fixture(ForeignOwnerScope::Project, "operator");
+        let cohort = ForeignCohortReceipt::prepare(
+            OWNER,
+            "operator",
+            [15; 32],
+            [16; 32],
+            &[receipt.clone()],
+        )
+        .unwrap();
+        let id = cohort.id();
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        writer.begin_foreign_cohort("operator", cohort).unwrap();
+        writer
+            .publish_foreign_memory("operator", id, receipt.clone(), CONTENT)
+            .unwrap();
+        let start = CONTENT.find("workshop").unwrap() as u32;
+        let key = MemoryEntityMentionKey {
+            memory_id: receipt.memory_id().0,
+            field: MemoryTextField::Content,
+            start_byte: start,
+            end_byte: start + 8,
+        };
+        let native = EntityMentionCommit {
+            owner_id: OWNER,
+            memory_revision: 1,
+            body_id: receipt.body_id(),
+            key,
+            surface: "workshop".into(),
+            expected_revision: 0,
+            updated_at_ns: 2,
+            status: MemoryEntityResolutionStatus::Unresolved {
+                reason: EntityResolutionReason::NamedReferent,
+            },
+            target_revisions: Vec::new(),
+            new_entity: Some(("place".into(), "workshop".into())),
+        };
+        assert!(
+            writer
+                .commit_entity_mention(native)
+                .unwrap_err()
+                .to_string()
+                .contains("foreign Entity")
+        );
+        // Synthetic retained downstream evidence: low-level fixture only. The
+        // product has no foreign Entity publication yet and cannot fabricate a
+        // native direct mention. Verify future linked retirement is fenced.
+        let common = &mut writer.session.common;
+        let entity = common
+            .perception
+            .publish_entity(
+                &mut writer.container,
+                EntityDraft {
+                    canonical_name: "workshop".into(),
+                    aliases: Vec::new(),
+                    kind: "place".into(),
+                    summary: "synthetic derived entity".into(),
+                    mutation_id: "synthetic-derived-entity".into(),
+                    created_at_ns: 2,
+                    updated_at_ns: 2,
+                },
+            )
+            .unwrap();
+        common
+            .perception
+            .put_mention_resolution(
+                &mut writer.container,
+                key,
+                0,
+                2,
+                MemoryEntityResolutionStatus::Resolved {
+                    entity_id: entity.id,
+                    reason: EntityResolutionReason::NamedReferent,
+                },
+            )
+            .unwrap();
+        let grant =
+            GraphAdmission::for_changes(OWNER, [receipt.memory_id().0], [(entity.id.0, false)]);
+        common
+            .graph
+            .put(
+                &mut writer.container,
+                &grant,
+                &[RelationChange {
+                    source: NodeRef::Memory(receipt.memory_id().0),
+                    target: NodeRef::Entity(entity.id.0),
+                    kind: RelationKind::EntityAssociation,
+                    active: true,
+                    origin: RelationOrigin::Perception,
+                }],
+            )
+            .unwrap();
+        writer.container.sync().unwrap();
+        writer.checkpoint = None;
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        let request = ForeignRetirementRequest {
+            owner: OWNER,
+            memory: receipt.memory_id(),
+            expected_revision: 1,
+            body: receipt.body_id(),
+            receipt_digest: receipt.digest().unwrap(),
+        };
+        assert!(
+            writer
+                .retire_foreign_memory("operator", request)
+                .unwrap_err()
+                .to_string()
+                .contains("joint erasure")
+        );
+        assert!(
+            writer
+                .session
+                .common
+                .memories
+                .current(receipt.memory_id())
+                .is_ok()
+        );
+        assert!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .retirement_intents
+                .is_empty()
+        );
+        assert!(
+            writer
+                .stage_terminal_memory_prune(
+                    &dir.path().join("must-not-exist.rel"),
+                    &[receipt.memory_id()],
+                    None
+                )
+                .is_err()
+        );
+        assert!(!dir.path().join("must-not-exist.rel").exists());
+        // Even the synthetic link supplies no native direct identity quote.
+        let evidence = writer.session.identity_evidence(entity.id).unwrap();
+        assert!(evidence.is_none_or(|value| value.mentions.is_empty()));
+    }
+
+    #[test]
+    fn foreign_terminal_prune_erases_receipt_and_body_but_retains_verified_witness() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let original = dir.path().join("original.rel");
+        let migrated = dir.path().join("foreign.rel");
+        let pruned = dir.path().join("pruned.rel");
+        let source = RelWriter::create_current_path(&original, OWNER).unwrap();
+        drop(
+            source
+                .container
+                .upgrade_foreign_copy(&migrated, None)
+                .unwrap(),
+        );
+        drop(source);
+        let content = "SyntheticSensitiveEntity worked on a private prototype.";
+        let receipt = ForeignMemoryReceipt::prepare(OWNER, "operator", ForeignSourceIdentity { system: "mem0".into(), namespace: "synthetic-namespace".into(), record_id: "source-private-id".into() }, ForeignOwnerScope::Project,
+            r#"{"id":"source-private-id","metadata":{"source_actor":"SyntheticSourceActor"},"namespace":"synthetic-namespace"}"#.into(), content,
+            vec![crate::records::foreign_memory::ForeignEntityEvidence { entity_id: "source-entity-id".into(), label: "SyntheticSensitiveEntity".into(), kind: "PROPER".into(), source_scope: [None, None, None], span: Some([0,24]) }], Vec::new(), Some("fact".into()), Some("project".into()), None, 1, 1).unwrap();
+        let cohort = ForeignCohortReceipt::prepare(
+            OWNER,
+            "operator",
+            [13; 32],
+            [14; 32],
+            &[receipt.clone()],
+        )
+        .unwrap();
+        let id = cohort.id();
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        writer
+            .begin_foreign_cohort("operator", cohort.clone())
+            .unwrap();
+        writer
+            .publish_foreign_memory("operator", id, receipt.clone(), content)
+            .unwrap();
+        let request = ForeignRetirementRequest {
+            owner: OWNER,
+            memory: receipt.memory_id(),
+            expected_revision: 1,
+            body: receipt.body_id(),
+            receipt_digest: receipt.digest().unwrap(),
+        };
+        assert!(
+            writer
+                .retire_foreign_memory("other-operator", request)
+                .is_err()
+        );
+        let tombstone = writer.retire_foreign_memory("operator", request).unwrap();
+        assert_eq!(
+            writer.retire_foreign_memory("operator", request).unwrap(),
+            tombstone
+        );
+        writer.container.sync().unwrap();
+        writer.checkpoint = None;
+        drop(writer);
+        let before = std::fs::read(&migrated).unwrap();
+        let writer = RelWriter::open_path_current(&migrated).unwrap();
+        let contains = |data: &[u8], secret: &str| {
+            data.windows(secret.len())
+                .any(|window| window == secret.as_bytes())
+        };
+        assert!(contains(&before, "SyntheticSourceActor"));
+        assert!(contains(&before, content));
+        let report = writer
+            .stage_terminal_memory_prune(&pruned, &[receipt.memory_id()], None)
+            .unwrap();
+        assert_eq!(report.pruned_memories, 1);
+        drop(writer);
+        assert_eq!(std::fs::read(&migrated).unwrap(), before);
+        let after = std::fs::read(&pruned).unwrap();
+        for secret in [
+            content,
+            "SyntheticSourceActor",
+            "SyntheticSensitiveEntity",
+            "source-private-id",
+            "source-entity-id",
+            "synthetic-namespace",
+        ] {
+            assert!(
+                !contains(&after, secret),
+                "sensitive source retained: {secret}"
+            );
+        }
+        assert!(contains(&after, "RELFMEM2"));
+        let mut read = RelWriter::open_path_current(&pruned).unwrap();
+        assert!(
+            read.session
+                .common
+                .foreign_memory
+                .receipt(receipt.memory_id())
+                .is_none()
+        );
+        let witness = read
+            .session
+            .common
+            .foreign_memory
+            .redacted
+            .get(&receipt.memory_id())
+            .unwrap();
+        assert_eq!(witness.receipt_digest, receipt.digest().unwrap());
+        assert_eq!(
+            witness.source_fingerprint,
+            receipt.source_fingerprint().unwrap()
+        );
+        assert!(
+            read.session
+                .common
+                .memories
+                .terminal_at_cut(
+                    receipt.memory_id(),
+                    read.session.common.memories.memory_version()
+                )
+                .is_some()
+        );
+        assert!(
+            read.session
+                .freshness
+                .has_durable_birth(FreshnessMemoryId(receipt.memory_id().0))
+        );
+        assert!(
+            read.publish_foreign_memory("operator", id, receipt, content)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn foreign_freshness_recovers_missing_baseline_without_native_admission() {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let original = dir.path().join("original.rel");
+        let migrated = dir.path().join("foreign.rel");
+        let source = RelWriter::create_current_path(&original, OWNER).unwrap();
+        drop(
+            source
+                .container
+                .upgrade_foreign_copy(&migrated, None)
+                .unwrap(),
+        );
+        drop(source);
+        let receipt = fixture(ForeignOwnerScope::Project, "operator");
+        let cohort = ForeignCohortReceipt::prepare(
+            OWNER,
+            "operator",
+            [11; 32],
+            [12; 32],
+            &[receipt.clone()],
+        )
+        .unwrap();
+        let id = cohort.id();
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        writer.begin_foreign_cohort("operator", cohort).unwrap();
+        let common = &mut writer.session.common;
+        // Crash after the exact Memory birth but before the baseline carrier.
+        common
+            .foreign_memory
+            .admit(
+                &mut writer.container,
+                &mut common.memories,
+                "operator",
+                id,
+                receipt.clone(),
+                CONTENT,
+            )
+            .unwrap();
+        writer.checkpoint = None;
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        let freshness_id = FreshnessMemoryId(receipt.memory_id().0);
+        assert!(!writer.session.freshness.has_durable_birth(freshness_id));
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(id)
+                .unwrap()
+                .admitted_births,
+            1
+        );
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(id)
+                .unwrap()
+                .freshness_births,
+            0
+        );
+        assert!(
+            !writer
+                .publish_foreign_memory("operator", id, receipt.clone(), CONTENT)
+                .unwrap()
+                .1
+        );
+        assert_eq!(
+            writer
+                .session
+                .common
+                .foreign_memory
+                .status(id)
+                .unwrap()
+                .freshness_births,
+            1
+        );
+        assert_eq!(
+            writer
+                .session
+                .freshness
+                .record_at(freshness_id, 0)
+                .unwrap()
+                .unwrap()
+                .admitted_at_turn,
+            None
+        );
+        drop(writer);
+        let mut writer = RelWriter::open_path_current(&migrated).unwrap();
+        assert!(writer.session.freshness.has_durable_birth(freshness_id));
+        assert_eq!(
+            writer
+                .session
+                .freshness
+                .record_at(freshness_id, 0)
+                .unwrap()
+                .unwrap()
+                .admitted_at_turn,
+            None
+        );
+        let mut forged = writer
+            .session
+            .common
+            .foreign_memory
+            .expected_freshness_birth(receipt.memory_id())
+            .unwrap();
+        forged.rel_turn = 99;
+        writer.container.append(&forged.encode().unwrap()).unwrap();
+        writer.container.sync().unwrap();
+        writer.checkpoint = None;
+        drop(writer);
+        assert!(RelWriter::open_path_current(&migrated).is_err());
     }
 
     #[test]

@@ -188,12 +188,6 @@ fn write_terminal_candidate(
     protection: Option<(ProtectedOwner, &ProtectionKey)>,
 ) -> Result<PrunedOwnerCopyReport, String> {
     let owner_id = source.owner_id();
-    if source.version() == reliquary_container::FOREIGN_2_3 {
-        return Err(
-            "terminal Memory pruning of foreign-enabled owners requires foreign provenance erasure"
-                .into(),
-        );
-    }
     if !OwnerMaintenanceStore::open(source)?.is_empty() {
         return Err("repeated destructive pruning requires a new lineage contract".into());
     }
@@ -234,6 +228,21 @@ fn write_terminal_candidate(
             .first()
             .ok_or("tombstoned history has no creation")?;
         let body = first.record.body_id;
+        if first.record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+            && (source_state
+                .perception
+                .mentions_for_memory(id.0)
+                .next()
+                .is_some()
+                || source_state.graph.history().any(|relation| {
+                    [relation.source, relation.target].contains(&NodeRef::Memory(id.0))
+                }))
+        {
+            return Err(
+                "foreign terminal erasure requires removal of derived Entity/Graph evidence first"
+                    .into(),
+            );
+        }
         if !matches!(first.payload, PayloadState::Available(_))
             || !history
                 .revisions
@@ -308,6 +317,11 @@ fn write_terminal_candidate(
     while let Some(mut frame) = cursor.next_frame().map_err(|e| e.to_string())? {
         payload.clear();
         frame.read_to_end(&mut payload).map_err(|e| e.to_string())?;
+        if let Some(redacted) =
+            crate::records::foreign_memory::redact_foreign_receipt_for_bodies(&payload, &bodies)?
+        {
+            payload = redacted;
+        }
         if prunes_memory_routing(&payload, &bodies)? {
             continue;
         }

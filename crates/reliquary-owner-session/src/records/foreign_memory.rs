@@ -7,6 +7,9 @@ use sha2::{Digest, Sha256};
 pub const FOREIGN_AUTHORITY_KIND: &str = "foreign";
 pub(crate) const RECEIPT_MARKER: &[u8; 8] = b"RELFMEM1";
 pub(crate) const COHORT_MARKER: &[u8; 8] = b"RELFCOH1";
+pub(crate) const RETIREMENT_MARKER: &[u8; 8] = b"RELFMRT1";
+pub(crate) const REDACTED_RECEIPT_MARKER: &[u8; 8] = b"RELFMEM2";
+pub(crate) const FRESHNESS_BIRTH_MARKER: &[u8; 8] = b"RELFFB01";
 const MAX_COHORT_MEMBERS: usize = 10_000;
 const MAX_COHORT_BYTES: usize = 8 * 1024 * 1024;
 const VERSION: u8 = 1;
@@ -377,7 +380,8 @@ impl ForeignMemoryReceipt {
             .collect();
         Ok(MemorySourceRef {
             owner_id,
-            principal_id: Some(self.admitted_by.clone()),
+            // The importing operator is not a native source principal.
+            principal_id: None,
             source_episode_id: [0; 32],
             source_node_id: format!("foreign-receipt:{digest}"),
             content_source_conversation_id: None,
@@ -702,6 +706,188 @@ impl ForeignReceiptFrame {
     }
 }
 
+/// Explicit, exact request to terminally retire a foreign source Memory.
+/// Unlike native retirement this requires foreign source identity, an owner
+/// management grant and source receipt proof, never native direct authority.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignRetirementRequest {
+    pub owner: [u8; 16],
+    pub memory: MemoryId,
+    pub expected_revision: u64,
+    pub body: MemoryBodyId,
+    pub receipt_digest: [u8; 32],
+}
+
+/// Durable pre-tombstone intent. The operator is represented by a hash of
+/// its admitted cohort principal, so no raw actor data is added to the witness.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForeignRetirementIntent {
+    pub request: ForeignRetirementRequest,
+    pub cohort: [u8; 32],
+    pub operator_digest: [u8; 32],
+}
+impl ForeignRetirementIntent {
+    pub(crate) fn operator_digest(principal: &str) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        digest.update(b"reliquary-foreign-terminal-operator-v1");
+        digest.update(principal.as_bytes());
+        digest.finalize().into()
+    }
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        let mut frame = RETIREMENT_MARKER.to_vec();
+        frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        Ok(frame)
+    }
+    pub(crate) fn decode(frame: &[u8]) -> Result<Self, String> {
+        if !frame.starts_with(RETIREMENT_MARKER) || frame.len() > 4096 {
+            return Err("invalid foreign retirement intent".into());
+        }
+        let result: Self = serde_json::from_slice(&frame[8..]).map_err(|e| e.to_string())?;
+        if result.encode()? != frame {
+            return Err("noncanonical foreign retirement intent".into());
+        }
+        Ok(result)
+    }
+}
+
+/// Minimal immutable birth witness after explicit terminal source erasure.
+/// Source actor IDs, original labels, timestamps, raw evidence, spans and
+/// classifier decisions are absent. The maintenance manifest must separately
+/// validate the tombstone, removed body and normalized physical prefix.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForeignRedactedReceipt {
+    pub owner: [u8; 16],
+    pub cohort: [u8; 32],
+    pub memory: MemoryId,
+    pub body: MemoryBodyId,
+    pub source_fingerprint: [u8; 32],
+    pub receipt_digest: [u8; 32],
+}
+
+impl ForeignRedactedReceipt {
+    pub(crate) fn from_receipt(frame: &ForeignReceiptFrame) -> Result<Self, String> {
+        Ok(Self {
+            owner: frame.receipt.owner(),
+            cohort: frame.cohort,
+            memory: frame.receipt.memory_id(),
+            body: frame.receipt.body_id(),
+            source_fingerprint: frame.receipt.source_fingerprint()?,
+            receipt_digest: frame.receipt.digest()?,
+        })
+    }
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        if self.source_fingerprint == [0; 32] || self.receipt_digest == [0; 32] {
+            return Err("invalid erased foreign receipt digest".into());
+        }
+        let mut frame = REDACTED_RECEIPT_MARKER.to_vec();
+        frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        Ok(frame)
+    }
+    pub(crate) fn decode(frame: &[u8]) -> Result<Self, String> {
+        if !frame.starts_with(REDACTED_RECEIPT_MARKER) || frame.len() > 4096 {
+            return Err("invalid erased foreign receipt frame".into());
+        }
+        let result: Self = serde_json::from_slice(&frame[8..]).map_err(|e| e.to_string())?;
+        if result.encode()? != frame {
+            return Err("noncanonical erased foreign receipt".into());
+        }
+        Ok(result)
+    }
+    pub(crate) fn verifies_birth(&self, record: &MemoryRecord, scope: ForeignOwnerScope) -> bool {
+        let hex =
+            |bytes: &[u8]| -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() };
+        let source = MemorySourceRef {
+            owner_id: hex(&self.owner),
+            principal_id: None,
+            source_episode_id: [0; 32],
+            source_node_id: format!("foreign-receipt:{}", hex(&self.receipt_digest)),
+            content_source_conversation_id: None,
+            content_source_node_id: None,
+            grounding_source_conversation_id: None,
+            grounding_source_node_id: None,
+        };
+        record.id == self.memory
+            && record.revision == 1
+            && record.body_id == self.body
+            && record.authority_kind == FOREIGN_AUTHORITY_KIND
+            && record.mutation_id.starts_with("foreign-memory:")
+            && record.scope
+                == match scope {
+                    ForeignOwnerScope::Project => "project",
+                    ForeignOwnerScope::User => "user",
+                }
+            && record.lifecycle_state == "extracted"
+            && !record.archived
+            && record.source_episode_id.is_none()
+            && record.parent_id.is_none()
+            && record.superseded_by.is_none()
+            && record.source_time_ns.is_none()
+            && record.temporal_inference.is_none()
+            && record.source_ref.as_ref() == Some(&source)
+            && record.source_node_id.as_deref() == Some(&source.source_node_id)
+    }
+}
+
+/// Canonicalize only explicitly pruned foreign Memory bodies. Validation of
+/// source owner, tombstones and all references occurs before rewriting.
+pub(crate) fn redact_foreign_receipt_for_bodies(
+    payload: &[u8],
+    bodies: &std::collections::BTreeSet<MemoryBodyId>,
+) -> Result<Option<Vec<u8>>, String> {
+    if payload.starts_with(RECEIPT_MARKER) {
+        let source = ForeignReceiptFrame::decode(payload)?;
+        return if bodies.contains(&source.receipt.body_id()) {
+            Ok(Some(
+                ForeignRedactedReceipt::from_receipt(&source)?.encode()?,
+            ))
+        } else {
+            Ok(None)
+        };
+    }
+    if payload.starts_with(REDACTED_RECEIPT_MARKER) {
+        let witness = ForeignRedactedReceipt::decode(payload)?;
+        if !bodies.contains(&witness.body) {
+            return Err("redacted foreign receipt has no selected terminal body".into());
+        }
+        return Ok(Some(witness.encode()?));
+    }
+    Ok(None)
+}
+
+/// Owner-local foreign REL Freshness birth; immutable receipt and cut only.
+/// The body, labels and source actor are never repeated in this stage proof.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ForeignFreshnessBirth {
+    pub owner: [u8; 16],
+    pub cohort: [u8; 32],
+    pub memory: MemoryId,
+    pub receipt_digest: [u8; 32],
+    pub archive_version: u64,
+    pub rel_turn: u64,
+}
+
+impl ForeignFreshnessBirth {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        let mut frame = FRESHNESS_BIRTH_MARKER.to_vec();
+        frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        Ok(frame)
+    }
+    pub(crate) fn decode(frame: &[u8]) -> Result<Self, String> {
+        if !frame.starts_with(FRESHNESS_BIRTH_MARKER) || frame.len() > 4096 {
+            return Err("invalid foreign Freshness baseline record".into());
+        }
+        let result: Self = serde_json::from_slice(&frame[8..]).map_err(|e| e.to_string())?;
+        if result.encode()? != frame {
+            return Err("noncanonical foreign Freshness baseline".into());
+        }
+        Ok(result)
+    }
+}
+
 /// Counts are based on actual owner-local receipt and birth evidence only.
 /// Future workers must publish their own exact stage proofs before marking
 /// embeddings, entity, Dream, Perception, Ego or Identity complete.
@@ -713,6 +899,8 @@ pub struct ForeignCohortStatus {
     pub pending_classification_or_receipt: usize,
     pub receipt_pending_birth: usize,
     pub admitted_births: usize,
+    /// REL baseline enrollment only; this is not Dream admission/completion.
+    pub freshness_births: usize,
     pub downstream_processing_implemented: bool,
 }
 
@@ -775,7 +963,7 @@ mod tests {
         assert!(receipt("first-operator", [1; 16], ForeignOwnerScope::Project).is_err());
         let mut invalid = a.clone();
         invalid.source_evidence_json =
-            r#"{"embedding":[1],"id":"record-1","namespace":"fixture","user_id":"u"}"#.into();
+            r#"{"metadata":{"nested":{"embedding":[1]}},"id":"record-1","namespace":"fixture","user_id":"u"}"#.into();
         assert!(invalid.encode().is_err());
     }
 }
