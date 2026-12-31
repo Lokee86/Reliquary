@@ -1550,9 +1550,9 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
     let import_id = staged.import_id.as_str();
 
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let run = |gateway: &Gateway, actor: Arc<Instance>, owner| {
+    let run = |gateway: &Gateway, actor: Arc<Instance>, owner, foreground| {
         gateway
-            .start_processing_with_retry(
+            .start_processing_with_mode(
                 actor,
                 owner,
                 Some(Arc::new(Rejected(calls.clone()))),
@@ -1581,13 +1581,14 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
                 None,
                 false,
                 Default::default(),
-                true,
+                !foreground,
+                foreground,
             )
             .unwrap()
             .join()
             .unwrap()
     };
-    let report = run(&gateway, Arc::new(actor), owner);
+    let report = run(&gateway, Arc::new(actor), owner, true);
     assert_eq!(report.state, ProcessingState::Held);
     assert_eq!((report.insomnia.pending, report.insomnia.held), (3, 1));
     assert_eq!(
@@ -1642,7 +1643,23 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
         .mount_writable_reliquary(&rel_path, &admission, [], [])
         .unwrap();
     let actor = Arc::new(gateway.instance("alice", [owner], []).unwrap());
-    let reopened = run(&gateway, actor, owner);
+    assert!(
+        actor
+            .native_import_foreground_receipt(owner, import_id)
+            .unwrap()
+            .is_none()
+    );
+    // Both foreground and legacy draining must refuse the persisted hard block,
+    // without attempting a second Episode or declaring the import foreground-ready.
+    let reopened = run(&gateway, actor.clone(), owner, true);
+    assert!(
+        actor
+            .native_import_foreground_receipt(owner, import_id)
+            .unwrap()
+            .is_none()
+    );
+    let legacy = run(&gateway, actor, owner, false);
+    assert_eq!(legacy.state, ProcessingState::Held);
     assert_eq!(reopened.state, ProcessingState::Held);
     assert_eq!((reopened.insomnia.pending, reopened.insomnia.held), (2, 1));
     assert_eq!(reopened.insomnia.retrying, 1);
