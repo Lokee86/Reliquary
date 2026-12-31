@@ -567,7 +567,7 @@ fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronologica
             .start_native_import(
                 &"12".repeat(32),
                 "synthetic-copy",
-                reliquary_archive::HERMES_COPIED_SOURCE_FORMAT,
+                "hermes-source-copied-snapshot-v1",
                 1,
             )
             .unwrap_err();

@@ -128,7 +128,6 @@ impl Instance {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use crate::Gateway;
     use reliquary_owner_session::{GraphAdmission, RelWriter, records::ImportEpochStatus};
 
