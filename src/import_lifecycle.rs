@@ -1,9 +1,9 @@
 //! Authenticated, durable host-local import lifecycle. The journal owns
 //! orchestration intent and retry deadlines, never Memory or stage receipts.
 use crate::{
-    ConfiguredRuntime, DiagnosticDetail, Gateway, ImportStage, Instance, ManagedAuditStatus,
-    NativeImportState, OwnerGrant, OwnerId, ProcessOptions, ProcessingReport, ProcessingState,
-    ProductError, ProductErrorKind, StageState,
+    ConfiguredRuntime, DiagnosticDetail, Gateway, ImportStage, Instance, ManagedAuditReceipt,
+    ManagedAuditStatus, NativeImportState, OwnerGrant, OwnerId, ProcessOptions, ProcessingReport,
+    ProcessingState, ProductError, ProductErrorKind, StageState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -85,7 +85,7 @@ struct Journal {
     plan: ImportLifecyclePlan,
     status: ImportLifecycleStatus,
     #[serde(default)]
-    perception_receipt: Option<[u64; 4]>,
+    perception_receipt: Option<ManagedAuditReceipt>,
     #[serde(default)]
     ego_receipt: Option<[u64; 2]>,
 }
@@ -458,9 +458,15 @@ impl ImportLifecycle {
                     let phy = request
                         .destination
                         .ok_or_else(|| invalid("managed lifecycle requires PHY"))?;
-                    if !managed::perception_complete(
-                        &instance.managed_audit_status(request.owner, phy)?,
-                    ) {
+                    if !journal
+                        .perception_receipt
+                        .as_ref()
+                        .map(|receipt| {
+                            instance.verify_managed_audit_receipt(request.owner, phy, receipt)
+                        })
+                        .transpose()?
+                        .unwrap_or(false)
+                    {
                         return Err(ProductError::new(
                             ProductErrorKind::Stale,
                             "Perception receipt no longer matches the managed lifecycle",
@@ -527,7 +533,16 @@ impl ImportLifecycle {
                                         "Perception completion changed before recording its receipt",
                                     ));
                                 }
-                                journal.perception_receipt = Some(perception_cut(&status));
+                                journal.perception_receipt = Some(
+                                    instance
+                                        .capture_managed_audit_receipt(request.owner, phy)?
+                                        .ok_or_else(|| {
+                                            ProductError::new(
+                                                ProductErrorKind::Stale,
+                                                "Perception durable publication receipt missing",
+                                            )
+                                        })?,
+                                );
                             }
                             ImportLifecyclePhase::Ego => {
                                 if !status.rel_ego_current || !status.phy_ego_current {
@@ -636,12 +651,14 @@ impl ImportLifecycle {
             // The original completion is historical; later valid owner work
             // may advance the frontier but must not invalidate its receipt.
             if request.plan.perception {
-                verified &= journal.perception_receipt.is_some_and(|receipt| {
-                    perception_cut(&status)
-                        .iter()
-                        .zip(receipt)
-                        .all(|(actual, expected)| *actual >= expected)
-                });
+                verified &= journal
+                    .perception_receipt
+                    .as_ref()
+                    .map(|receipt| {
+                        instance.verify_managed_audit_receipt(request.owner, phy, receipt)
+                    })
+                    .transpose()?
+                    .unwrap_or(false);
             }
             if request.plan.ego {
                 verified &= journal.ego_receipt.is_some_and(|receipt| {
@@ -733,14 +750,6 @@ impl ImportLifecycle {
     }
 }
 
-fn perception_cut(status: &ManagedAuditStatus) -> [u64; 4] {
-    [
-        status.rel_perception.observation_version,
-        status.rel_perception.settlement_version,
-        status.phy_perception.observation_version,
-        status.phy_perception.settlement_version,
-    ]
-}
 fn ego_cut(status: &ManagedAuditStatus) -> Option<[u64; 2]> {
     Some([status.rel_ego_revision?, status.phy_ego_revision?])
 }

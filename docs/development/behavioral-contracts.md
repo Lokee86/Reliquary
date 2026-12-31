@@ -195,3 +195,5 @@ The effective verifier rejection identity also binds the active outbound credent
 Explicit REL Ego import-drain admits a valid, advanced durable Memory/audit cut below routine recurrence cadence. Compatible shared audit activity still fences publication; only a settled audit permits an independent continuation. Current or regressed cuts are never reprocessed.
 
 Managed Perception receipts detect durable audit-checkpoint changes even without a new observation or settlement, and pre-bootstrap status reports actual source clocks. REL Ego re-embeds incompatible live and suppressed prior point vectors in the selected Memory space before deciding replacement; accepted prior values are not mutated by comparison.
+
+The import lifecycle proves completed REL/PHY Perception via exact historical native audit transactions (owner/history, publication position, opaque digest); checkpoint-only audits are included even with unchanged semantic and settlement clocks. Restoration before that publication fails closed, while later valid owner work does not invalidate historical completion.

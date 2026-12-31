@@ -625,7 +625,9 @@ pub use admission::{
 #[path = "host_instance.rs"]
 mod instance;
 pub use instance::{ConversationQueue, Instance};
-pub use runtime::{ManagedAuditStatus, PerceptionProgressStatus, PhyPerceptionWorker};
+pub use runtime::{
+    ManagedAuditReceipt, ManagedAuditStatus, PerceptionProgressStatus, PhyPerceptionWorker,
+};
 
 impl Instance {
     /// Check the selected managed stages before starting workers or inference.
@@ -721,6 +723,33 @@ impl Instance {
         self.require_rel_read(rel)?;
         self.require_phy_read(phy)?;
         Ok(self.inner.managed_audit_status(rel.into(), phy.into())?)
+    }
+
+    /// Capture the exact historical durable Perception completion on a granted pair.
+    pub fn capture_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+    ) -> Result<Option<ManagedAuditReceipt>, ProductError> {
+        self.require_rel_read(rel)?;
+        self.require_phy_read(phy)?;
+        Ok(self
+            .inner
+            .capture_managed_audit_receipt(rel.into(), phy.into())?)
+    }
+
+    /// Confirm that both original durable audit publications remain in owner history.
+    pub fn verify_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        receipt: &ManagedAuditReceipt,
+    ) -> Result<bool, ProductError> {
+        self.require_rel_read(rel)?;
+        self.require_phy_read(phy)?;
+        Ok(self
+            .inner
+            .verify_managed_audit_receipt(rel.into(), phy.into(), receipt)?)
     }
 
     /// Admit the explicitly active PHY for local Perception on its writable mount.

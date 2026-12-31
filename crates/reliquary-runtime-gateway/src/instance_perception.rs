@@ -65,7 +65,139 @@ pub struct ManagedAuditStatus {
     pub phy_ego_shared_idle: bool,
 }
 
+/// Content-free historical audit proof bound to one native owner history.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditPublicationRef {
+    owner_id: [u8; 16],
+    history_generation: [u8; 32],
+    publication_version: u64,
+    digest: [u8; 32],
+}
+impl AuditPublicationRef {
+    fn capture(
+        cut: &reliquary_owner_session::PerceptionSourceCut,
+        publication: Option<(u64, [u8; 32])>,
+    ) -> Option<Self> {
+        let (publication_version, digest) = publication?;
+        Some(Self {
+            owner_id: cut.owner_id,
+            history_generation: cut.history_generation,
+            publication_version,
+            digest,
+        })
+    }
+    fn matches(
+        &self,
+        cut: &reliquary_owner_session::PerceptionSourceCut,
+        digest: Option<[u8; 32]>,
+    ) -> bool {
+        self.owner_id == cut.owner_id
+            && self.history_generation == cut.history_generation
+            && Some(self.digest) == digest
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManagedAuditReceipt {
+    rel: AuditPublicationRef,
+    phy: AuditPublicationRef,
+}
+
 impl Instance {
+    /// Capture a settled pair's specific durable audit transactions. No
+    /// private audit payload or current-only semantic clock is retained.
+    pub fn capture_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+    ) -> Result<Option<ManagedAuditReceipt>, GatewayError> {
+        use reliquary_owner_session::PerceptionAuditProgress;
+        let rel_proof = self.with_reliquary(rel, |session| {
+            let progress = session
+                .observation_progress()
+                .map(|row| PerceptionAuditProgress::decode(&row.bytes))
+                .transpose()?;
+            Ok::<_, OwnerSessionError>(
+                progress
+                    .filter(|p| p.bootstrap_complete() && !p.has_active_work())
+                    .and_then(|_| {
+                        AuditPublicationRef::capture(
+                            &session.perception_source_cut(),
+                            session.latest_audit_publication(),
+                        )
+                    }),
+            )
+        })??;
+        let Some(rel_proof) = rel_proof else {
+            return Ok(None);
+        };
+        self.with_ego_phy(phy, |read| {
+            macro_rules! capture {
+                ($session:expr) => {{
+                    let session = $session;
+                    let (progress, _) = phy::progress_status(
+                        session.observation_progress(),
+                        session.phy_observation_cut(),
+                        None,
+                    )?;
+                    let proof = (progress.bootstrap_complete && !progress.active_work)
+                        .then(|| {
+                            AuditPublicationRef::capture(
+                                &session.perception_source_cut(),
+                                session.latest_audit_publication(),
+                            )
+                        })
+                        .flatten();
+                    Ok::<_, OwnerSessionError>(proof.map(|phy| ManagedAuditReceipt {
+                        rel: rel_proof,
+                        phy,
+                    }))
+                }};
+            }
+            match read {
+                PhyRead::Session(s) => capture!(s),
+                PhyRead::Writer(s) => capture!(s),
+            }
+        })?
+        .map_err(Into::into)
+    }
+
+    /// Validate the original completed audit on both owners against replayed
+    /// historical transactions. Later valid work may advance either owner.
+    pub fn verify_managed_audit_receipt(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        receipt: &ManagedAuditReceipt,
+    ) -> Result<bool, GatewayError> {
+        let rel_valid = self.with_reliquary(rel, |session| {
+            receipt.rel.matches(
+                &session.perception_source_cut(),
+                session.historical_audit_publication(receipt.rel.publication_version),
+            )
+        })?;
+        if !rel_valid {
+            return Ok(false);
+        }
+        self.with_ego_phy(phy, |read| {
+            macro_rules! verify {
+                ($session:expr) => {{
+                    let session = $session;
+                    Ok::<_, OwnerSessionError>(receipt.phy.matches(
+                        &session.perception_source_cut(),
+                        session.historical_audit_publication(receipt.phy.publication_version),
+                    ))
+                }};
+            }
+            match read {
+                PhyRead::Session(s) => verify!(s),
+                PhyRead::Writer(s) => verify!(s),
+            }
+        })?
+        .map_err(Into::into)
+    }
+
     /// Read durable cursors and accepted completion metadata, never summary bodies.
     pub fn managed_audit_status(
         &self,

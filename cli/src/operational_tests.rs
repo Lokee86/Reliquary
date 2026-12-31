@@ -1766,6 +1766,79 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
             .unwrap()
             > audit["durable"]["rel_ego_revision"].as_u64().unwrap()
     );
+    // Complete native import first, keep a restored copy with identical
+    // conversation/Memory and semantic clocks but no audit-only checkpoint.
+    let restored_rel = "restored-managed.rel";
+    let restored_phy = "restored-managed.phy";
+    cli.json(&["rel", "create", restored_rel]);
+    cli.json(&["phy", "create", restored_phy]);
+    let restored_import = cli.json(&[
+        "rel",
+        "import",
+        restored_rel,
+        "--source",
+        input,
+        "--format",
+        "chatgpt",
+    ]);
+    let restored_id = restored_import["import_id"].as_str().unwrap();
+    assert_eq!(
+        cli.json(&[
+            "rel",
+            "process",
+            restored_rel,
+            "--config",
+            config,
+            "--until",
+            "ready",
+            "--import",
+            restored_id,
+            "--phy",
+            restored_phy,
+            "--max-episodes",
+            "1"
+        ])["ok"],
+        true
+    );
+    let rel_before_audit = fs::read(restored_rel).unwrap();
+    let phy_before_audit = fs::read(restored_phy).unwrap();
+    let lifecycle_args = [
+        "rel",
+        "work",
+        "lifecycle",
+        restored_rel,
+        "--import",
+        restored_id,
+        "--managed",
+        "--phy",
+        restored_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ];
+    assert_eq!(
+        cli.json(&lifecycle_args)["status"]["disposition"],
+        "complete"
+    );
+    let rel_after_audit = fs::read(restored_rel).unwrap();
+    let phy_after_audit = fs::read(restored_phy).unwrap();
+    fs::write(restored_rel, &rel_before_audit).unwrap();
+    assert!(
+        cli.execute(&lifecycle_args, b"").is_err(),
+        "restored REL missing original audit receipt"
+    );
+    fs::write(restored_rel, &rel_after_audit).unwrap();
+    fs::write(restored_phy, &phy_before_audit).unwrap();
+    assert!(
+        cli.execute(&lifecycle_args, b"").is_err(),
+        "restored PHY missing original audit receipt"
+    );
+    fs::write(restored_phy, &phy_after_audit).unwrap();
+    assert_eq!(
+        cli.json(&lifecycle_args)["status"]["disposition"],
+        "complete"
+    );
     let separate_rel = "separate-managed.rel";
     let separate_phy = "separate-managed.phy";
     cli.json(&["rel", "create", separate_rel]);
