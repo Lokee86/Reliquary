@@ -48,6 +48,10 @@ impl RelWriter {
             Err(OwnerSessionError::Record(
                 "owner mutation is fenced by an open import epoch".into(),
             ))
+        } else if self.session.imports.has_parked() {
+            Err(OwnerSessionError::Record(
+                "owner mutation is fenced by an archive-closed import epoch".into(),
+            ))
         } else {
             Ok(())
         }
@@ -359,6 +363,7 @@ impl RelWriter {
             };
         }
         if self.session.open_native_import_id().is_some()
+            || self.session.imports.has_parked()
             || self
                 .session
                 .copied_source_head(

@@ -4,7 +4,7 @@ use super::{
 };
 use reliquary_container::Container;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 
 pub(crate) const MOVE_MAGIC: &[u8; 8] = b"RELIEPM2";
@@ -12,6 +12,27 @@ const START_MAGIC_V1: &[u8; 8] = b"RELIEPS1";
 const COMPLETE_MAGIC_V1: &[u8; 8] = b"RELIEPC1";
 const START_MAGIC: &[u8; 8] = b"RELIEPS2";
 const COMPLETE_MAGIC: &[u8; 8] = b"RELIEPC2";
+pub(crate) const ARCHIVE_CLOSE_MAGIC: &[u8; 8] = b"RELIEPA2";
+pub(crate) const ARCHIVE_RESUME_MAGIC: &[u8; 8] = b"RELIEPR2";
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ImportArchiveBoundary {
+    pub import_id: String,
+    pub receipt_digest: [u8; 32],
+    pub activity_cut: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ImportArchiveResume {
+    pub import_id: String,
+    pub memory_version: u64,
+    pub graph_version: u64,
+    pub vector_version: Option<u64>,
+}
+
+pub(crate) fn archive_close_marker(payload: &[u8]) -> Result<ImportArchiveBoundary, String> {
+    decode(payload, ARCHIVE_CLOSE_MAGIC)
+}
 
 #[path = "import_processing.rs"]
 mod processing;
@@ -25,6 +46,8 @@ pub(crate) fn is_import_epoch_marker(bytes: &[u8]) -> bool {
         Some(
             START_MAGIC
                 | MOVE_MAGIC
+                | ARCHIVE_CLOSE_MAGIC
+                | ARCHIVE_RESUME_MAGIC
                 | COMPLETE_MAGIC
                 | START_MAGIC_V1
                 | COMPLETE_MAGIC_V1
@@ -42,6 +65,18 @@ pub struct ImportEpochStore {
     settlements: BTreeMap<String, ImportFreshnessSettlement>,
     processing: BTreeMap<String, ImportProcessingBinding>,
     open: Option<String>,
+    // Keep the source cut after resume/completion for chronological Freshness.
+    #[serde(default)]
+    archive_boundaries: BTreeMap<String, ImportArchiveBoundary>,
+    #[serde(default)]
+    parked: BTreeSet<String>,
+}
+
+pub(crate) fn archive_close_supported_format(format: &str) -> bool {
+    matches!(
+        format,
+        "chatgpt-mapping-text-v1" | "chatgpt-visible-normalized-v2-48h"
+    )
 }
 
 impl ImportEpochStore {
@@ -63,6 +98,10 @@ impl ImportEpochStore {
             self.check_departure(&id)?;
             self.open = None;
             Ok(())
+        } else if payload.starts_with(ARCHIVE_CLOSE_MAGIC) {
+            self.ingest_archive_close(archive_close_marker(payload)?)
+        } else if payload.starts_with(ARCHIVE_RESUME_MAGIC) {
+            self.ingest_archive_resume(decode(payload, ARCHIVE_RESUME_MAGIC)?)
         } else if payload.starts_with(import_settlement::MAGIC) {
             self.ingest_settlement(ImportFreshnessSettlement::decode(payload)?)
         } else if payload.starts_with(IMPORT_PROCESSING_MAGIC) {
@@ -182,6 +221,111 @@ impl ImportEpochStore {
         container.append(&bytes).map_err(|e| e.to_string())?;
         container.sync().map_err(|e| e.to_string())?;
         self.open = None;
+        Ok(())
+    }
+
+    pub fn has_parked(&self) -> bool {
+        !self.parked.is_empty()
+    }
+
+    pub fn is_parked(&self, id: &str) -> bool {
+        self.parked.contains(id)
+    }
+
+    pub(crate) fn archive_boundary(&self, id: &str) -> Option<&ImportArchiveBoundary> {
+        self.archive_boundaries.get(id)
+    }
+
+    pub(crate) fn first_parked(&self) -> Option<&str> {
+        self.parked
+            .iter()
+            .min_by_key(|id| self.starts[*id].pre.archive_version)
+            .map(String::as_str)
+    }
+
+    pub(crate) fn append_archive_close(
+        &mut self,
+        container: &mut Container,
+        boundary: ImportArchiveBoundary,
+    ) -> Result<(), String> {
+        self.check_owner(container)?;
+        self.check_archive_close(&boundary)?;
+        let bytes = encode(ARCHIVE_CLOSE_MAGIC, &boundary)?;
+        container.append(&bytes).map_err(|e| e.to_string())?;
+        container.sync().map_err(|e| e.to_string())?;
+        self.ingest_archive_close(boundary)
+    }
+
+    pub(crate) fn check_archive_close(
+        &self,
+        boundary: &ImportArchiveBoundary,
+    ) -> Result<(), String> {
+        let id = &boundary.import_id;
+        if self.open.as_ref() != Some(id)
+            || self.archive_boundaries.contains_key(id)
+            || self.processing.contains_key(id)
+            || self.settlements.contains_key(id)
+            || !self.starts.get(id).is_some_and(|start| {
+                start.format_version == 2 && archive_close_supported_format(&start.source_format)
+            })
+            || boundary.activity_cut == 0
+        {
+            return Err("archive close requires a staged unprocessed native file import".into());
+        }
+        Ok(())
+    }
+
+    fn ingest_archive_close(&mut self, boundary: ImportArchiveBoundary) -> Result<(), String> {
+        self.check_archive_close(&boundary)?;
+        let id = boundary.import_id.clone();
+        self.archive_boundaries.insert(id.clone(), boundary);
+        self.parked.insert(id);
+        self.open = None;
+        Ok(())
+    }
+
+    pub(crate) fn append_archive_resume(
+        &mut self,
+        container: &mut Container,
+        resume: ImportArchiveResume,
+    ) -> Result<(), String> {
+        self.check_owner(container)?;
+        self.check_archive_resume(&resume)?;
+        let bytes = encode(ARCHIVE_RESUME_MAGIC, &resume)?;
+        container.append(&bytes).map_err(|e| e.to_string())?;
+        container.sync().map_err(|e| e.to_string())?;
+        self.ingest_archive_resume(resume)
+    }
+
+    pub(crate) fn check_archive_resume(&self, resume: &ImportArchiveResume) -> Result<(), String> {
+        let start = self
+            .starts
+            .get(&resume.import_id)
+            .ok_or("unknown deferred import")?;
+        if self.open.is_some()
+            || self.first_parked() != Some(resume.import_id.as_str())
+            || resume.memory_version < start.pre.memory_version
+            || resume.graph_version < start.pre.graph_version
+            || !optional_watermark_monotone(start.pre.vector_version, resume.vector_version)
+        {
+            return Err(
+                "resume the earliest archive-closed batch with no other active import".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn ingest_archive_resume(&mut self, resume: ImportArchiveResume) -> Result<(), String> {
+        self.check_archive_resume(&resume)?;
+        // The original Archive/global coordinates and source identity remain
+        // unchanged. Earlier queued batches may have published Memories and
+        // graph changes since this source was staged.
+        let start = self.starts.get_mut(&resume.import_id).expect("checked");
+        start.pre.memory_version = resume.memory_version;
+        start.pre.graph_version = resume.graph_version;
+        start.pre.vector_version = resume.vector_version;
+        self.parked.remove(&resume.import_id);
+        self.open = Some(resume.import_id);
         Ok(())
     }
 

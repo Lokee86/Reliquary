@@ -164,6 +164,22 @@ Explicit Memory requests preserve the current header version. Readers that preda
 
 `NativeImportPlan::from_path` prepares a bounded ChatGPT export or normalized manifest, optionally selected by a half-open RFC3339 window. `NativeImportPlan::from_hermes_copy` accepts a trusted host's already privacy-filtered text snapshot, including original profile/session scope, optional known branch/revision, ordered source message IDs, roles, timestamps, text, and provenance-only author metadata. Copy bytes and message sizes are bounded. The resulting receipt preserves the source digest and identity; a local Archive branch describes only the accepted copied view. Unknown source branch or parent identity is not asserted, and author metadata grants no PHY access.
 
+`Instance::close_native_import_archive_stage(owner, import_id)` requires the
+operating grant and a fully committed native ChatGPT/normalized file receipt
+before semantic processing begins. It closes only Archive ingestion and
+keeps the original receipt, Episode queue and ID. The operator can stage
+another source into the same owner; `native_import_statuses` lists retained
+states, including `ArchiveClosed`, with the durable original activity cut.
+Only the earliest deferred source can resume as the active semantic epoch;
+close any later currently staged source first. Resuming via normal native
+processing takes the current semantic Memory/Graph/vector cut without
+changing the original Archive source identity. Native historical Freshness
+settles deferred batches at their own accepted source activity cuts rather
+than moving older Memory admission to later staged turns. No ordinary live
+mutation or verified-copy rewrite is permitted while an import remains
+deferred. Copied host imports and partially semantically processed imports
+are not supported by this archive-only close operation.
+
 A ChatGPT JSON file plan additionally discovers exported `thoughts` and
 `reasoning_recap` records and recognized nonnegative numeric usage counters
 in `metadata.usage` or `metadata.token_usage`. Echo uses the accepted

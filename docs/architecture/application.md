@@ -16,6 +16,14 @@ Application is the product-policy composition layer. It does not own physical fo
 
 Native file import can admit a single turn of up to 256 KiB as its own Episode. Insomnia reads that complete turn for extraction, and publication revalidates the exact Archive evidence. Owner Session checks the Episode before leasing work. Supplemental reads and multi-turn Episodes use the 128 KiB evidence bound.
 
+A committed native file Archive receipt may be closed before any semantic
+processing, with its exact source activity cut and queued Episode identities
+preserved. Multiple deferred receipts remain inspectable; admit processing
+in Archive order. Historical Freshness uses the original closed cut instead
+of the physical owner turn counter after other batches were staged. The next
+batch starts from the prior settled projection and excludes journal events
+already represented there. This is separate from full import completion.
+
 Publication resolves candidate source turns from the accepted Episode itself. It does not reread primary sources through the smaller supplemental turn budget. Supplemental evidence keeps its existing 128 KiB bound.
 
 A typical workflow reads a current owner snapshot, prepares bounded work, validates source identity and provenance, and then commits through an owner-session writer. For instance, native ingest binds extracted candidates to an accepted Archive episode and its turns, checks evidence bounds and identity, and routes candidates by ownership. Publication revalidates the accepted source before committing through owner-session. Retrieval returns selected evidence to the caller. Delivery or Memory mutation requires its own workflow.

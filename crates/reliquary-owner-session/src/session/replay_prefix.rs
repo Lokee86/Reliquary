@@ -199,6 +199,18 @@ pub(super) fn validate_graph_prefix(
             imports
                 .ingest_prefix(frame.payload)
                 .map_err(OwnerSessionError::Record)?;
+            if frame
+                .payload
+                .starts_with(crate::records::import::ARCHIVE_RESUME_MAGIC)
+                && !imports.open_epoch().is_some_and(|start| {
+                    start.pre.memory_version == memory_head
+                        && start.pre.graph_version == graph_version
+                })
+            {
+                return Err(OwnerSessionError::Record(
+                    "archive resume semantic cut differs from its physical owner prefix".into(),
+                ));
+            }
             if imports.open_epoch().is_none() {
                 native_births.clear();
                 native_receipt = None;

@@ -694,7 +694,12 @@ impl RelSession {
 
     pub fn import_status(&self, import_id: &str) -> Option<ImportEpochStatus> {
         match self.imports.status(import_id)? {
-            ImportEpochStatus::Open(_) if self.open_native_import_id() != Some(import_id) => None,
+            ImportEpochStatus::Open(_)
+                if self.open_native_import_id() != Some(import_id)
+                    && !self.imports.is_parked(import_id) =>
+            {
+                None
+            }
             status => Some(status),
         }
     }

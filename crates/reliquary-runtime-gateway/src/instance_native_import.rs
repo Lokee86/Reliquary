@@ -417,6 +417,29 @@ impl Instance {
         .map_err(import_error)
     }
 
+    pub fn close_native_import_archive_stage(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<bool, GatewayError> {
+        Ok(self.with_rel_writer(owner, |writer| {
+            writer.close_native_import_archive_stage(import_id)
+        })??)
+    }
+
+    pub fn native_import_statuses(
+        &self,
+        owner: OwnerId,
+    ) -> Result<Vec<NativeImportStatus>, GatewayError> {
+        self.with_reliquary(owner, |session| {
+            session
+                .native_import_ids()
+                .iter()
+                .filter_map(|id| native_import_status(session, id))
+                .collect()
+        })
+    }
+
     pub fn native_import_status(
         &self,
         owner: OwnerId,

@@ -14,6 +14,7 @@ use std::{cell::Cell, time::SystemTime};
 pub enum NativeImportState {
     Staging,
     Staged,
+    ArchiveClosed,
     Settled,
     Completed,
 }
@@ -26,6 +27,7 @@ pub struct NativeImportStatus {
     pub state: NativeImportState,
     pub receipt_digest: Option<[u8; 32]>,
     pub started_at_ns: i64,
+    pub archive_closed_through_turn: Option<u64>,
     pub completed_at_ns: Option<i64>,
 }
 
@@ -75,6 +77,8 @@ pub fn native_import_status(session: &RelSession, id: &str) -> Option<NativeImpo
         decode_key(&start.import_key).and_then(|key| session.native_import_receipt_digest(&key));
     let state = if completed_at_ns.is_some() {
         NativeImportState::Completed
+    } else if session.native_import_archive_closed(id) {
+        NativeImportState::ArchiveClosed
     } else if session.native_import_settlement(id).is_some() {
         NativeImportState::Settled
     } else if receipt_digest.is_some() {
@@ -89,6 +93,7 @@ pub fn native_import_status(session: &RelSession, id: &str) -> Option<NativeImpo
         state,
         receipt_digest,
         started_at_ns: start.started_at_ns,
+        archive_closed_through_turn: session.native_import_archive_close_cut(id),
         completed_at_ns,
     })
 }

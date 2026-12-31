@@ -14,6 +14,8 @@ impl RelWriter {
     ) -> Result<(), OwnerSessionError> {
         self.session
             .validate_copied_import_destination(import_id, destination)?;
+        self.resume_native_import_archive_stage(import_id)?;
+        self.require_import_processing_order(import_id)?;
         if let Some(previous) = self.session.imports.processing_binding(import_id) {
             if previous.destination == destination {
                 return Ok(());

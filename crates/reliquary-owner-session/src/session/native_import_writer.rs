@@ -55,6 +55,15 @@ impl RelWriter {
                 "another native import epoch is open".into(),
             ));
         }
+        // A non-closable source staged behind a parked file batch could
+        // neither process ahead of it nor release its own ingest lock.
+        if self.session.imports.has_parked()
+            && !crate::records::import::archive_close_supported_format(source_format)
+        {
+            return Err(OwnerSessionError::Record(
+                "resume the archive-closed batches before staging this source format".into(),
+            ));
+        }
         let start = ImportStart {
             format_version: 2,
             owner_uuid: self.session.owner_id,
@@ -93,6 +102,7 @@ impl RelWriter {
         import_id: &str,
     ) -> Result<(), OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.require_import_processing_order(import_id)?;
         let start = self.session.imports.open_epoch().expect("scope checked");
         let key = decode_import_key(&start.import_key)
             .ok_or_else(|| OwnerSessionError::Record("invalid native import key".into()))?;

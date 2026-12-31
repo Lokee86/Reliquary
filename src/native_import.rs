@@ -406,6 +406,29 @@ impl Instance {
             )?)
     }
 
+    /// Close only the accepted Archive stage. Pending semantic work remains
+    /// discoverable under the same import ID, with no configured model route.
+    pub fn close_native_import_archive_stage(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<bool, ProductError> {
+        self.require(OwnerGrant::OperateRel(owner))?;
+        validate_import_id(import_id)?;
+        Ok(self
+            .inner
+            .close_native_import_archive_stage(owner.into(), import_id)?)
+    }
+
+    /// List the retained native import states, including deferred batches.
+    pub fn native_import_statuses(
+        &self,
+        owner: OwnerId,
+    ) -> Result<Vec<NativeImportStatus>, ProductError> {
+        self.require_rel_read(owner)?;
+        Ok(self.inner.native_import_statuses(owner.into())?)
+    }
+
     /// Read durable staging state through the currently mounted REL projection.
     pub fn native_import_status(
         &self,

@@ -495,6 +495,297 @@ fn moving_during_fixed_dream_retires_only_the_departed_pool() {
 }
 
 #[test]
+fn close_archive_stage_preserves_a_b_receipts_and_resumes_fifo_with_chronological_freshness() {
+    use crate::native_import_source::{
+        NativeImportFormat, NativeImportPlan, NativeImportState, native_import_status,
+    };
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join(format!(
+        "archive-close-{}-{}.rel",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let a_path = path.with_extension("a.json");
+    let b_path = path.with_extension("b.json");
+    let rollout = "The release uses a staged rollout.";
+    let rollback = "A rollback can be triggered from the dashboard.";
+    for (p, conversation, text, timestamp) in [
+        (&a_path, "a", format!("{rollout} {rollback}"), 1),
+        (&b_path, "b", "A later imported source.".to_owned(), 2),
+    ] {
+        let data = serde_json::json!([{
+            "id":conversation, "current_node":"n",
+            "mapping":{"n":{"parent":null,"children":[],"message":{
+                "id":"n","author":{"role":"user"},"create_time":timestamp,
+                "content":{"content_type":"text","parts":[text]}
+            }}}
+        }]);
+        fs::write(p, serde_json::to_vec(&data).unwrap()).unwrap();
+    }
+    let owner = [0x68; 16];
+    let plan = |p: &std::path::Path| {
+        NativeImportPlan::from_path(p, NativeImportFormat::ChatGpt, None).unwrap()
+    };
+    let (a, b);
+    {
+        let mut writer = RelWriter::create_current_path(&path, owner).unwrap();
+        a = plan(&a_path).stage(&mut writer, "alice", || true).unwrap();
+        assert!(
+            writer
+                .close_native_import_archive_stage(&a.import_id)
+                .unwrap()
+        );
+        assert!(
+            !writer
+                .close_native_import_archive_stage(&a.import_id)
+                .unwrap()
+        );
+        assert_eq!(
+            native_import_status(writer.read_session(), &a.import_id)
+                .unwrap()
+                .state,
+            NativeImportState::ArchiveClosed
+        );
+        assert_eq!(writer.read_session().rel_turn_count(), 1);
+        let error = writer.validate_live_processing().unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("fenced by an archive-closed import epoch")
+        );
+    }
+    {
+        let mut writer = RelWriter::open_path_current(&path).unwrap();
+        assert_eq!(
+            writer
+                .read_session()
+                .native_import_archive_close_cut(&a.import_id),
+            Some(1)
+        );
+        // Windows owner fences permit byte comparisons only after the
+        // exclusive writer closes. Validate actual copied source admission.
+        drop(writer);
+        let before = fs::read(&path).unwrap();
+        writer = RelWriter::open_path_current(&path).unwrap();
+        let error = writer
+            .start_native_import(
+                &"12".repeat(32),
+                "synthetic-copy",
+                "hermes-source-copied-snapshot-v1",
+                1,
+            )
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("resume the archive-closed batches")
+        );
+        drop(writer);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        writer = RelWriter::open_path_current(&path).unwrap();
+        b = plan(&b_path).stage(&mut writer, "alice", || true).unwrap();
+        assert_eq!(
+            plan(&a_path)
+                .stage(&mut writer, "alice", || true)
+                .unwrap()
+                .receipt_digest,
+            a.receipt_digest
+        );
+        assert_eq!(writer.read_session().rel_turn_count(), 2);
+        let mut counts = Vec::new();
+        writer
+            .read_session()
+            .scoped_insomnia_status(Some(&a.import_id), 1, |s| counts.push(s))
+            .unwrap();
+        assert_eq!(counts.len(), 1);
+        assert!(counts[0].due);
+        assert!(
+            writer
+                .bind_native_import_processing(&b.import_id, [1; 32], None)
+                .is_err()
+        );
+        assert!(
+            writer
+                .claim_native_import_episode(
+                    &b.import_id,
+                    reliquary_owner_session::model::EpisodeId(b.episode_ids[0]),
+                    "worker",
+                    30,
+                    1000,
+                )
+                .is_err()
+        );
+        assert!(
+            writer
+                .bind_native_import_processing(&a.import_id, [1; 32], None)
+                .is_err()
+        );
+        assert!(
+            writer
+                .close_native_import_archive_stage(&b.import_id)
+                .unwrap()
+        );
+        assert!(
+            writer
+                .bind_native_import_processing(&b.import_id, [1; 32], None)
+                .is_err()
+        );
+    }
+    let a_ids;
+    {
+        let mut writer = RelWriter::open_path_current(&path).unwrap();
+        writer
+            .bind_native_import_processing(&a.import_id, [1; 32], None)
+            .unwrap();
+        assert!(
+            writer
+                .close_native_import_archive_stage(&a.import_id)
+                .is_err()
+        );
+        let claim = writer
+            .claim_native_import_episode(
+                &a.import_id,
+                reliquary_owner_session::model::EpisodeId(a.episode_ids[0]),
+                "worker",
+                30,
+                1000,
+            )
+            .unwrap();
+        let prepared = two_memories(&claim, rollout, rollback);
+        commit_prepared_native_import_with_routed_receipts(
+            &mut writer,
+            &a.import_id,
+            &prepared,
+            &claim.work,
+            "test",
+            "v1",
+            31,
+            &[],
+        )
+        .unwrap();
+        a_ids = writer.native_import_memory_ids(&a.import_id).unwrap();
+        let (profile, _, script) = start_dream(&mut writer, &a.import_id, &a_ids);
+        let run = FixedDreamRun {
+            scope: FixedDreamScope::Import(a.import_id.clone()),
+            profile,
+            model: script.model(),
+            route_policy: [0; 32],
+        };
+        evaluate_step(
+            &mut DreamOwnerWriter::Rel(&mut writer),
+            &run,
+            &a_ids,
+            &script,
+        );
+        let capture = publish_step(&mut DreamOwnerWriter::Rel(&mut writer), &run, &a_ids);
+        settle_fixed_dream(&mut DreamOwnerWriter::Rel(&mut writer), capture, 32).unwrap();
+        let input = writer.native_import_freshness_input(&a.import_id).unwrap();
+        assert_eq!(input.settlement_cut, 1);
+        assert_eq!(writer.read_session().rel_turn_count(), 2);
+        settle_native_import(&mut writer, &a.import_id).unwrap();
+        let completed_at = native_import_status(writer.read_session(), &a.import_id)
+            .unwrap()
+            .started_at_ns
+            + 1;
+        writer
+            .complete_native_import(&a.import_id, completed_at)
+            .unwrap();
+    }
+    {
+        let mut writer = RelWriter::open_path_current(&path).unwrap();
+        assert_eq!(
+            native_import_status(writer.read_session(), &b.import_id)
+                .unwrap()
+                .state,
+            NativeImportState::ArchiveClosed
+        );
+        writer
+            .bind_native_import_processing(&b.import_id, [1; 32], None)
+            .unwrap();
+        // A's admitted Memories are pre-existing at B's resumed semantic cut.
+        assert!(
+            a_ids
+                .iter()
+                .all(|id| writer.native_import_dream_candidate_ready(&b.import_id, *id))
+        );
+        let claim = writer
+            .claim_native_import_episode(
+                &b.import_id,
+                reliquary_owner_session::model::EpisodeId(b.episode_ids[0]),
+                "worker",
+                40,
+                1000,
+            )
+            .unwrap();
+        let prepared = prepare_native_ingest_from_claim(
+            &claim,
+            InsomniaExtraction {
+                candidates: vec![],
+                rejected: vec![],
+            },
+        )
+        .unwrap();
+        commit_prepared_native_import_with_routed_receipts(
+            &mut writer,
+            &b.import_id,
+            &prepared,
+            &claim.work,
+            "test",
+            "v1",
+            41,
+            &[],
+        )
+        .unwrap();
+        writer
+            .publish_native_import_profile(&b.import_id, profile())
+            .unwrap();
+        let input = writer.native_import_freshness_input(&b.import_id).unwrap();
+        assert_eq!(input.base_cut, 1);
+        assert_eq!(input.settlement_cut, 2);
+        assert_eq!(input.initial_records.len(), 2);
+        assert!(
+            input
+                .initial_records
+                .values()
+                .all(|r| r.admitted_at_turn == Some(1))
+        );
+        settle_native_import(&mut writer, &b.import_id).unwrap();
+        let completed_at = native_import_status(writer.read_session(), &b.import_id)
+            .unwrap()
+            .started_at_ns
+            + 1;
+        writer
+            .complete_native_import(&b.import_id, completed_at)
+            .unwrap();
+    }
+    {
+        let writer = RelWriter::open_path_current(&path).unwrap();
+        let session = writer.read_session();
+        assert_eq!(session.rel_turn_count(), 2);
+        assert_eq!(
+            native_import_status(session, &a.import_id).unwrap().state,
+            NativeImportState::Completed
+        );
+        assert_eq!(
+            native_import_status(session, &b.import_id).unwrap().state,
+            NativeImportState::Completed
+        );
+        for id in a_ids {
+            let record = session
+                .freshness_record_through_turn(reliquary_owner_session::FreshnessMemoryId(id.0), 2)
+                .unwrap()
+                .unwrap();
+            assert_eq!(record.admitted_at_turn, Some(1));
+        }
+        assert!(writer.validate_live_processing().is_ok());
+    }
+    fs::remove_file(path).unwrap();
+    fs::remove_file(a_path).unwrap();
+    fs::remove_file(b_path).unwrap();
+}
+
+#[test]
 fn large_single_turn_import_publishes_using_admitted_episode_not_supplemental_limit() {
     let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
     fs::create_dir_all(&root).unwrap();
