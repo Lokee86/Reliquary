@@ -580,6 +580,7 @@ fn entity_decision_refusal_is_held_with_exact_route_and_durable_prefix() {
         stages: import_stages(ImportProcessingTarget::Ready),
         live_stages: Vec::new(),
         retry: None,
+        provider_retry_ms: None,
         blocked: None,
     };
     let held = live.finish_failure(&mut report, error).unwrap();
