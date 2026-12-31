@@ -362,3 +362,29 @@ fn model_route(slot: ModelSlot, args: &[String]) -> Result<ModelRoute, ProductEr
         reasoning_effort,
     }))
 }
+
+#[cfg(test)]
+mod model_advisory_tests {
+    use super::*;
+
+    #[test]
+    fn codex_retired_model_advisories_preserve_explicit_selection() {
+        let config = ReliquaryConfig::new("fixture.cfg");
+        let Some(ModelRoute::General(mut route)) = config.model(ModelSlot::General).unwrap() else {
+            panic!("missing default General route");
+        };
+        for (old, replacement) in [
+            ("gpt-5.6-sol", "gpt-6.2-sol"),
+            ("gpt-6-sol", "gpt-6.2-sol"),
+            ("gpt-5.6-luna", "gpt-6-luna"),
+        ] {
+            route.endpoint.model = old.into();
+            let legacy = ModelRoute::General(route.clone());
+            let advisory = model_advisory(ModelSlot::General, &legacy).unwrap();
+            assert_eq!(advisory["model"], old);
+            assert_eq!(advisory["suggested_model"], replacement);
+        }
+        route.endpoint.model = "gpt-6.2-sol".into();
+        assert!(model_advisory(ModelSlot::General, &ModelRoute::General(route)).is_none());
+    }
+}
