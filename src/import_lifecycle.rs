@@ -728,6 +728,31 @@ impl ImportLifecycle {
             };
             match attempt {
                 Attempt::NativeRound(stages, digest) => {
+                    // Zero accepted Episodes with an outstanding native tail
+                    // cannot authorize managed completion from an earlier import's
+                    // current audit or Ego proof. Keep both requested owners
+                    // dependency-deferred until this import accepts source work.
+                    if digest.is_some()
+                        && stages.iter().any(|stage| {
+                            stage.stage == "insomnia"
+                                && stage.completed == 0
+                                && stage.deferred + stage.held > 0
+                        })
+                    {
+                        for outcome in journal
+                            .perception_outcomes
+                            .iter_mut()
+                            .chain(journal.ego_outcomes.iter_mut())
+                        {
+                            if outcome.pending() {
+                                *outcome = ManagedOwnerOutcome {
+                                    disposition: ManagedOwnerDisposition::DependencyDeferred,
+                                    diagnostic_code: Some("native_dependency_deferred".into()),
+                                    retry_at_unix_ms: None,
+                                };
+                            }
+                        }
+                    }
                     journal.native_stages = stages;
                     journal.native_foreground_digest = digest;
                     self.advance_foreground_phase(request, &mut journal)?;

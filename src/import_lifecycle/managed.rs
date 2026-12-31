@@ -46,6 +46,11 @@ pub(super) fn run(
     deadline: &mut Instant,
     mut observe: impl FnMut(&ManagedAuditStatus),
 ) -> Result<Attempt, ProductError> {
+    if !selected.iter().any(|value| *value) {
+        return Ok(Attempt::ManagedRound(std::array::from_fn(|_| {
+            ManagedOwnerOutcome::default()
+        })));
+    }
     let phy = request
         .destination
         .ok_or_else(|| invalid("managed lifecycle requires a PHY"))?;
