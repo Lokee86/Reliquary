@@ -7,6 +7,8 @@ use crate::records::{
 };
 use std::borrow::Cow;
 
+#[path = "native_import_archive_stage.rs"]
+mod archive_stage;
 #[path = "native_import_completion.rs"]
 mod completion;
 #[path = "native_import_freshness.rs"]
@@ -105,6 +107,7 @@ pub(super) fn validate_native_import_receipts(
                     .collect::<String>();
                 let id = import_id(container.owner_id(), &key);
                 if prefix.open_epoch().is_some()
+                    || prefix.has_parked()
                     || !(archive
                         .move_head(&head)
                         .is_some_and(|m| m.version < change.receipt.archive_version)
@@ -145,6 +148,36 @@ pub(super) fn validate_native_import_receipts(
             return Err(OwnerSessionError::Record(
                 "import processing plan precedes its Archive receipt".into(),
             ));
+        }
+        if marker
+            .payload
+            .starts_with(crate::records::import::ARCHIVE_CLOSE_MAGIC)
+        {
+            let boundary = crate::records::import::archive_close_marker(marker.payload)
+                .map_err(OwnerSessionError::Record)?;
+            let start = prefix
+                .open_epoch()
+                .ok_or(OwnerSessionError::ManagementConflict)?;
+            let key = decode_import_key(&start.import_key)
+                .ok_or(OwnerSessionError::ManagementConflict)?;
+            let receipt = archive
+                .import_receipt(&key)?
+                .ok_or(OwnerSessionError::ManagementConflict)?;
+            let mapped = ImportSourceMap::from_receipt(&receipt);
+            let end = mapped
+                .iter()
+                .filter_map(|(conversation, node)| {
+                    archive.activity_position_for_turn(conversation, node)
+                })
+                .max();
+            if !received.contains(&boundary.import_id)
+                || boundary.receipt_digest != receipt.receipt_digest
+                || end != Some(boundary.activity_cut)
+            {
+                return Err(OwnerSessionError::Record(
+                    "archive close lacks its exact accepted receipt and source cut".into(),
+                ));
+            }
         }
         prefix
             .ingest_prefix(marker.payload)

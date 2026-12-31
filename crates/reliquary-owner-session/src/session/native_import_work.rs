@@ -492,6 +492,7 @@ impl RelWriter {
         lease_duration_ns: i64,
     ) -> Result<RelInsomniaClaimInput, OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.require_import_processing_order(import_id)?;
         self.validate_import_episode_identity(import_id, episode_id)?;
         let episode = self.session.archive.episode(episode_id).cloned().ok_or(
             OwnerSessionError::Insomnia(InsomniaError::UnacceptedEpisode),

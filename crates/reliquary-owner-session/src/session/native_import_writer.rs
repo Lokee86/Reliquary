@@ -93,6 +93,7 @@ impl RelWriter {
         import_id: &str,
     ) -> Result<(), OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.require_import_processing_order(import_id)?;
         let start = self.session.imports.open_epoch().expect("scope checked");
         let key = decode_import_key(&start.import_key)
             .ok_or_else(|| OwnerSessionError::Record("invalid native import key".into()))?;
@@ -127,7 +128,7 @@ impl RelWriter {
         self.accept_scoped_turn_and_advance_branch(input, branch)
     }
 
-    /// Publish one redacted Echo event before the copied source receipt closes staging.
+    /// Publish one source-keyed Echo event before the source receipt closes staging.
     pub fn accept_native_import_echo(
         &mut self,
         import_id: &str,
@@ -143,17 +144,23 @@ impl RelWriter {
         let key = decode_import_key(&start.import_key).ok_or_else(|| {
             OwnerSessionError::Record("native import epoch has an invalid import key".into())
         })?;
-        let approved_kind = match event.kind {
-            EchoEventKind::ReasoningSummary
-            | EchoEventKind::ToolCall
-            | EchoEventKind::ToolResult => true,
-            EchoEventKind::ActivityStarted | EchoEventKind::ActivityCompleted => {
-                event.correlation_id.as_deref() == Some(crate::model::HERMES_MODEL_ROUND_ECHO)
-                    && event.content.is_empty()
+        let hermes = start.source_format == reliquary_archive::HERMES_COPIED_SOURCE_FORMAT;
+        let chatgpt = start.source_format == "chatgpt-mapping-text-v1";
+        let approved_kind = if chatgpt {
+            approved_chatgpt_echo(&event)
+        } else {
+            match event.kind {
+                EchoEventKind::ReasoningSummary
+                | EchoEventKind::ToolCall
+                | EchoEventKind::ToolResult => true,
+                EchoEventKind::ActivityStarted | EchoEventKind::ActivityCompleted => {
+                    event.correlation_id.as_deref() == Some(crate::model::HERMES_MODEL_ROUND_ECHO)
+                        && event.content.is_empty()
+                }
+                _ => false,
             }
-            _ => false,
         };
-        if start.source_format != reliquary_archive::HERMES_COPIED_SOURCE_FORMAT
+        if !(hermes || chatgpt)
             || self.session.native_import_receipt_digest(&key).is_some()
             || !start.pre.archive_version.is_some_and(|prior| {
                 self.session
@@ -164,8 +171,67 @@ impl RelWriter {
             || !approved_kind
         {
             return Err(OwnerSessionError::Record(
-                "Echo evidence requires an open Hermes copy and its accepted source message".into(),
+                "Echo evidence requires an open supported source import and its accepted source message".into(),
             ));
+        }
+        if let Err(error) = self.session.echo.put(&mut self.container, event) {
+            if matches!(error, reliquary_archive::EchoError::Container(_)) {
+                self.session.write_poisoned = true;
+            }
+            return Err(OwnerSessionError::Record(error.to_string()));
+        }
+        self.session.writer_lease_proof = self.container.writer_lease_proof();
+        Ok(())
+    }
+
+    /// Recover supported Echo from a byte-identical legacy ChatGPT source
+    /// after its exact text receipt was validated by Application. Never
+    /// reopen the semantic epoch or admit another Archive turn.
+    pub fn recover_chatgpt_import_echo(
+        &mut self,
+        import_id: &str,
+        event: reliquary_archive::EchoEvent,
+    ) -> Result<(), OwnerSessionError> {
+        let start = match self.session.import_status(import_id) {
+            Some(ImportEpochStatus::Open(start)) => {
+                self.ensure_import_scope(import_id)?;
+                start
+            }
+            Some(ImportEpochStatus::Completed { start, .. }) => {
+                self.ensure_write_ready()?;
+                start
+            }
+            None => return Err(OwnerSessionError::ManagementConflict),
+        };
+        let key =
+            decode_import_key(&start.import_key).ok_or(OwnerSessionError::ManagementConflict)?;
+        if start.source_format != "chatgpt-mapping-text-v1"
+            || !approved_chatgpt_echo(&event)
+            || self
+                .session
+                .archive_source_removed(&event.conversation_id, &event.message_id)
+            || !start.pre.archive_version.is_some_and(|prior| {
+                self.session
+                    .archive
+                    .node_archive_version(&event.conversation_id, &event.message_id)
+                    .is_some_and(|version| version > prior)
+            })
+            || !self
+                .session
+                .native_import_receipt(&key)?
+                .is_some_and(|receipt| {
+                    receipt.source_namespace == start.source_namespace
+                        && receipt.source_format == start.source_format
+                        && receipt.conversations.iter().any(|row| {
+                            row.conversation_id == event.conversation_id
+                                && row.messages.iter().any(|m| {
+                                    !m.deleted
+                                        && m.node_id.as_deref() == Some(event.message_id.as_str())
+                                })
+                        })
+                })
+        {
+            return Err(OwnerSessionError::ManagementConflict);
         }
         if let Err(error) = self.session.echo.put(&mut self.container, event) {
             if matches!(error, reliquary_archive::EchoError::Container(_)) {
@@ -335,4 +401,19 @@ impl RelWriter {
         }
         Ok(())
     }
+}
+
+fn approved_chatgpt_echo(event: &reliquary_archive::EchoEvent) -> bool {
+    use reliquary_archive::EchoEventKind;
+    matches!(
+        (event.kind, event.name.as_deref()),
+        (
+            EchoEventKind::ReasoningSummary,
+            Some("chatgpt.thoughts" | "chatgpt.reasoning_recap")
+        ) | (EchoEventKind::Commentary, Some("chatgpt.token_usage"))
+    ) && event
+        .correlation_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("chatgpt:"))
+        && event.model_round.is_none()
 }

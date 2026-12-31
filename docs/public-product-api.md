@@ -167,6 +167,40 @@ A ProcessingReport can finish in Held with a separate blocked diagnostic when a 
 
 `NativeImportPlan::from_path` prepares a bounded ChatGPT export or normalized manifest, optionally selected by a half-open RFC3339 window. `NativeImportPlan::from_hermes_copy` accepts a trusted host's already privacy-filtered text snapshot, including original profile/session scope, optional known branch/revision, ordered source message IDs, roles, timestamps, text, and provenance-only author metadata. Copy bytes and message sizes are bounded. The resulting receipt preserves the source digest and identity; a local Archive branch describes only the accepted copied view. Unknown source branch or parent identity is not asserted, and author metadata grants no PHY access.
 
+`Instance::close_native_import_archive_stage(owner, import_id)` requires the
+operating grant and a fully committed native ChatGPT/normalized file receipt
+before semantic processing begins. It closes only Archive ingestion and
+keeps the original receipt, Episode queue and ID. The operator can stage
+another source into the same owner; `native_import_statuses` lists retained
+states, including `ArchiveClosed`, with the durable original activity cut.
+Only the earliest deferred source can resume as the active semantic epoch;
+close any later currently staged source first. Resuming via normal native
+processing takes the current semantic Memory/Graph/vector cut without
+changing the original Archive source identity. Native historical Freshness
+settles deferred batches at their own accepted source activity cuts rather
+than moving older Memory admission to later staged turns. No ordinary live
+mutation or verified-copy rewrite is permitted while an import remains
+deferred. Copied host imports and partially semantically processed imports
+are not supported by this archive-only close operation.
+
+A ChatGPT JSON file plan additionally discovers exported `thoughts` and
+`reasoning_recap` records and recognized nonnegative numeric usage counters
+in `metadata.usage` or `metadata.token_usage`. Echo uses the accepted
+Archive node itself, the first unambiguous retained descendant, or the nearest
+retained ancestor at a branch fork. It preserves source message ID, sequence,
+and original timestamp; it does not invent unknown call IDs or import raw
+analysis text. Missing timestamps, unattachable sources, unsupported records,
+and records outside the time window are counted separately. The coverage's
+`echo` object distinguishes observed records and attachable events from
+conversations without source evidence. The staging receipt counts new and
+already-present Archive turns and Echo events separately. Identical source
+replay after a partial staging recovers missing records under the original
+import ID without duplicating already accepted evidence. A byte-identical
+legacy ChatGPT source with a committed text-only receipt may recover a missing
+Echo suffix only after verifying its existing exact receipt, source turns and
+Episodes; conflicting Echo is an error. Echo does not enter Archive text,
+episode extraction, embeddings or provider requests.
+
 Insomnia can process an imported Episode containing one accepted turn up to the native import turn limit of 256 KiB. Supplemental Archive evidence and multi-turn Episodes use the 128 KiB text limit. Native import processing checks the complete Episode before claiming work and reuses accepted Episode identities on resume.
 
 `Instance::start_import_entity_resolution` uses the native import ID and the same owner grants, destination checks, and Insomnia checkpoints as full processing. It drains Insomnia within the Episode cap, extracts exact mention spans from accepted Memory bodies, settles Dream, and resolves those spans in their owning REL or PHY. It also accepts an exact held Episode ID for retry. The report marks `ImportStage::Entity` complete at the cutoff. An open import retains `ProcessingState::Incomplete` and remains staged for later settlement. An already completed import can fill missing extraction and resolution work on its existing Dream graph and reports `Ready`.

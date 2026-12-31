@@ -68,8 +68,33 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
             let status = host
                 .instance
                 .processing_status(host.rel, option(args, "--import"))?;
+            let imports = if let Some(id) = option(args, "--import") {
+                host.instance
+                    .native_import_status(host.rel, id)?
+                    .into_iter()
+                    .collect()
+            } else {
+                host.instance.native_import_statuses(host.rel)?
+            };
             Ok(
-                json!({"operation":"work_status","import_id":option(args,"--import"),"insomnia":status}),
+                json!({"operation":"work_status","import_id":option(args,"--import"),"insomnia":status,"imports":imports}),
+            )
+        }
+        Some("close") => {
+            validate_options(args, 2, &[("--import", false), ("--stage", false)])?;
+            let id = required_option(args, "--import")?;
+            if required_option(args, "--stage")? != "archive" {
+                return Err(invalid(
+                    "only --stage archive is supported before semantic processing",
+                ));
+            }
+            let host = LocalHost::open(&args[1], None, RelAccess::Operate)?;
+            let changed = host
+                .instance
+                .close_native_import_archive_stage(host.rel, id)?;
+            let status = host.instance.native_import_status(host.rel, id)?;
+            Ok(
+                json!({"operation":"work_close","import_id":id,"stage":"archive","changed":changed,"import":status}),
             )
         }
         Some("resume") => {
@@ -97,7 +122,7 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
                 "this local invocation has no control channel for another process; stop the owning process",
             ))
         }
-        _ => Err(invalid("work requires status, resume, or stop")),
+        _ => Err(invalid("work requires status, close, resume, or stop")),
     }
 }
 

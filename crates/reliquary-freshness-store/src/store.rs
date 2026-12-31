@@ -718,6 +718,40 @@ impl FreshnessStore {
             .collect()
     }
 
+    /// Return only journal events not already incorporated in the historical
+    /// projection selected by this exact Archive cut. A deferred earlier
+    /// import may have physically published at a later staged batch's turn,
+    /// yet its historical effects have already been settled at its own cut.
+    pub fn accepted_events_after_snapshot_at(&self, rel_turn: u64) -> Vec<FreshnessEvent> {
+        let cut = self.cut_through_turn(rel_turn);
+        let start = self
+            .historical_snapshots
+            .iter()
+            .rev()
+            .find(|snapshot| {
+                snapshot.settlement_cut < cut.rel_turn
+                    || (snapshot.settlement_cut == cut.rel_turn
+                        && (cut.event_id_inclusive.is_some()
+                            || (snapshot.archive_timeline
+                                && !self.last_event_by_turn.contains_key(&cut.rel_turn))
+                            || self.retained_authority.as_ref().is_some_and(|authority| {
+                                authority.import_id == snapshot.import_id
+                            })))
+            })
+            .map_or(0, |snapshot| snapshot.journal_entries_included as usize);
+        let owner = self.owner_uuid.unwrap_or([0; 16]);
+        self.journal.entries[start..]
+            .iter()
+            .flat_map(|entry| match entry {
+                JournalEntry::Event(event) => vec![event.clone()],
+                JournalEntry::AcceptedUse(receipt, proof) => {
+                    accepted_use_events(owner, receipt, *proof, &self.policy).collect()
+                }
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
     pub fn accepted_events(&self) -> Vec<FreshnessEvent> {
         self.events.values().cloned().collect()
     }

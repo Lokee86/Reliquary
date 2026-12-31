@@ -8,6 +8,9 @@ type Result<T> = std::result::Result<T, OwnerSessionError>;
 impl RelWriter {
     pub(super) fn check_move_source(&self, q: &MoveRequest) -> Result<()> {
         self.session.ensure_write_certain()?;
+        if self.session.imports.has_parked() {
+            return Err(conflict());
+        }
         if let Some(start) = self.session.imports.open_epoch() {
             if start.format_version != 2
                 || start.source_format != reliquary_archive::HERMES_COPIED_SOURCE_FORMAT

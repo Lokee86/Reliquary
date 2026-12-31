@@ -14,9 +14,9 @@ pub use source::{
     HermesCopiedAuthor, HermesCopiedEcho, HermesCopiedEchoKind, HermesCopiedMessage,
     HermesCopiedRole, HermesCopiedSnapshot, HermesCopiedSource, HermesCopiedSourceTurn,
     HermesCopiedToolOutcome, HermesCopyScope, HermesCopySourceChange,
-    HermesCopySourceChangeReceipt, NativeImportCoverage, NativeImportFormat,
-    NativeImportParentMapping, NativeImportSourceError, NativeImportStageResult, NativeImportState,
-    NativeImportStatus, NativeImportWindow,
+    HermesCopySourceChangeReceipt, NativeImportCoverage, NativeImportEchoCoverage,
+    NativeImportFormat, NativeImportParentMapping, NativeImportSourceError,
+    NativeImportStageResult, NativeImportState, NativeImportStatus, NativeImportWindow,
 };
 
 impl From<NativeImportSourceError> for ProductError {
@@ -404,6 +404,29 @@ impl Instance {
                 &SwitchboardEmbeddingEndpoint::new(endpoint),
                 runtime.archive_layout(),
             )?)
+    }
+
+    /// Close only the accepted Archive stage. Pending semantic work remains
+    /// discoverable under the same import ID, with no configured model route.
+    pub fn close_native_import_archive_stage(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<bool, ProductError> {
+        self.require(OwnerGrant::OperateRel(owner))?;
+        validate_import_id(import_id)?;
+        Ok(self
+            .inner
+            .close_native_import_archive_stage(owner.into(), import_id)?)
+    }
+
+    /// List the retained native import states, including deferred batches.
+    pub fn native_import_statuses(
+        &self,
+        owner: OwnerId,
+    ) -> Result<Vec<NativeImportStatus>, ProductError> {
+        self.require_rel_read(owner)?;
+        Ok(self.inner.native_import_statuses(owner.into())?)
     }
 
     /// Read durable staging state through the currently mounted REL projection.

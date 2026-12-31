@@ -34,7 +34,7 @@ struct Message {
     id: String,
     author: Author,
     create_time: Option<Box<RawValue>>,
-    content: Content,
+    content: Box<RawValue>,
     metadata: Option<Metadata>,
     channel: Option<String>,
     recipient: Option<String>,
@@ -56,6 +56,8 @@ struct Content {
 struct Metadata {
     is_visually_hidden_from_conversation: Option<bool>,
     attachments: Option<Vec<IgnoredAny>>,
+    usage: Option<serde_json::Value>,
+    token_usage: Option<serde_json::Value>,
 }
 
 pub(super) fn read(
@@ -160,6 +162,9 @@ fn normalize(
     let mut message_ids = BTreeSet::new();
     let mut nearest: Vec<Option<usize>> = vec![None; graph.order.len()];
     let mut turns: Vec<SourceTurn> = Vec::new();
+    let mut candidates = Vec::new();
+    let echo_found_before = plan.coverage.echo.found;
+    let mut retained = vec![None; graph.order.len()];
     for &index in &graph.order {
         let (node_id, node) = &mut source.mapping[index];
         if node.id.as_ref().is_some_and(|embedded| embedded != node_id) {
@@ -190,7 +195,9 @@ fn normalize(
         if !message_ids.insert(message.id.clone()) {
             return Err(invalid("duplicate ChatGPT message ID"));
         }
+        echoes::collect(&message, index, &mut plan.coverage, &mut candidates)?;
         if let Some(visible) = message.visible_text(&mut plan.coverage)? {
+            retained[index] = Some(turns.len());
             nearest[index] = Some(turns.len());
             turns.push(SourceTurn {
                 id: node_id.clone(),
@@ -205,6 +212,11 @@ fn normalize(
             });
         }
     }
+
+    if plan.coverage.echo.found == echo_found_before {
+        plan.coverage.echo.conversations_without_records += 1;
+    }
+    echoes::attach(&id, &graph, &turns, &retained, &nearest, candidates, plan)?;
 
     let mut branches = Vec::new();
     for tip in current
@@ -232,3 +244,6 @@ fn normalize(
 #[path = "source_chatgpt_text.rs"]
 mod visible_text;
 use visible_text::Part;
+
+#[path = "source_chatgpt_echo.rs"]
+mod echoes;

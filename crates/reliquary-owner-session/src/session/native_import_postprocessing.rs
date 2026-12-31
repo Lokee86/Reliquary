@@ -42,6 +42,7 @@ impl RelWriter {
         import_id: &str,
     ) -> Result<(), OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.require_import_processing_order(import_id)?;
         self.session.native_import_completed_outputs(import_id)?;
         Ok(())
     }

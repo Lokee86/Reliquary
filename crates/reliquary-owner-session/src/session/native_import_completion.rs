@@ -35,6 +35,7 @@ impl RelWriter {
                 "native import settlement requires a current unpoisoned owner writer".into(),
             ));
         }
+        self.require_import_processing_order(import_id)?;
         let start = match self.session.imports.status(import_id) {
             Some(ImportEpochStatus::Open(start)) if start.format_version == 2 => start,
             _ => {
