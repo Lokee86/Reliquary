@@ -166,6 +166,45 @@ impl RelSession {
         Ok(Some(receipt.copied_source_phy))
     }
 
+    /// Content-free candidate IDs for the exact canonical copied namespace.
+    /// Active native work owns the REL; otherwise the supervisor may inspect
+    /// every parked semantic tail and its independently persisted lifecycle
+    /// journal. Completed native epochs can still have pending managed work.
+    pub fn accepted_copied_import_ids(&self, namespace: &str) -> Vec<String> {
+        let same_source = |start: &crate::records::ImportStart| {
+            start.source_format == reliquary_archive::HERMES_COPIED_SOURCE_FORMAT
+                && start.source_namespace == namespace
+        };
+        if let Some(active) = self.imports.open_epoch() {
+            return same_source(active)
+                .then(|| active.import_id.clone())
+                .into_iter()
+                .collect();
+        }
+        let mut candidates = self
+            .imports
+            .statuses()
+            .into_iter()
+            .filter_map(|status| {
+                let start = match status {
+                    ImportEpochStatus::Open(start)
+                        if self.imports.foreground_suspended(&start.import_id) =>
+                    {
+                        start
+                    }
+                    ImportEpochStatus::Completed { start, .. } => start,
+                    _ => return None,
+                };
+                same_source(&start).then_some(start)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|start| (start.pre.archive_version, start.import_id.clone()));
+        candidates
+            .into_iter()
+            .map(|start| start.import_id)
+            .collect()
+    }
+
     /// Resolve the one open copied import, or a named durable receipt, under
     /// its originally accepted source namespace.
     pub fn accepted_copied_import(

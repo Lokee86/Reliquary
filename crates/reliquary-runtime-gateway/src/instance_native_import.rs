@@ -230,6 +230,27 @@ impl Instance {
         Ok(receipt.map(|(id, phy, complete)| (id, phy.map(OwnerId::from_bytes), complete)))
     }
 
+    /// Discover exact canonical candidates without admitting a new writer or
+    /// overlooking managed-only background work after native settlement.
+    pub fn accepted_copied_import_ids(
+        &self,
+        owner: OwnerId,
+        namespace: &str,
+    ) -> Result<Vec<String>, GatewayError> {
+        let candidates =
+            self.with_reliquary(owner, |rel| rel.accepted_copied_import_ids(namespace))?;
+        let mut result = Vec::new();
+        for id in candidates {
+            if matches!(
+                self.accepted_copied_import(owner, Some(&id), namespace),
+                Ok(Some(_))
+            ) {
+                result.push(id);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn stage_native_import(
         &self,
         owner: OwnerId,
