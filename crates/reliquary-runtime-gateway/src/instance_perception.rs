@@ -34,6 +34,10 @@ pub struct PerceptionProgressStatus {
     /// Durable publication clocks, including recurring audit settlements.
     pub observation_version: u64,
     pub settlement_version: u64,
+    /// Opaque durable progress identity for local change detection; omitted
+    /// from public JSON because it is not a useful work-unit count.
+    #[serde(skip)]
+    pub checkpoint_fingerprint: Option<[u8; 32]>,
 }
 
 impl Default for PerceptionProgressStatus {
@@ -43,6 +47,7 @@ impl Default for PerceptionProgressStatus {
             active_work: true,
             observation_version: 0,
             settlement_version: 0,
+            checkpoint_fingerprint: None,
         }
     }
 }
@@ -69,19 +74,18 @@ impl Instance {
     ) -> Result<ManagedAuditStatus, GatewayError> {
         use reliquary_owner_session::PerceptionAuditProgress;
         let (rel_perception, rel_cut) = self.with_reliquary(rel, |session| {
-            let progress = session
-                .observation_progress()
+            let row = session.observation_progress();
+            let progress = row
                 .map(|row| PerceptionAuditProgress::decode(&row.bytes))
                 .transpose()?;
             let cut = session.perception_source_cut();
-            let status = progress.map_or_else(PerceptionProgressStatus::default, |p| {
-                PerceptionProgressStatus {
-                    bootstrap_complete: p.bootstrap_complete(),
-                    active_work: p.has_active_work(),
-                    observation_version: cut.observation,
-                    settlement_version: cut.settlements,
-                }
-            });
+            let status = PerceptionProgressStatus {
+                bootstrap_complete: progress.as_ref().is_some_and(|p| p.bootstrap_complete()),
+                active_work: progress.as_ref().is_none_or(|p| p.has_active_work()),
+                observation_version: cut.observation,
+                settlement_version: cut.settlements,
+                checkpoint_fingerprint: row.map(|row| row.fingerprint),
+            };
             Ok::<_, OwnerSessionError>((status, cut))
         })??;
         let ego_current =

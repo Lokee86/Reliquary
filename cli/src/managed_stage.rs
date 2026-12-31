@@ -365,6 +365,7 @@ fn perception_changed(
     before.bootstrap_complete != after.bootstrap_complete
         || before.observation_version != after.observation_version
         || before.settlement_version != after.settlement_version
+        || before.checkpoint_fingerprint != after.checkpoint_fingerprint
 }
 
 fn stage_outcome(
@@ -479,6 +480,7 @@ mod tests {
             active_work: false,
             observation_version: 1,
             settlement_version: 1,
+            checkpoint_fingerprint: Some([1; 32]),
         };
         let durable = ManagedAuditStatus {
             rel_perception: settled,
@@ -497,6 +499,13 @@ mod tests {
             }
         ));
         assert!(!perception_changed(settled, settled));
+        assert!(perception_changed(
+            settled,
+            PerceptionProgressStatus {
+                checkpoint_fingerprint: Some([2; 32]),
+                ..settled
+            }
+        ));
         let mut held = item(LiveWorkflow::Ego, LiveState::Held, None);
         held.stage = Some(reliquary_memory::LiveStage::Verification);
         held.attempt = Some(4);
@@ -536,6 +545,7 @@ mod tests {
             active_work: false,
             observation_version: 1,
             settlement_version: 1,
+            checkpoint_fingerprint: Some([1; 32]),
         };
         let mut durable = ManagedAuditStatus {
             rel_perception: settled,
