@@ -53,6 +53,12 @@ impl EgoWorker {
             .embedding
             .as_deref()
             .ok_or_else(|| EgoPollError::new(DiagnosticCode::RouteUnconfigured))?;
+        let scoped_embedding = embedding.for_owner(owner.as_bytes());
+        let embedding = scoped_embedding.as_deref().unwrap_or(embedding);
+        let embedding_profile = ego_embedding_profile(
+            self.routes.embedding_profile,
+            embedding.memory_input_privacy_policy(),
+        );
         let batches = collect_batches(pending, run)?;
         let prepared = self.instance.with_reliquary(owner, |rel| {
             capture_rel_ego_evidence(rel, run, &batches, prior.as_ref(), 16 * 1024 * 1024)
@@ -69,7 +75,7 @@ impl EgoWorker {
             general: &general,
             embedding: &embedding,
             identity: self.routes.identity,
-            embedding_profile: self.routes.embedding_profile,
+            embedding_profile,
             max_request_bytes: limits().max_input_bytes,
         };
         let publication = prepare_rel_ego_publication(
@@ -352,4 +358,33 @@ impl EgoWorker {
         }
         Ok(true)
     }
+}
+
+/// Preserve the legacy unredacted profile, but never compare topic vectors
+/// across an effective Memory privacy change. Archive flags are immaterial.
+fn ego_embedding_profile(base: [u8; 32], memory_privacy: u32) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    if memory_privacy == 0 {
+        return base;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"reliquary-ego-memory-embedding-privacy-v1");
+    hash.update(base);
+    hash.update(memory_privacy.to_le_bytes());
+    hash.finalize().into()
+}
+
+#[test]
+fn ego_topic_embedding_profile_binds_only_memory_privacy() {
+    let base = [7; 32];
+    assert_eq!(ego_embedding_profile(base, 0), base);
+    assert_ne!(ego_embedding_profile(base, 1), base);
+    assert_ne!(
+        ego_embedding_profile(base, 1),
+        ego_embedding_profile(base, 2)
+    );
+    assert_eq!(
+        ego_embedding_profile(base, 3),
+        ego_embedding_profile(base, 3)
+    );
 }

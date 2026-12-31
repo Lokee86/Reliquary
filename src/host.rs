@@ -615,7 +615,7 @@ impl Instance {
         } else {
             self.require_rel_read(rel)?;
         }
-        let check = |owner, selected, system| {
+        let check = |owner: OwnerId, selected: bool, system: &'static str| {
             if !selected {
                 return "not_requested";
             }
@@ -635,7 +635,8 @@ impl Instance {
                         && scoped.embedding_endpoint().is_some()
                 }
                 "ego" => {
-                    scoped.system_endpoint("ego").is_some() && scoped.embedding_endpoint().is_some()
+                    scoped.system_endpoint("ego").is_some()
+                        && (owner == phy || scoped.embedding_endpoint().is_some())
                 }
                 _ => false,
             };

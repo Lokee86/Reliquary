@@ -98,7 +98,7 @@ pub(crate) fn run_with_progress(
                 .iter()
                 .any(|value| matches!(*value, "disabled" | "blocked_configuration"))
             {
-                let pending = |value| {
+                let pending = |value: &'static str| {
                     if value == "available" {
                         "pending"
                     } else {
@@ -272,8 +272,8 @@ pub(crate) fn run_with_progress(
                 "retried_ego_verifications": retried_ego_verifications,
                 "import_drain": import_drain,
                 "stages": {
-                    "rel_perception": stage_outcome(perception, &rel_status, LiveWorkflow::Perception, durable.rel_perception.bootstrap_complete && !durable.rel_perception.active_work, !before.rel_perception.bootstrap_complete, outcome),
-                    "phy_perception": stage_outcome(perception, &phy_status, LiveWorkflow::Perception, durable.phy_perception.bootstrap_complete && !durable.phy_perception.active_work, !before.phy_perception.bootstrap_complete, outcome),
+                    "rel_perception": stage_outcome(perception, &rel_status, LiveWorkflow::Perception, durable.rel_perception.bootstrap_complete && !durable.rel_perception.active_work, perception_changed(before.rel_perception, durable.rel_perception), outcome),
+                    "phy_perception": stage_outcome(perception, &phy_status, LiveWorkflow::Perception, durable.phy_perception.bootstrap_complete && !durable.phy_perception.active_work, perception_changed(before.phy_perception, durable.phy_perception), outcome),
                     "rel_ego": stage_outcome(ego, &rel_status, LiveWorkflow::Ego, durable.rel_ego_revision.is_some(), durable.rel_ego_revision != before.rel_ego_revision, outcome),
                     "phy_ego": stage_outcome(ego, &phy_status, LiveWorkflow::Ego, durable.phy_ego_revision.is_some(), durable.phy_ego_revision != before.phy_ego_revision, outcome),
                 },
@@ -356,6 +356,15 @@ fn cadence_hold(item: &reliquary_memory::LiveStatusItem) -> bool {
             .diagnostic
             .as_ref()
             .is_some_and(|detail| detail.code() == reliquary_memory::DiagnosticCode::AuditCadence)
+}
+
+fn perception_changed(
+    before: reliquary_memory::PerceptionProgressStatus,
+    after: reliquary_memory::PerceptionProgressStatus,
+) -> bool {
+    before.bootstrap_complete != after.bootstrap_complete
+        || before.observation_version != after.observation_version
+        || before.settlement_version != after.settlement_version
 }
 
 fn stage_outcome(
@@ -468,6 +477,8 @@ mod tests {
         let settled = PerceptionProgressStatus {
             bootstrap_complete: true,
             active_work: false,
+            observation_version: 1,
+            settlement_version: 1,
         };
         let durable = ManagedAuditStatus {
             rel_perception: settled,
@@ -478,6 +489,14 @@ mod tests {
             phy_ego_current: true,
             phy_ego_shared_idle: true,
         };
+        assert!(perception_changed(
+            settled,
+            PerceptionProgressStatus {
+                settlement_version: 2,
+                ..settled
+            }
+        ));
+        assert!(!perception_changed(settled, settled));
         let mut held = item(LiveWorkflow::Ego, LiveState::Held, None);
         held.stage = Some(reliquary_memory::LiveStage::Verification);
         held.attempt = Some(4);
@@ -515,6 +534,8 @@ mod tests {
         let settled = PerceptionProgressStatus {
             bootstrap_complete: true,
             active_work: false,
+            observation_version: 1,
+            settlement_version: 1,
         };
         let mut durable = ManagedAuditStatus {
             rel_perception: settled,

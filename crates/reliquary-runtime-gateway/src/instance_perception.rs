@@ -31,6 +31,9 @@ pub use reliquary_application::perception_workflow::PerceptionRoutes;
 pub struct PerceptionProgressStatus {
     pub bootstrap_complete: bool,
     pub active_work: bool,
+    /// Durable publication clocks, including recurring audit settlements.
+    pub observation_version: u64,
+    pub settlement_version: u64,
 }
 
 impl Default for PerceptionProgressStatus {
@@ -38,6 +41,8 @@ impl Default for PerceptionProgressStatus {
         Self {
             bootstrap_complete: false,
             active_work: true,
+            observation_version: 0,
+            settlement_version: 0,
         }
     }
 }
@@ -68,13 +73,16 @@ impl Instance {
                 .observation_progress()
                 .map(|row| PerceptionAuditProgress::decode(&row.bytes))
                 .transpose()?;
+            let cut = session.perception_source_cut();
             let status = progress.map_or_else(PerceptionProgressStatus::default, |p| {
                 PerceptionProgressStatus {
                     bootstrap_complete: p.bootstrap_complete(),
                     active_work: p.has_active_work(),
+                    observation_version: cut.observation,
+                    settlement_version: cut.settlements,
                 }
             });
-            Ok::<_, OwnerSessionError>((status, session.perception_source_cut()))
+            Ok::<_, OwnerSessionError>((status, cut))
         })??;
         let ego_current =
             |completion: &reliquary_owner_session::EgoCompletion,
