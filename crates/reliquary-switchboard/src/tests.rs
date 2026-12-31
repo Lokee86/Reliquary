@@ -396,8 +396,9 @@ fn bounded_openai_ready_retains_ordinary_json_response_limit() {
             .unwrap();
     assert!(matches!(
         endpoint.complete_json("system", "payload", "answer", &json!({"type": "object"})),
-        Err(GeneralEndpointError::Failure(ref reason))
-            if reason == "provider response exceeded the 1 MiB limit"
+        Err(GeneralEndpointError::InvalidResponse(
+            "provider response exceeded the bounded wire limit"
+        ))
     ));
     server.join().unwrap();
 }
