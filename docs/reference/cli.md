@@ -126,6 +126,8 @@ The normal `rel info` command reports the locked header's owner and key IDs. A m
 
 ## Configuration commands
 
+`config show` reports `model_advisories` for explicitly selected retired default model IDs, with the affected route and its suggested replacement command. That inventory does not rewrite configurations. Use `config verify --online --route LABEL` for a synthetic provider-readiness probe; a failed model probe names the selected route and model and points to the explicit `config model set-ROUTE` command.
+
 - `config credential list`
 - `config credential add-api-key ID [--stdin]` — otherwise prompts without echo; ID and key are not echoed in JSON. `--stdin` reads at most 64 KiB of one line.
 - `config credential login-codex ID` — prints device verification URL and user code to stderr.
