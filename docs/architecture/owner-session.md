@@ -184,3 +184,5 @@ Both the REL and PHY writers can commit a direct user-origin Memory under the ow
 ## Notes
 
 Exact method signatures and per-operation retry semantics belong to the public API and workflow references.
+
+The read session can capture and verify a historical Perception audit publication proof backed by the validated owner-local observation projection. The proof is scoped to the exact owner/history and durable audit version; the gateway verifies both authorized REL and PHY proofs before resuming a managed import. The read does not mutate or re-run the audit.

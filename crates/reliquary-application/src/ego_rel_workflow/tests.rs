@@ -457,3 +457,110 @@ fn rel_ego_verification_budget_survives_reopen_and_resumes_exact_stage() {
     drop(pending);
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn changed_embedding_profile_reembeds_live_prior_points_for_replacement() {
+    use reliquary_owner_session::EgoSummaryItem;
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+    fs::create_dir_all(&directory).unwrap();
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let path = directory.join(format!(
+        "ego-live-reembed-{}-{nonce}.sqlite",
+        std::process::id()
+    ));
+    let run = EgoRun {
+        phy: [1; 16],
+        source: OwnerCut {
+            owner_id: [2; 16],
+            history_generation: [3; 32],
+            frontier: 8,
+        },
+        kind: EgoRunKind::RelRecurring,
+        memory_version: 17,
+        route: [4; 32],
+        contract: 1,
+    };
+    let general = General {
+        replies: Mutex::default(),
+        calls: Mutex::default(),
+        verification_contract: Mutex::default(),
+    };
+    let embedding = Embeddings::default();
+    let routes = RelEgoRoutes {
+        general: &general,
+        embedding: &embedding,
+        identity: run.route,
+        embedding_profile: [5; 32],
+        max_request_bytes: 32768,
+    };
+    let topic_id = EgoTopicId([6; 16]);
+    let old_point = EgoPoint {
+        topic_id,
+        statement: "Prior verified statement".into(),
+        status: EgoPointStatus::Observed,
+        time_scope: EgoTimeScope::Current,
+        verified_at_ns: 1,
+        citations: vec![],
+        embedding: Some(EgoEmbedding::from_components([9; 32], &[0.2, 0.6])),
+    };
+    let prior = EgoRelSummary {
+        revision: 1,
+        points: BTreeMap::from([(
+            EgoPointId([7; 16]),
+            EgoSummaryItem {
+                revision: 1,
+                value_revision: 1,
+                value: old_point.clone(),
+                tombstone: None,
+            },
+        )]),
+        ..Default::default()
+    };
+    let evidence = RelEgoEvidence {
+        run,
+        prior_revision: 1,
+        current: BTreeMap::new(),
+        historical: BTreeMap::new(),
+    };
+    let mut pending = EgoPendingWork::open(&path).unwrap();
+    pending.seal(run).unwrap();
+    let mut session = RelPreparation {
+        routes: &routes,
+        run,
+        pending: &mut pending,
+        vectors: BTreeMap::new(),
+    };
+    let (live, suppressed) = session
+        .existing_points(topic_id, Some(&prior), &evidence)
+        .unwrap();
+    assert!(suppressed.is_empty());
+    assert_eq!(
+        live[0].embedding.as_ref().unwrap().profile_id,
+        routes.embedding_profile
+    );
+    assert_eq!(*embedding.0.lock().unwrap(), 1);
+    assert_eq!(prior.points[&EgoPointId([7; 16])].value, old_point);
+    drop(session);
+    drop(pending);
+    let mut pending = EgoPendingWork::open(&path).unwrap();
+    let mut resumed = RelPreparation {
+        routes: &routes,
+        run,
+        pending: &mut pending,
+        vectors: BTreeMap::new(),
+    };
+    let (live, _) = resumed
+        .existing_points(topic_id, Some(&prior), &evidence)
+        .unwrap();
+    assert_eq!(
+        live[0].embedding.as_ref().unwrap().profile_id,
+        routes.embedding_profile
+    );
+    assert_eq!(*embedding.0.lock().unwrap(), 1);
+    drop(resumed);
+    drop(pending);
+    fs::remove_file(path).unwrap();
+}

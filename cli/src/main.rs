@@ -50,6 +50,7 @@ REL COMMANDS:
     work <status|stop> <PATH> [--import <ID>]
     work close <PATH> --import <ID> --stage archive
     work resume <PATH> [--import <ID>] [--live-status] ...
+    work lifecycle <PATH> --import <ID> [--phy <PATH>] [--profile-dir <DIR>] [--managed|--perception|--ego] [--resume-paused] [--lifecycle-status]
     vectors <status|build> <PATH> ...
     <insomnia|dream|entity-resolution|freshness> <status|run> <PATH> ...
     <perception|ego|managed> status <PATH> --phy <PHY>
@@ -294,6 +295,7 @@ mod context_source;
 mod conversation;
 mod governance_command;
 mod import_command;
+mod import_lifecycle_command;
 mod inspection;
 mod interaction_input;
 mod interruption;

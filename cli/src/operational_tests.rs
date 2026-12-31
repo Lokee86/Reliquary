@@ -46,11 +46,11 @@ struct Provider {
 }
 
 impl Provider {
-    fn start() -> Self {
-        Self::with_fault(ProcessingFault::None)
+    fn with_fault(fault: ProcessingFault) -> Self {
+        Self::with_limit(fault, 64)
     }
 
-    fn with_fault(fault: ProcessingFault) -> Self {
+    fn with_limit(fault: ProcessingFault, max_calls: usize) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let addr = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -65,7 +65,7 @@ impl Provider {
                 match listener.accept() {
                     Ok((stream, _)) => {
                         assert!(
-                            count.fetch_add(1, Ordering::Relaxed) < 64,
+                            count.fetch_add(1, Ordering::Relaxed) < max_calls,
                             "provider call limit"
                         );
                         serve(stream, &recorded, fault);
@@ -197,6 +197,13 @@ fn provider_reply(request: &Value, fault: ProcessingFault) -> Value {
         return json!({"data":data});
     }
     if let Some(state) = request.get("state") {
+        if request["questions"]["resolution"]["criteria"]["unresolved"].is_string() {
+            // Existing named mention on the second import exercises the real
+            // Decision fast path. This nonterminal answer leaves the separate
+            // General resolver authoritative, as in the production contract.
+            return json!({"answers":{"resolution":{"type":"choice","choice":"unresolved",
+                "probabilities":{"unresolved":1.0}}}});
+        }
         return decision_reply(state);
     }
 
@@ -317,6 +324,14 @@ fn provider_reply(request: &Value, fault: ProcessingFault) -> Value {
         "memory_web_audit_v3" => json!({
             "ego":{"candidates":[],"lookups":[]},
             "perception":{"candidates":[],"lookups":[]}
+        }),
+        // Repeated import exercises Dream across old and new Memory pairs.
+        // This fixture isolates managed orchestration, not semantic linking.
+        "dream_pair_classification" => json!({
+            "relation":"none","direction":"none","evidence":[]
+        }),
+        "dream_pair_verification" => json!({
+            "relation_supported":"yes","direction_supported":"yes","evidence_supported":"yes"
         }),
         "insomnia_authority_disposition_ledger" => json!({
             "turns":{"accepted":[clause("fact","project",PROJECT),clause("preference","communication",PRIVATE)]},
@@ -706,25 +721,30 @@ fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reem
     let imported = cli.json(&[
         "rel", "import", rel, "--source", input, "--format", "chatgpt",
     ]);
-    let process = [
-        "rel",
-        "process",
-        rel,
-        "--config",
-        config,
-        "--until",
-        "ready",
-        "--import",
-        imported["import_id"].as_str().unwrap(),
-        "--phy",
-        phy,
-        "--max-episodes",
-        "1",
-    ];
-    let (ok, output) = cli.execute(&process, b"").unwrap();
+    // The one-click import must preserve the existing native report projection.
+    let (ok, output) = cli
+        .execute(
+            &[
+                "rel",
+                "import",
+                rel,
+                "--source",
+                input,
+                "--format",
+                "chatgpt",
+                "--process",
+                "--config",
+                config,
+                "--phy",
+                phy,
+            ],
+            b"",
+        )
+        .unwrap();
     assert!(!ok);
     assert!(!output.contains("UNTRUSTED_FIXTURE_SENTINEL"));
-    let held: Value = serde_json::from_str(&output).unwrap();
+    let response: Value = serde_json::from_str(&output).unwrap();
+    let held = &response["processing"];
     assert_eq!(held["report"]["state"], "held");
     let blocked = &held["report"]["blocked"];
     assert_eq!(blocked["provider_status"], 403);
@@ -757,7 +777,21 @@ fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reem
     assert!(vectors > 0);
     let extraction = count("insomnia_memory_entity_mentions");
     // An explicit operator retry uses the same accepted owners and vectors.
-    assert_eq!(cli.json(&process)["report"]["state"], "ready");
+    let resumed = cli.json(&[
+        "rel",
+        "work",
+        "lifecycle",
+        rel,
+        "--import",
+        imported["import_id"].as_str().unwrap(),
+        "--phy",
+        phy,
+        "--config",
+        config,
+        "--resume-paused",
+    ]);
+    assert_eq!(resumed["report"]["state"], "ready");
+    assert_eq!(resumed["status"]["disposition"], "complete");
     assert_eq!(count("embedding_imported_memory"), vectors);
     assert_eq!(count("insomnia_memory_entity_mentions"), extraction);
 }
@@ -1325,7 +1359,9 @@ fn config_commands_default_to_binary_config_and_reject_invalid_mutations() {
 
 #[test]
 fn managed_cli_reuses_native_workers_and_durable_owner_status() {
-    let provider = Provider::start();
+    // This regression exercises multiple complete imports plus both managed
+    // owner stages and rollback checks. Keep an explicit finite fixture cap.
+    let provider = Provider::with_limit(ProcessingFault::None, 128);
     let cli = Cli::new(provider.addr.port());
     let rel = "managed.rel";
     let phy = "managed.phy";
@@ -1585,6 +1621,7 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         "30",
     ]);
     assert_eq!(below_cadence["status"], "quiescent");
+    assert_eq!(below_cadence["durable"]["rel_ego_current"], false);
     assert_eq!(below_cadence["durable"]["phy_ego_current"], false);
     assert_eq!(below_cadence["durable"]["phy_ego_shared_idle"], true);
     assert_eq!(
@@ -1610,10 +1647,292 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         "--json",
     ]);
     assert_eq!(drained["status"], "quiescent");
+    assert_eq!(drained["durable"]["rel_ego_current"], true);
     assert_eq!(drained["durable"]["phy_ego_current"], true);
+    assert_eq!(drained["stages"]["rel_ego"], "complete");
     assert_eq!(drained["stages"]["phy_ego"], "complete");
     assert_eq!(drained["retried_ego_verifications"], 0);
 
+    // The smallest managed wait is an upper bound, not a scheduling
+    // guarantee on a loaded host. Existing settled work may confirm within
+    // it, or safely defer and resume without repeating accepted native work.
+    let native_calls = || {
+        provider
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|name| {
+                matches!(
+                    name.as_str(),
+                    "insomnia_authority_disposition_ledger" | "insomnia_memory_wording"
+                )
+            })
+            .count()
+    };
+    let native_before = native_calls();
+    let mut settled_args = [
+        "rel",
+        "work",
+        "lifecycle",
+        rel,
+        "--import",
+        import_id,
+        "--perception",
+        "--phy",
+        phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "1",
+    ];
+    let (ok, output) = cli.execute(&settled_args, b"").unwrap();
+    let settled: Value = serde_json::from_str(&output).unwrap();
+    if ok {
+        assert_eq!(settled["status"]["disposition"], "complete");
+    } else {
+        assert_eq!(settled["status"]["disposition"], "deferred");
+        assert_eq!(settled["status"]["phase"], "perception");
+        assert_eq!(
+            settled["status"]["diagnostic_code"],
+            "managed_work_wait_elapsed"
+        );
+        assert!(settled["status"]["retry_at_unix_ms"].is_null());
+        assert_eq!(settled["status"]["retry_counts"], json!({}));
+        *settled_args.last_mut().unwrap() = "30";
+        let resumed = cli.json(&settled_args);
+        assert_eq!(resumed["status"]["disposition"], "complete");
+    }
+    assert_eq!(native_calls(), native_before);
+
+    // A one-click import uses the durable lifecycle plan for both native
+    // and explicitly selected managed stages. Reopen through the CLI without
+    // the source file and verify the accepted stages do not repeat provider work.
+    let lifecycle_rel = "lifecycle-managed.rel";
+    let lifecycle_phy = "lifecycle-managed.phy";
+    cli.json(&["rel", "create", lifecycle_rel]);
+    cli.json(&["phy", "create", lifecycle_phy]);
+    let (ok, output) = cli
+        .execute(
+            &[
+                "rel",
+                "import",
+                lifecycle_rel,
+                "--source",
+                input,
+                "--format",
+                "chatgpt",
+                "--process",
+                "--managed",
+                "--wait-seconds",
+                "1",
+                "--phy",
+                lifecycle_phy,
+                "--profile-dir",
+                profile,
+                "--config",
+                config,
+            ],
+            b"",
+        )
+        .unwrap();
+    assert!(
+        !ok,
+        "a one-second whole-managed budget must not report success"
+    );
+    let lifecycle: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(lifecycle["processing"]["status"]["disposition"], "deferred");
+    assert_eq!(
+        lifecycle["processing"]["status"]["diagnostic_code"],
+        "managed_work_wait_elapsed"
+    );
+    assert_eq!(lifecycle["processing"]["report"]["state"], "ready");
+    let lifecycle_id = lifecycle["import_id"].as_str().unwrap();
+    let finish = cli.json(&[
+        "rel",
+        "work",
+        "lifecycle",
+        lifecycle_rel,
+        "--import",
+        lifecycle_id,
+        "--managed",
+        "--phy",
+        lifecycle_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "30",
+    ]);
+    assert_eq!(finish["status"]["disposition"], "complete");
+    let audit = cli.json(&[
+        "rel",
+        "managed",
+        "status",
+        lifecycle_rel,
+        "--phy",
+        lifecycle_phy,
+    ]);
+    assert_eq!(audit["durable"]["rel_ego_current"], true);
+    assert_eq!(audit["durable"]["phy_ego_current"], true);
+    // Later source work makes the current summary stale but does not undo this
+    // completed import receipt or cause its managed phases to repeat.
+    cli.json(&[
+        "rel",
+        "memory",
+        "add",
+        lifecycle_rel,
+        "--title",
+        "Later project fact",
+        "--content",
+        "A later fact belongs to the next import.",
+        "--category",
+        "project",
+        "--type",
+        "fact",
+    ]);
+    let changed = cli.json(&[
+        "rel",
+        "managed",
+        "status",
+        lifecycle_rel,
+        "--phy",
+        lifecycle_phy,
+    ]);
+    assert_eq!(changed["durable"]["rel_ego_current"], false);
+    let before_resume = provider.requests.load(Ordering::Relaxed);
+    let reopened = cli.json(&[
+        "rel",
+        "work",
+        "lifecycle",
+        lifecycle_rel,
+        "--import",
+        lifecycle_id,
+        "--managed",
+        "--phy",
+        lifecycle_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ]);
+    assert_eq!(reopened["status"]["disposition"], "complete");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), before_resume);
+    let next_input = "lifecycle-second-import.json";
+    let next = fs::read_to_string(input)
+        .unwrap()
+        .replace("managed-chat", "managed-chat-second");
+    fs::write(next_input, next).unwrap();
+    let second = cli.json(&[
+        "rel",
+        "import",
+        lifecycle_rel,
+        "--source",
+        next_input,
+        "--format",
+        "chatgpt",
+        "--process",
+        "--managed",
+        "--phy",
+        lifecycle_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ]);
+    assert_eq!(second["processing"]["status"]["disposition"], "complete");
+    let second_audit = cli.json(&[
+        "rel",
+        "managed",
+        "status",
+        lifecycle_rel,
+        "--phy",
+        lifecycle_phy,
+    ]);
+    assert_eq!(second_audit["durable"]["rel_ego_current"], true);
+    assert_eq!(second_audit["durable"]["phy_ego_current"], true);
+    assert!(
+        second_audit["durable"]["rel_ego_revision"]
+            .as_u64()
+            .unwrap()
+            > audit["durable"]["rel_ego_revision"].as_u64().unwrap()
+    );
+    // Complete native import first, keep a restored copy with identical
+    // conversation/Memory and semantic clocks but no audit-only checkpoint.
+    let restored_rel = "restored-managed.rel";
+    let restored_phy = "restored-managed.phy";
+    cli.json(&["rel", "create", restored_rel]);
+    cli.json(&["phy", "create", restored_phy]);
+    let restored_import = cli.json(&[
+        "rel",
+        "import",
+        restored_rel,
+        "--source",
+        input,
+        "--format",
+        "chatgpt",
+    ]);
+    let restored_id = restored_import["import_id"].as_str().unwrap();
+    assert_eq!(
+        cli.json(&[
+            "rel",
+            "process",
+            restored_rel,
+            "--config",
+            config,
+            "--until",
+            "ready",
+            "--import",
+            restored_id,
+            "--phy",
+            restored_phy,
+            "--max-episodes",
+            "1"
+        ])["ok"],
+        true
+    );
+    let rel_before_audit = fs::read(restored_rel).unwrap();
+    let phy_before_audit = fs::read(restored_phy).unwrap();
+    let lifecycle_args = [
+        "rel",
+        "work",
+        "lifecycle",
+        restored_rel,
+        "--import",
+        restored_id,
+        "--managed",
+        "--phy",
+        restored_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ];
+    assert_eq!(
+        cli.json(&lifecycle_args)["status"]["disposition"],
+        "complete"
+    );
+    let rel_after_audit = fs::read(restored_rel).unwrap();
+    let phy_after_audit = fs::read(restored_phy).unwrap();
+    fs::write(restored_rel, &rel_before_audit).unwrap();
+    assert!(
+        cli.execute(&lifecycle_args, b"").is_err(),
+        "restored REL missing original audit receipt"
+    );
+    fs::write(restored_rel, &rel_after_audit).unwrap();
+    fs::write(restored_phy, &phy_before_audit).unwrap();
+    assert!(
+        cli.execute(&lifecycle_args, b"").is_err(),
+        "restored PHY missing original audit receipt"
+    );
+    fs::write(restored_phy, &phy_after_audit).unwrap();
+    assert_eq!(
+        cli.json(&lifecycle_args)["status"]["disposition"],
+        "complete"
+    );
     let separate_rel = "separate-managed.rel";
     let separate_phy = "separate-managed.phy";
     cli.json(&["rel", "create", separate_rel]);

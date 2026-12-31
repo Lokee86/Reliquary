@@ -189,3 +189,11 @@ REL Ego topic embeddings use the configured profile/system vector privacy policy
 Entity error reduction prioritizes actual hard HTTP provider refusal over a local configured request-budget failure, while owner authorization and conflict failures retain the highest priority.
 
 The effective verifier rejection identity also binds the active outbound credential/PII redaction categories for its actual recipient. Policy corrections can unblock a held verifier without replaying accepted stages or changing owner-wide receipt identity.
+
+- Import lifecycle control: root import_lifecycle tests reopen the exact accepted native receipt after a transient pause and unfinished sibling hold, without resending the completed source; a second regression persists an embedding-stage retry deadline and attempt count across a cold reopen, then completes the exact import without re-extraction; the CLI managed fixture completes native, Perception and Ego and reopens the final lifecycle without provider work. A local sidecar cannot confer grants or stand in for actual owner receipts.
+
+Explicit REL Ego import-drain admits a valid, advanced durable Memory/audit cut below routine recurrence cadence. Compatible shared audit activity still fences publication; only a settled audit permits an independent continuation. Current or regressed cuts are never reprocessed.
+
+Managed Perception receipts detect durable audit-checkpoint changes even without a new observation or settlement, and pre-bootstrap status reports actual source clocks. REL Ego re-embeds incompatible live and suppressed prior point vectors in the selected Memory space before deciding replacement; accepted prior values are not mutated by comparison.
+
+The import lifecycle proves completed REL/PHY Perception via exact historical native audit transactions (owner/history, publication position, opaque digest); checkpoint-only audits are included even with unchanged semantic and settlement clocks. Restoration before that publication fails closed, while later valid owner work does not invalidate historical completion.

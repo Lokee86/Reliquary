@@ -400,3 +400,11 @@ Runtime policy exposes optional profile-wide and per-system outbound credential/
 The source of truth is Root's `src/lib.rs` export list and the flat modules `src/owner.rs`, `src/host.rs`, `src/host_admission.rs`, `src/host_context.rs`, `src/host_entity_review.rs`, `src/host_external_source.rs`, `src/host_instance.rs`, `src/host_project_source.rs`, `src/management.rs`, `src/processing.rs`, `src/retrieval.rs`, `src/native_import.rs`, `src/maintenance.rs`, `src/maintenance_owner.rs`, `src/maintenance_operations.rs`, and `src/configuration.rs`. Internal crate visibility is not public consumer support.
 
 The explicitly scoped `Instance::managed_stage_availability` check distinguishes unavailable configuration and disabled owner policies before a managed continuation starts; it requires the same grants as a managed run and reports only fixed dispositions.
+
+### Import lifecycle
+
+ImportLifecycle records the caller-selected ImportLifecyclePlan in a private profile-local journal keyed by the authenticated principal, REL history, accepted import receipt, exact imported batch and destination PHY. Use run with the same authenticated Instance and a dedicated Gateway for managed work. The native stage, Perception and Ego remain separately selected and durably checkpointed; failures retain safe code and absolute retry eligibility. The journal does not authorize data access or replace owner receipts. The governed host uses its existing source controls and publication fence.
+
+A lifecycle lease wait is a typed admission outcome, distinct from the bounded provider retry budget. Completed managed stage revisions and observation/settlement clocks are recorded and revalidated on reopen even after a later import advances the same owner. CLI processing receipts retain the native report.
+
+The scoped `capture_managed_audit_receipt` and `verify_managed_audit_receipt` APIs bind the pair's completed Perception checkpoints to historical native transactions; their opaque receipts contain no audit evidence text.

@@ -131,6 +131,40 @@ impl ObservationStore {
         self.progress.as_ref()
     }
 
+    /// Exact durable audit-checkpoint publication. Publication positions are
+    /// monotonic in validated replay, including checkpoint-only transactions.
+    pub fn latest_audit_publication(&self) -> Option<(u64, [u8; 32])> {
+        let (receipt, record) = self
+            .records
+            .iter()
+            .rev()
+            .find(|(_, record)| record.batch.progress.is_some())?;
+        Some((
+            receipt.publication_version,
+            Self::audit_publication_digest(receipt, record)?,
+        ))
+    }
+
+    /// Verify the specific historical publication, not the newest clock or
+    /// fingerprint, so a valid later audit does not invalidate this receipt.
+    pub fn historical_audit_publication(&self, version: u64) -> Option<[u8; 32]> {
+        let index = self
+            .records
+            .binary_search_by_key(&version, |(receipt, _)| receipt.publication_version)
+            .ok()?;
+        let (receipt, record) = &self.records[index];
+        Self::audit_publication_digest(receipt, record)
+    }
+
+    fn audit_publication_digest(
+        receipt: &ObservationBatchReceipt,
+        record: &ObservationRecord,
+    ) -> Option<[u8; 32]> {
+        record.batch.progress.as_ref()?;
+        let bytes = serde_json::to_vec(&(receipt, record)).ok()?;
+        Some(digest(b"reliquary-owner-audit-publication-v1", &[&bytes]))
+    }
+
     pub fn claim_vector_profiles(&self) -> impl Iterator<Item = [u8; 32]> + '_ {
         self.claim_vectors.keys().copied()
     }
@@ -801,4 +835,70 @@ fn direct_observations(draft: &ObservationDraft) -> impl Iterator<Item = Observa
             ObservationSource::Observation(id) => Some(id),
             ObservationSource::Memory(_) => None,
         })
+}
+
+#[test]
+fn historical_checkpoint_only_audit_proof_rejects_restored_or_divergent_publication() {
+    let mut store = ObservationStore::default();
+    let append = |store: &mut ObservationStore, version, value: u8| {
+        let bytes = vec![value];
+        let record = ObservationRecord {
+            batch: ObservationBatch {
+                owner_id: [1; 16],
+                history_generation: [2; 32],
+                input_fingerprint: [value; 32],
+                policy: ObservationPolicy {
+                    version: 1,
+                    general_route: [3; 32],
+                    decision_route: [4; 32],
+                },
+                operations: vec![],
+                progress: Some(ObservationAuditProgress {
+                    previous: store.progress().map(|progress| progress.fingerprint),
+                    fingerprint: Sha256::digest(&bytes).into(),
+                    bytes,
+                }),
+            },
+            memory_cut: 0,
+            perception_cut: 0,
+            archive_cut: 0,
+            rel_turn: 0,
+            lineages: vec![],
+            claim_vectors: None,
+        };
+        let accepted = store.prepare(&record, version, |_| false).unwrap();
+        store.apply(record, accepted);
+    };
+    append(&mut store, 2, 5);
+    let backup = store.records().to_vec();
+    append(&mut store, 7, 6);
+    let proof = store.latest_audit_publication().unwrap();
+    assert_eq!(proof.0, 7);
+    assert_eq!(store.semantic_frontier(), 0);
+    let replay = |records: &[(ObservationBatchReceipt, ObservationRecord)]| {
+        let mut result = ObservationStore::default();
+        for (receipt, record) in records {
+            let validated = result
+                .prepare(record, receipt.publication_version, |_| false)
+                .unwrap();
+            assert_eq!(&validated, receipt);
+            result.apply(record.clone(), validated);
+        }
+        result
+    };
+    let mut restored = replay(&backup);
+    assert_eq!(restored.semantic_frontier(), 0);
+    assert_eq!(restored.historical_audit_publication(proof.0), None);
+    append(&mut restored, 7, 8);
+    assert_ne!(
+        restored.historical_audit_publication(proof.0),
+        Some(proof.1)
+    );
+    append(&mut store, 10, 9);
+    assert_ne!(store.latest_audit_publication(), Some(proof));
+    let reopened = replay(store.records());
+    assert_eq!(
+        reopened.historical_audit_publication(proof.0),
+        Some(proof.1)
+    );
 }

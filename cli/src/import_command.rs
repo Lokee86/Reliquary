@@ -14,6 +14,11 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             ("--phy", false),
             ("--config", false),
             ("--process", false),
+            ("--profile-dir", false),
+            ("--managed", false),
+            ("--perception", false),
+            ("--ego", false),
+            ("--wait-seconds", false),
             ("--dry-run", false),
         ],
     )?;
@@ -34,6 +39,25 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
     let dry_run = args.iter().any(|arg| arg == "--dry-run");
     if process && dry_run {
         return Err(invalid("--dry-run and --process cannot be combined"));
+    }
+    let lifecycle_plan = crate::import_lifecycle_command::selected_plan(args);
+    if !process
+        && (lifecycle_plan.perception
+            || lifecycle_plan.ego
+            || option(args, "--profile-dir").is_some())
+    {
+        return Err(invalid("managed or profile options require --process"));
+    }
+    if (lifecycle_plan.perception || lifecycle_plan.ego) && option(args, "--phy").is_none() {
+        return Err(invalid("managed import requires --phy"));
+    }
+    let managed_wait = number_option::<u64>(args, "--wait-seconds")?;
+    if managed_wait.is_some_and(|wait| !(1..=86400).contains(&wait))
+        || (managed_wait.is_some() && !process)
+    {
+        return Err(invalid(
+            "--wait-seconds requires --process and a value from 1 to 86400",
+        ));
     }
     let configured = if process {
         Some(operational::runtime(operational::config_path(args))?)
@@ -56,11 +80,27 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             "source_sha256":source_sha256,"coverage":coverage}),
         );
     }
-    let host = LocalHost::open(&args[0], option(args, "--phy"), RelAccess::Operate)?;
+    let host = LocalHost::open(
+        &args[0],
+        option(args, "--phy"),
+        if lifecycle_plan.perception {
+            RelAccess::Managed
+        } else {
+            RelAccess::Operate
+        },
+    )?;
     eprintln!("{}", json!({"operation":"import_plan","coverage":coverage}));
     let staged = host.instance.stage_native_import(host.rel, plan)?;
     let processing = configured.as_ref().map(|runtime| {
-        match operational::run_processing(&host, runtime, Some(&staged.import_id), 128, "ready") {
+        match crate::import_lifecycle_command::run_staged(
+            &host,
+            runtime,
+            &staged.import_id,
+            lifecycle_plan,
+            &crate::import_lifecycle_command::profile_path(args),
+            false,
+            managed_wait,
+        ) {
             Ok(result) => result,
             Err(error) => json!({"ok":false,"error":error_json(&error)}),
         }

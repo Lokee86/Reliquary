@@ -62,6 +62,15 @@ macro_rules! observation_reads {
                 self.observation_store().frontier()
             }
 
+            pub fn latest_audit_publication(&self) -> Option<(u64, [u8; 32])> {
+                self.observation_store().latest_audit_publication()
+            }
+
+            pub fn historical_audit_publication(&self, version: u64) -> Option<[u8; 32]> {
+                self.observation_store()
+                    .historical_audit_publication(version)
+            }
+
             pub fn observation(&self, id: ObservationId) -> Option<ObservationInspection<'_>> {
                 self.observation_page_for_ids([id]).pop()
             }

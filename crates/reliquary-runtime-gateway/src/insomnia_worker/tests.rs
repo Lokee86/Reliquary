@@ -1485,6 +1485,7 @@ fn targeted_saved_import_reconciliation_leaves_earlier_retry_and_reopens_idempot
 fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() {
     use crate::{InsomniaRunOptions, ProcessingState};
     use reliquary_application::native_import_source::{NativeImportFormat, NativeImportPlan};
+    use reliquary_owner_session::model::{EpisodeId, InsomniaEpisodeId};
     use reliquary_switchboard::ProcessingRouteIdentity;
     struct Rejected(Arc<std::sync::atomic::AtomicUsize>);
     impl GeneralEndpoint for Rejected {
@@ -1594,6 +1595,47 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
         Some(403)
     );
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    // A concurrent peer may already have recorded a route-wide cooldown.
+    // Cold recovery must surface the hard refusal, not mask it with deferred.
+    let recovery = gateway.instance("alice", [owner], []).unwrap();
+    let pending = recovery
+        .with_reliquary(owner, |rel| {
+            staged
+                .episode_ids
+                .iter()
+                .copied()
+                .map(EpisodeId)
+                .find(|id| {
+                    rel.insomnia_work(InsomniaEpisodeId(id.0))
+                        .is_none_or(|work| {
+                            work.state == reliquary_owner_session::InsomniaWorkState::Pending
+                        })
+                })
+                .unwrap()
+        })
+        .unwrap();
+    recovery
+        .with_rel_writer(owner, |writer| {
+            let now = now_ns();
+            let claim = writer.claim_native_import_episode(
+                import_id,
+                pending,
+                "fixture-peer",
+                now,
+                120_000_000_000,
+            )?;
+            writer.defer_insomnia_claim(
+                Some(import_id),
+                &claim,
+                now + 1,
+                now + 60_000_000_000,
+                "insomnia_diagnostic:inference_backpressure:429".into(),
+                None,
+            )
+        })
+        .unwrap()
+        .unwrap();
+    drop(recovery);
     drop(gateway);
     let gateway = Gateway::new();
     let owner = gateway
@@ -1602,7 +1644,10 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
     let actor = Arc::new(gateway.instance("alice", [owner], []).unwrap());
     let reopened = run(&gateway, actor, owner);
     assert_eq!(reopened.state, ProcessingState::Held);
-    assert_eq!((reopened.insomnia.pending, reopened.insomnia.held), (3, 1));
+    assert_eq!((reopened.insomnia.pending, reopened.insomnia.held), (2, 1));
+    assert_eq!(reopened.insomnia.retrying, 1);
+    assert!(reopened.insomnia.provider_pause.is_some());
+    assert!(reopened.retry.is_none());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     drop(gateway);
     std::fs::remove_file(rel_path).unwrap();

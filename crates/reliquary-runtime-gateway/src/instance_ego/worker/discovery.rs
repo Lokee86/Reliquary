@@ -52,11 +52,15 @@ struct RelIncremental {
 }
 
 impl RelIncremental {
-    fn due(prior: EgoSourceCut, current: &PerceptionSourceCut) -> bool {
+    fn due(prior: EgoSourceCut, current: &PerceptionSourceCut, explicit_import: bool) -> bool {
         prior.owner_id == current.owner_id
             && prior.history_generation == current.history_generation
             && prior.memory_version <= current.memory
-            && current.settlements.saturating_sub(prior.audit_frontier) >= AUDIT_CADENCE as u64
+            && prior.audit_frontier <= current.settlements
+            && (current.settlements - prior.audit_frontier >= AUDIT_CADENCE as u64
+                || (explicit_import
+                    && (prior.memory_version < current.memory
+                        || prior.audit_frontier < current.settlements)))
     }
 
     fn next_page(
@@ -174,7 +178,7 @@ impl EgoWorker {
             (run, walk)
         } else {
             let incremental = if let Some(prior) = prior {
-                if !RelIncremental::due(prior, &current) {
+                if !RelIncremental::due(prior, &current, self.refresh_phy_below_cadence) {
                     return Ok(false);
                 }
                 Some(RelIncremental {
@@ -563,4 +567,45 @@ fn accepted(list: ListResult<EgoCandidate>) -> Result<Vec<EgoCandidate>, EgoPoll
             Err(EgoPollError::new(DiagnosticCode::InferenceInvalidResponse))
         }
     }
+}
+
+#[test]
+fn explicit_rel_refresh_requires_valid_advanced_cut_not_routine_cadence() {
+    let prior = EgoSourceCut {
+        owner_id: [1; 16],
+        history_generation: [2; 32],
+        memory_version: 3,
+        audit_frontier: 4,
+    };
+    let mut current = PerceptionSourceCut {
+        owner_id: prior.owner_id,
+        history_generation: prior.history_generation,
+        memory: prior.memory_version,
+        settlements: prior.audit_frontier,
+        graph: 0,
+        entity: 0,
+        observation: 0,
+        source_removal: 0,
+        freshness: 0,
+        rel_turn: 0,
+        freshness_event: None,
+    };
+    assert!(!RelIncremental::due(prior, &current, true));
+    current.memory += 1;
+    assert!(!RelIncremental::due(prior, &current, false));
+    assert!(RelIncremental::due(prior, &current, true));
+    current.memory = prior.memory_version;
+    current.settlements += 1;
+    assert!(!RelIncremental::due(prior, &current, false));
+    assert!(RelIncremental::due(prior, &current, true));
+    current.settlements = prior.audit_frontier + AUDIT_CADENCE as u64;
+    assert!(RelIncremental::due(prior, &current, false));
+    current.history_generation = [3; 32];
+    assert!(!RelIncremental::due(prior, &current, true));
+    current.history_generation = prior.history_generation;
+    current.memory = prior.memory_version - 1;
+    assert!(!RelIncremental::due(prior, &current, true));
+    current.memory = prior.memory_version;
+    current.settlements = prior.audit_frontier - 1;
+    assert!(!RelIncremental::due(prior, &current, true));
 }

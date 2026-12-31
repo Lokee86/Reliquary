@@ -12,6 +12,7 @@ mod governance_keys;
 mod governance_oauth;
 mod governance_service;
 mod host;
+mod import_lifecycle;
 mod maintenance;
 mod management;
 mod native_import;
@@ -50,8 +51,8 @@ pub use governance_service::{
 };
 pub use host::{
     ConversationQueue, EntityReviewAuthority, EntityReviewSession, Gateway, HostAdmissionAdapter,
-    HostAdmissionControl, HostCredentialBinding, Instance, ManagedAuditStatus, OwnerGrant,
-    PerceptionProgressStatus, PhyPerceptionWorker, TrustedHostAdmission,
+    HostAdmissionControl, HostCredentialBinding, Instance, ManagedAuditReceipt, ManagedAuditStatus,
+    OwnerGrant, PerceptionProgressStatus, PhyPerceptionWorker, TrustedHostAdmission,
 };
 pub use host::{context::*, ego::*, external_source::*, project_source::*};
 pub use maintenance::*;
@@ -77,6 +78,10 @@ pub use reliquary_switchboard::test_support;
 pub use retrieval::*;
 pub use standalone::{StandaloneOperation, StandalonePinAdjustment, StandaloneScope};
 
+pub use import_lifecycle::{
+    ImportLifecycle, ImportLifecycleDisposition, ImportLifecyclePhase, ImportLifecyclePlan,
+    ImportLifecycleRequest, ImportLifecycleStatus,
+};
 pub use reliquary_application::{
     ConversationInspection, MAX_MANAGEMENT_PAGE_BYTES, MAX_MANAGEMENT_PAGE_ITEMS, ManagedBranch,
     ManagementPage, ManagementVersions, MemoryProvenance, MemoryStatistics, MemorySummary,

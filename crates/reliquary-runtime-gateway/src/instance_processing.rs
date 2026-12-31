@@ -516,10 +516,8 @@ impl Gateway {
             .chain(destination)
             .map(|owner| (owner, PROCESSING_LEASE))
             .collect::<Vec<_>>();
-        let _lease =
-            ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?.ok_or_else(|| {
-                GatewayError::HostAdapter("owner processing is already active".into())
-            })?;
+        let _lease = ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?
+            .ok_or_else(|| GatewayError::ProcessingLeaseBusy)?;
         let worker = format!("saved-episode-{}", uuid::Uuid::new_v4());
         let claim = instance.with_rel_writer(owner, |writer| {
             writer.claim_targeted_native_import_episode(
@@ -702,10 +700,8 @@ impl Gateway {
             .chain(options.destination)
             .map(|owner| (owner, PROCESSING_LEASE))
             .collect::<Vec<_>>();
-        let lease =
-            ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?.ok_or_else(|| {
-                GatewayError::HostAdapter("owner processing is already active".into())
-            })?;
+        let lease = ProcessingLease::try_acquire(&self.owner_worker_leases, keys)?
+            .ok_or_else(|| GatewayError::ProcessingLeaseBusy)?;
         if let Some(id) = options.import_id.as_deref() {
             instance.with_rel_writer(owner, |writer| {
                 writer.bind_native_import_processing(
@@ -1124,6 +1120,19 @@ impl Instance {
         })??)
     }
 
+    /// Authorize the exact accepted import and destination before a host-local
+    /// lifecycle journal may resume it. Neither a path nor a journal grants access.
+    pub fn native_import_lifecycle_binding(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+        destination: Option<OwnerId>,
+    ) -> Result<[u8; 32], GatewayError> {
+        self.require_source_processing_destination(owner, destination)?;
+        self.check_import_processing_binding(owner, import_id, destination)?;
+        Ok(self.with_writable_reliquary(owner, |rel| rel.management_read().history_generation)?)
+    }
+
     pub fn source_processing_binding(
         &self,
         owner: OwnerId,
@@ -1265,6 +1274,37 @@ impl Instance {
         let import_id = options.import_id.as_deref();
         let endpoint = SharedEndpoint(endpoint);
         let ownership = ownership.map(SharedEndpoint);
+        // A fresh process must honor the original route-wide provider deadline,
+        // even when another Episode was already due before the throttle.
+        if import_id.is_some() {
+            let progress = self.insomnia_progress(owner, import_id)?;
+            // A route-wide authorization refusal wins over any retryable
+            // cooldown. Explicit named recovery remains a separate policy.
+            if target.is_none()
+                && let Some(detail) = progress
+                    .provider_block
+                    .and_then(DiagnosticDetail::restored_insomnia_block)
+            {
+                return Ok((
+                    progress,
+                    Some(InsomniaProviderStop {
+                        detail,
+                        deadline_ns: None,
+                    }),
+                ));
+            }
+            if let Some(pause) = progress.provider_pause
+                && let Some(detail) = DiagnosticDetail::restored_insomnia_pause(pause)
+            {
+                return Ok((
+                    progress,
+                    Some(InsomniaProviderStop {
+                        detail,
+                        deadline_ns: Some(pause.deadline_ns),
+                    }),
+                ));
+            }
+        }
         if let Some(target) = target {
             if !stop.load(Ordering::Acquire) {
                 let worker = format!("operator-resume-{}", uuid::Uuid::new_v4());

@@ -98,6 +98,7 @@ pub enum DiagnosticCode {
     StaleCut,
     Conflict,
     WriterUnavailable,
+    ProcessingLeaseBusy,
     PublicationCollision,
     Io,
     Verification,
@@ -191,6 +192,11 @@ impl DiagnosticCode {
                 "conflict",
                 "The operation conflicts with current owner state.",
                 None,
+            ),
+            Self::ProcessingLeaseBusy => (
+                "processing_lease_busy",
+                "The exact REL or destination PHY already has an active processing lease.",
+                Wait,
             ),
             Self::WriterUnavailable => (
                 "writer_unavailable",
@@ -466,7 +472,7 @@ impl DiagnosticDetail {
         detail
     }
 
-    pub(crate) fn stage(&self) -> Option<crate::LiveStage> {
+    pub fn stage(&self) -> Option<crate::LiveStage> {
         self.stage
     }
     pub(crate) fn stage_counts(&self) -> Option<crate::LiveCounts> {
@@ -498,6 +504,28 @@ impl DiagnosticDetail {
         diagnostic.blocks_provider().then_some(diagnostic)
     }
 
+    pub(crate) fn restored_insomnia_pause(
+        pause: reliquary_application::processing_plan::InsomniaProviderPause,
+    ) -> Option<Self> {
+        let code = match pause.diagnostic_code {
+            "inference_transport" => DiagnosticCode::InferenceTransport,
+            "inference_connect" => DiagnosticCode::InferenceConnect,
+            "inference_send_timeout" => DiagnosticCode::InferenceSendTimeout,
+            "inference_send" => DiagnosticCode::InferenceSend,
+            "inference_read" => DiagnosticCode::InferenceRead,
+            "inference_backpressure" => DiagnosticCode::InferenceBackpressure,
+            "provider_rejected" => DiagnosticCode::ProviderRejected,
+            _ => return None,
+        };
+        let detail = Self {
+            provider_status: pause.provider_status,
+            ..Self::new(code)
+        };
+        // The durable deadline includes local backoff, not necessarily a
+        // provider-supplied retry-after hint. Report countdown separately.
+        detail.pauses_provider().then_some(detail)
+    }
+
     pub(crate) fn durable_insomnia_reason(self) -> String {
         format!(
             "insomnia_diagnostic:{}:{}",
@@ -506,11 +534,11 @@ impl DiagnosticDetail {
         )
     }
 
-    pub(crate) fn retry_delay(self) -> Option<Duration> {
+    pub fn retry_delay(self) -> Option<Duration> {
         self.retry_after_ms.map(Duration::from_millis)
     }
 
-    pub(crate) fn is_processing_retry(self) -> bool {
+    pub fn is_processing_retry(self) -> bool {
         match self.code {
             DiagnosticCode::InferenceTransport
             | DiagnosticCode::InferenceConnect
@@ -546,7 +574,7 @@ impl DiagnosticDetail {
             )
     }
 
-    pub(crate) fn blocks_provider(self) -> bool {
+    pub fn blocks_provider(self) -> bool {
         self.code == DiagnosticCode::RouteUnconfigured
             || matches!(self.provider_status, Some(401 | 403 | 404 | 405))
     }

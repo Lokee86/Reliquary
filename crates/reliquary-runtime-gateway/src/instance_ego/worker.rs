@@ -22,7 +22,7 @@ use reliquary_application::{
         AUDIT_CONTRACT_VERSION as CONTRACT_VERSION, BatchLimits, EgoCandidate, OwnerCut,
     },
 };
-use reliquary_owner_session::{EgoCompletion, EgoSourceCut};
+use reliquary_owner_session::{EgoCompletion, EgoSourceCut, PerceptionAuditProgress};
 use reliquary_switchboard::{
     EmbeddingEndpoint, GeneralEndpoint, GeneralEndpointError, GeneralTool, RuntimeEndpointFailure,
 };
@@ -155,7 +155,7 @@ impl Gateway {
         )
     }
 
-    /// Explicitly drain a PHY refresh below the routine five-change cadence.
+    /// Explicitly drain REL/PHY refreshes below routine cadence.
     /// Ordinary managed workers retain the existing cadence.
     #[allow(clippy::too_many_arguments)]
     pub fn start_ego_worker_with_phy_refresh(
@@ -412,7 +412,15 @@ impl EgoWorker {
     }
 
     fn shared_perception_available(&self, owner: OwnerId) -> bool {
-        self.with_shared_perception_status(owner, |available| available)
+        // Explicit import continuations may run the independent REL walk when
+        // the compatible shared audit has reached its durable idle cut.
+        // Publication rechecks that exact condition under the REL read lock.
+        let settled = self.refresh_phy_below_cadence
+            && self
+                .instance
+                .with_reliquary(owner, rel_audit_settled)
+                .unwrap_or(false);
+        self.with_shared_perception_status(owner, |available| available && !settled)
     }
 
     fn with_shared_perception_status<T>(
@@ -765,4 +773,12 @@ fn completion(run: EgoRun, accepted: &[AcceptedEgoBatch]) -> EgoCompletion {
         },
         batch_ids: accepted.iter().map(|batch| batch.id).collect(),
     }
+}
+
+/// A compatible but idle Perception worker has no active shared batch to
+/// compete with an explicit import drain. Undecodable/absent state is not idle.
+fn rel_audit_settled(rel: &RelSession) -> bool {
+    rel.observation_progress()
+        .and_then(|row| PerceptionAuditProgress::decode(&row.bytes).ok())
+        .is_some_and(|progress| progress.bootstrap_complete() && !progress.has_active_work())
 }

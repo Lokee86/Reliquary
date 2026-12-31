@@ -597,8 +597,9 @@ impl RelPreparation<'_, '_> {
             .iter()
             .filter_map(|(_, item)| {
                 let current_profile = self.usable_embedding(item.value.embedding.as_ref());
-                (item.tombstone.is_some() && !current_profile)
-                    .then_some(item.value.statement.as_str())
+                // Compare live and suppressed prior points to the new draft
+                // only in the currently selected embedding space.
+                (!current_profile).then_some(item.value.statement.as_str())
             })
             .collect::<Vec<_>>();
         self.embed(reembed)?;

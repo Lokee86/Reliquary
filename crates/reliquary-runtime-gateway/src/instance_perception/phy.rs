@@ -16,7 +16,14 @@ pub(super) fn progress_status(
     completion: Option<&reliquary_owner_session::EgoCompletion>,
 ) -> Result<(super::PerceptionProgressStatus, bool), OwnerSessionError> {
     let Some(row) = row else {
-        return Ok((super::PerceptionProgressStatus::default(), false));
+        return Ok((
+            super::PerceptionProgressStatus {
+                observation_version: cut.observation,
+                settlement_version: cut.audit.settlements,
+                ..Default::default()
+            },
+            false,
+        ));
     };
     let progress = progress::Progress::decode(&row.bytes, cut)?;
     Ok((
@@ -25,6 +32,7 @@ pub(super) fn progress_status(
             active_work: progress.has_active_work(),
             observation_version: cut.observation,
             settlement_version: cut.audit.settlements,
+            checkpoint_fingerprint: Some(row.fingerprint),
         },
         progress.shared_ego_idle(cut, completion),
     ))

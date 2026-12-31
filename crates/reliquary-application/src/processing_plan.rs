@@ -171,6 +171,9 @@ pub struct InsomniaProgress {
     /// A confirmed, durable route-wide refusal requires explicit review or retry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_block: Option<InsomniaProviderBlock>,
+    /// Latest still-active route-wide cooldown. Independent of queue-earliest due time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_pause: Option<InsomniaProviderPause>,
     /// Bounded content-free inspection of outstanding Episodes.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub outstanding: Vec<InsomniaOutstandingEpisode>,
@@ -195,6 +198,15 @@ pub struct InsomniaProgress {
 pub struct InsomniaProviderBlock {
     pub diagnostic_code: &'static str,
     pub provider_status: Option<u16>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct InsomniaProviderPause {
+    pub diagnostic_code: &'static str,
+    pub provider_status: Option<u16>,
+    pub retry_ms: u64,
+    #[serde(skip)]
+    pub deadline_ns: i64,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -340,6 +352,32 @@ pub fn inspect_insomnia_work(
             progress.provider_block = Some(InsomniaProviderBlock {
                 diagnostic_code,
                 provider_status,
+            });
+        }
+        if import_id.is_some()
+            && episode.state == InsomniaWorkState::Failed
+            && let Some(code) = diagnostic_code
+            && (matches!(
+                code,
+                "inference_transport"
+                    | "inference_connect"
+                    | "inference_send_timeout"
+                    | "inference_send"
+                    | "inference_read"
+                    | "inference_backpressure"
+            ) || (code == "provider_rejected"
+                && matches!(provider_status, Some(408 | 425 | 500 | 502 | 503 | 504))))
+            && let Some(deadline_ns) = episode.retry_after_ns
+            && deadline_ns > now_ns
+            && progress
+                .provider_pause
+                .is_none_or(|saved| deadline_ns > saved.deadline_ns)
+        {
+            progress.provider_pause = Some(InsomniaProviderPause {
+                diagnostic_code: code,
+                provider_status,
+                retry_ms: (deadline_ns.saturating_sub(now_ns) as u64).div_ceil(1_000_000),
+                deadline_ns,
             });
         }
         if episode.state != InsomniaWorkState::Complete
