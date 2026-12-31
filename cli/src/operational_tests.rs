@@ -940,6 +940,12 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         .collect();
     assert_eq!(events.first().unwrap()["event"], "start");
     assert_eq!(events.last().unwrap()["event"], "terminal");
+    assert!(
+        events.last().unwrap()["destination_status"]["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "terminal job lost its routed owner cut"
+    );
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
@@ -1183,21 +1189,19 @@ fn online_model_probe_failure_reports_preserved_model_selection() {
 fn existing_legacy_model_routes_are_advised_but_not_rewritten() {
     let cli = Cli::new(1);
     let path = "legacy.cfg";
-    cli.add_key(path);
-    cli.set_route(
-        path,
-        "general",
-        "gpt-5.6-sol",
-        "",
-        &["--provider", "openai-codex", "--reasoning", "low"],
-    );
-    cli.json(&[
-        "config",
-        "model",
-        "clear-entity-resolution-decision",
-        "--config",
-        path,
-    ]);
+    use reliquary_memory::{ModelRoute, ModelSlot};
+    // Existing saved selections may precede authentication. Construct a
+    // realistic legacy default without an invalid API-key-as-Codex credential.
+    let mut config = ReliquaryConfig::new(cli.root.join(path));
+    let Some(ModelRoute::General(mut general)) = config.model(ModelSlot::General).unwrap() else {
+        panic!("standard General route missing");
+    };
+    general.endpoint.model = "gpt-5.6-sol".into();
+    config
+        .set_model(ModelSlot::General, &ModelRoute::General(general))
+        .unwrap();
+    config.clear_model(ModelSlot::EntityResolutionDecision);
+    config.save().unwrap();
     let bytes = fs::read(cli.root.join(path)).unwrap();
     let show = cli.json(&["config", "show", "--config", path]);
     assert_eq!(show["routes"]["models.general"]["model"], "gpt-5.6-sol");

@@ -99,17 +99,19 @@ pub(crate) fn run_import_stages(
             LiveStage::Dream,
             endpoint.clone(),
         ));
-        let observe = || {
-            status.native_dream_progress(instance.import_dream_counts_for(
+        let ledger =
+            std::cell::RefCell::new(instance.import_dream_ledger(owner, destination, &routed)?);
+        let observe = |touched: &[MemoryId]| {
+            status.native_dream_progress(instance.refresh_import_dream_ledger(
                 owner,
                 destination,
                 import_id,
-                &routed,
+                &mut ledger.borrow_mut(),
+                touched,
             )?);
             Ok::<_, GatewayError>(())
         };
-        observe()?;
-        let mut count = 0;
+        observe(&[])?;
         let run = FixedDreamRun {
             scope: FixedDreamRun::live_scope(
                 owner.as_bytes(),
@@ -141,10 +143,13 @@ pub(crate) fn run_import_stages(
             {
                 break;
             }
-            count += page.len();
-            observe()?;
         }
-        Ok(count)
+        // Final durable reconciliation also accounts for externally changed
+        // eligibility beyond the current capture's publication inputs.
+        let counts = instance.import_dream_counts_for(owner, destination, import_id, &routed)?;
+        let settled = counts.settled;
+        status.native_dream_progress(counts);
+        Ok(settled)
     };
     let mut targets = vec![(owner, instance.native_import_memory_ids(owner, import_id)?)];
     if let Some(phy) = phy {
@@ -380,6 +385,7 @@ pub(crate) fn run_import_stages(
                         )?;
                         live.rel.committed(LiveStage::Vectors, Some(rel_counts));
                     }
+                    let mut completed_vectors = rel_counts.completed;
                     profile = Some(id);
                     plan.memory_vector_profiles.push(id);
                     if let Some(phy) = phy.filter(|_| !routed.is_empty() && !stopped()) {
@@ -422,8 +428,9 @@ pub(crate) fn run_import_stages(
                             }
                             phy_counts = updated;
                         }
+                        completed_vectors += phy_counts.completed;
                     }
-                    Ok(missing.len() + routed.len())
+                    Ok(completed_vectors)
                 })(),
                 ImportStage::Dream => (|| {
                     let profile = profile.ok_or_else(|| {
@@ -433,13 +440,21 @@ pub(crate) fn run_import_stages(
                     })?;
                     let memories = &targets[0].1;
                     live.rel.running(LiveStage::Dream);
-                    let observe = || {
-                        live.rel.native_dream_progress(
-                            instance.import_dream_counts_for(owner, owner, import_id, memories)?,
-                        );
+                    let ledger = std::cell::RefCell::new(
+                        instance.import_dream_ledger(owner, owner, memories)?,
+                    );
+                    let observe = |touched: &[MemoryId]| {
+                        live.rel
+                            .native_dream_progress(instance.refresh_import_dream_ledger(
+                                owner,
+                                owner,
+                                import_id,
+                                &mut ledger.borrow_mut(),
+                                touched,
+                            )?);
                         Ok::<_, GatewayError>(())
                     };
-                    observe()?;
+                    observe(&[])?;
                     if let Some(destination) = phy {
                         live.owner(false, LiveStage::Dream).native_dream_progress(
                             instance.import_dream_counts_for(
@@ -467,7 +482,6 @@ pub(crate) fn run_import_stages(
                         model: rel_endpoint.model(),
                         route_policy: routes.dream_policy,
                     };
-                    let mut count = 0;
                     for page in memories.chunks(FIXED_DREAM_SOURCES) {
                         if stopped() {
                             break;
@@ -489,10 +503,12 @@ pub(crate) fn run_import_stages(
                         if !complete {
                             return Err(GatewayError::HostStatusUnknown);
                         }
-                        observe()?;
-                        count += page.len();
                     }
-                    Ok(count + settle_phy(profile, endpoint)?)
+                    let counts =
+                        instance.import_dream_counts_for(owner, owner, import_id, memories)?;
+                    let settled = counts.settled;
+                    live.rel.native_dream_progress(counts);
+                    Ok(settled + settle_phy(profile, endpoint)?)
                 })(),
                 ImportStage::HistoricalFreshness => {
                     live.rel.running(LiveStage::Publication);

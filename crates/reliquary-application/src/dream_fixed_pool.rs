@@ -25,7 +25,7 @@ mod publication;
 pub(crate) mod tests;
 pub use evaluation::{FIXED_DREAM_WORKERS, FixedDreamEvaluation};
 use evaluation::{Job, SavedEvaluation};
-pub use publication::{publish_fixed_dream, settle_fixed_dream};
+pub use publication::{publish_fixed_dream, publish_fixed_dream_touched, settle_fixed_dream};
 
 pub struct FixedDreamRun<'a> {
     pub scope: FixedDreamScope,
@@ -169,8 +169,93 @@ pub fn native_dream_counts(
             None => eligible(read, id, &sources, excluded),
         })
         .count();
-    let capture_pairs = read
-        .fixed_dream_capture()
+    let capture_pairs = native_dream_pair_counts(read, origin, import, routed);
+    NativeDreamCounts {
+        source_total: sources.len(),
+        eligible_total: settled + remaining,
+        settled,
+        remaining,
+        excluded: sources.len() - settled - remaining,
+        capture_pairs,
+    }
+}
+
+/// Bounded updates for an active native Dream run. The source set is seeded
+/// once from durable state; refresh only touched sources and the current
+/// fixed capture. A fresh inspection or reopened runner rebuilds from disk.
+pub struct NativeDreamLedger {
+    sources: BTreeSet<MemoryId>,
+    settled: BTreeSet<MemoryId>,
+    remaining: BTreeSet<MemoryId>,
+}
+
+impl NativeDreamLedger {
+    pub fn new(
+        read: &ManagementRead<'_>,
+        sources: &[MemoryId],
+        excluded: &BTreeSet<MemoryId>,
+    ) -> Self {
+        let mut ledger = Self {
+            sources: sources.iter().copied().collect(),
+            settled: BTreeSet::new(),
+            remaining: BTreeSet::new(),
+        };
+        ledger.refresh(read, sources, excluded);
+        ledger
+    }
+
+    pub fn refresh(
+        &mut self,
+        read: &ManagementRead<'_>,
+        touched: &[MemoryId],
+        excluded: &BTreeSet<MemoryId>,
+    ) {
+        for &id in touched {
+            if !self.sources.contains(&id) {
+                continue;
+            }
+            self.settled.remove(&id);
+            self.remaining.remove(&id);
+            match read.first_dream_pass(id) {
+                Some((_, true)) => {
+                    self.settled.insert(id);
+                }
+                Some((_, false)) => {
+                    self.remaining.insert(id);
+                }
+                None if eligible(read, id, &self.sources, excluded) => {
+                    self.remaining.insert(id);
+                }
+                None => {}
+            }
+        }
+    }
+
+    pub fn counts(
+        &self,
+        read: &ManagementRead<'_>,
+        origin: [u8; 16],
+        import: &str,
+        routed: bool,
+    ) -> NativeDreamCounts {
+        NativeDreamCounts {
+            source_total: self.sources.len(),
+            eligible_total: self.settled.len() + self.remaining.len(),
+            settled: self.settled.len(),
+            remaining: self.remaining.len(),
+            excluded: self.sources.len() - self.settled.len() - self.remaining.len(),
+            capture_pairs: native_dream_pair_counts(read, origin, import, routed),
+        }
+    }
+}
+
+fn native_dream_pair_counts(
+    read: &ManagementRead<'_>,
+    origin: [u8; 16],
+    import: &str,
+    routed: bool,
+) -> Option<NativeDreamPairCounts> {
+    read.fixed_dream_capture()
         .filter(|capture| match &capture.scope {
             FixedDreamScope::Import(id) => !routed && id == import,
             FixedDreamScope::Live {
@@ -196,15 +281,7 @@ pub fn native_dream_counts(
                 resolved,
                 pending: capture.pairs.len() - resolved,
             }
-        });
-    NativeDreamCounts {
-        source_total: sources.len(),
-        eligible_total: settled + remaining,
-        settled,
-        remaining,
-        excluded: sources.len() - settled - remaining,
-        capture_pairs,
-    }
+        })
 }
 
 fn prepare_pair(
