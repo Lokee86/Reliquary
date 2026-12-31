@@ -776,15 +776,58 @@ impl RelWriter {
         &mut self,
         batch: ObservationBatch,
     ) -> Result<ObservationBatchReceipt, OwnerSessionError> {
-        self.publish_observation_record(batch, None)
+        self.publish_observation_record(batch, None, None)
+    }
+
+    /// Explicitly scoped to a native foreground-ready import; ordinary
+    /// observation writers remain fenced throughout the open/parked epoch.
+    pub fn publish_foreground_observation_batch(
+        &mut self,
+        import_id: &str,
+        batch: ObservationBatch,
+    ) -> Result<ObservationBatchReceipt, OwnerSessionError> {
+        self.publish_observation_record(batch, None, Some(import_id))
     }
 
     pub fn publish_observation_claim_vectors(
         &mut self,
         profile: CompatibilityProfileId,
-        mut rows: Vec<ObservationClaimVector>,
+        rows: Vec<ObservationClaimVector>,
     ) -> Result<(), OwnerSessionError> {
-        self.ensure_write_ready()?;
+        self.publish_observation_claim_vectors_scoped(profile, rows, None)
+    }
+
+    pub fn publish_foreground_observation_claim_vectors(
+        &mut self,
+        import_id: &str,
+        profile: CompatibilityProfileId,
+        rows: Vec<ObservationClaimVector>,
+    ) -> Result<(), OwnerSessionError> {
+        self.publish_observation_claim_vectors_scoped(profile, rows, Some(import_id))
+    }
+
+    pub fn ensure_observation_write_ready(
+        &self,
+        foreground: Option<&str>,
+    ) -> Result<(), OwnerSessionError> {
+        if let Some(import_id) = foreground {
+            self.session.ensure_write_certain()?;
+            if !self.session.native_import_managed_ready(import_id) {
+                return Err(OwnerSessionError::ManagementStale);
+            }
+            Ok(())
+        } else {
+            self.ensure_write_ready()
+        }
+    }
+
+    fn publish_observation_claim_vectors_scoped(
+        &mut self,
+        profile: CompatibilityProfileId,
+        mut rows: Vec<ObservationClaimVector>,
+        foreground: Option<&str>,
+    ) -> Result<(), OwnerSessionError> {
+        self.ensure_observation_write_ready(foreground)?;
         let rel = &self.session;
         if let Some((batch, vectors)) = prepare_claim_vectors(
             &rel.observations,
@@ -794,7 +837,7 @@ impl RelWriter {
             profile,
             &mut rows,
         )? {
-            self.publish_observation_record(batch, Some(vectors))?;
+            self.publish_observation_record(batch, Some(vectors), foreground)?;
         }
         Ok(())
     }
@@ -803,8 +846,9 @@ impl RelWriter {
         &mut self,
         batch: ObservationBatch,
         claim_vectors: Option<ObservationClaimVectors>,
+        foreground: Option<&str>,
     ) -> Result<ObservationBatchReceipt, OwnerSessionError> {
-        self.ensure_write_ready()?;
+        self.ensure_observation_write_ready(foreground)?;
         let before = self.container.writer_lease_proof();
         if before.is_none() || before != self.session.writer_lease_proof {
             return Err(invalid("owner writer requires reopen"));

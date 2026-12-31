@@ -40,10 +40,17 @@ pub(super) fn run(
     request: &ImportLifecycleRequest,
     profile: &Path,
     phase: ImportLifecyclePhase,
+    selected: [bool; 2],
+    foreground_import: Option<&str>,
     stop: &AtomicBool,
     deadline: &mut Instant,
     mut observe: impl FnMut(&ManagedAuditStatus),
 ) -> Result<Attempt, ProductError> {
+    if !selected.iter().any(|value| *value) {
+        return Ok(Attempt::ManagedRound(std::array::from_fn(|_| {
+            ManagedOwnerOutcome::default()
+        })));
+    }
     let phy = request
         .destination
         .ok_or_else(|| invalid("managed lifecycle requires a PHY"))?;
@@ -51,33 +58,64 @@ pub(super) fn run(
     let ego = phase == ImportLifecyclePhase::Ego;
     let availability =
         instance.managed_stage_availability(request.owner, phy, runtime, perception, ego)?;
-    if availability
-        .iter()
-        .any(|value| matches!(*value, "disabled" | "blocked_configuration"))
-    {
-        return Ok(Attempt::Held("managed_stage_unavailable"));
+    let mut outcomes = std::array::from_fn(|_| ManagedOwnerOutcome::default());
+    let mut selected = selected;
+    for index in 0..2 {
+        if selected[index] {
+            let state = availability[if perception { index } else { index + 2 }];
+            match state {
+                "disabled" => {
+                    outcomes[index] = ManagedOwnerOutcome::held("managed_stage_disabled");
+                    selected[index] = false;
+                }
+                "blocked_configuration" => return Ok(Attempt::Held("managed_stage_unavailable")),
+                _ => {}
+            }
+        }
+    }
+    if !selected.iter().any(|value| *value) {
+        return Ok(Attempt::ManagedRound(outcomes));
     }
     let mut phy_worker = None;
     let mut ego_worker = None;
     // The caller must use a dedicated Gateway for managed runs; suspend
     // activation even when starting a subsequent worker fails.
     if perception {
-        gateway.set_perception_only_runtime(Some(runtime))?;
-        match instance.start_phy_perception(phy) {
-            Ok(worker) => phy_worker = Some(worker),
-            Err(error) => {
-                let cleanup_started = Instant::now();
-                let cleanup = gateway.set_perception_only_runtime(None);
-                *deadline += cleanup_started.elapsed();
-                cleanup?;
-                return Err(error);
+        gateway.set_foreground_import_perception_runtime(
+            instance,
+            request.owner,
+            phy,
+            foreground_import,
+            selected[0],
+            Some(runtime),
+        )?;
+        if selected[1] {
+            match instance.start_phy_perception(phy) {
+                Ok(worker) => phy_worker = Some(worker),
+                Err(error) => {
+                    let cleanup_started = Instant::now();
+                    let cleanup = gateway.set_foreground_import_perception_runtime(
+                        instance,
+                        request.owner,
+                        phy,
+                        foreground_import,
+                        selected[0],
+                        None,
+                    );
+                    *deadline += cleanup_started.elapsed();
+                    cleanup?;
+                    return Err(error);
+                }
             }
         }
     }
     if ego {
-        ego_worker = Some(instance.start_ego_import_worker(
+        ego_worker = Some(instance.start_ego_selected_import_worker(
             phy,
-            &[request.owner],
+            request.owner,
+            foreground_import,
+            selected[0],
+            selected[1],
             profile,
             runtime,
             |text| text.len() as u64,
@@ -104,12 +142,18 @@ pub(super) fn run(
                 }
             };
             let mut retry = None;
+            let mut retrying = [false; 2];
             let mut isolated = [None, None];
             for (index, snapshot) in [&rel, &private].into_iter().enumerate() {
+                if !selected[index] {
+                    continue;
+                }
                 for item in snapshot.items.iter().filter(|item| relevant(item)) {
                     if let Some(detail) = item.diagnostic {
-                        if matches!(item.state, LiveState::Held | LiveState::Failed)
-                            && detail.code() != DiagnosticCode::AuditCadence
+                        if matches!(
+                            item.state,
+                            LiveState::Held | LiveState::Failed | LiveState::Retrying
+                        ) && detail.code() != DiagnosticCode::AuditCadence
                         {
                             if detail.blocks_provider() {
                                 return Ok(Attempt::Held(detail.code().as_str()));
@@ -121,13 +165,17 @@ pub(super) fn run(
                         if matches!(item.state, LiveState::Retrying | LiveState::Failed)
                             && detail.is_processing_retry()
                         {
+                            retrying[index] = true;
                             let delay = item
                                 .retry_in_ms
                                 .map(Duration::from_millis)
                                 .unwrap_or_default()
                                 .max(detail.retry_delay().unwrap_or_default());
-                            if retry.is_none_or(|(_, previous)| delay > previous) {
-                                retry = Some((detail, delay));
+                            if retry
+                                .as_ref()
+                                .is_none_or(|(_, _, previous)| delay > *previous)
+                            {
+                                retry = Some((index, detail, delay));
                             }
                         }
                     } else if matches!(item.state, LiveState::Held | LiveState::Failed) {
@@ -135,43 +183,60 @@ pub(super) fn run(
                     }
                 }
             }
-            if isolated.iter().any(Option::is_some) {
-                let ordinary_idle = |snapshot: &LiveStatusSnapshot, shared| {
-                    if perception {
-                        workflow_idle(snapshot, LiveWorkflow::Perception, false)
-                            && workflow_idle(snapshot, LiveWorkflow::Audit, false)
-                    } else {
-                        workflow_idle(snapshot, LiveWorkflow::Ego, shared)
+            let owner_idle = |index: usize| {
+                let snapshot = [&rel, &private][index];
+                if perception {
+                    let status = [durable.rel_perception, durable.phy_perception][index];
+                    status.bootstrap_complete
+                        && !status.active_work
+                        && workflow_idle(snapshot, LiveWorkflow::Perception, false)
+                        && workflow_idle(snapshot, LiveWorkflow::Audit, false)
+                } else {
+                    let current = [durable.rel_ego_current, durable.phy_ego_current][index];
+                    current
+                        && workflow_idle(
+                            snapshot,
+                            LiveWorkflow::Ego,
+                            index == 1 && durable.phy_ego_shared_idle,
+                        )
+                }
+            };
+            let settled = (0..2)
+                .all(|index| !selected[index] || isolated[index].is_some() || owner_idle(index));
+            if settled && isolated.iter().any(Option::is_some) {
+                for index in 0..2 {
+                    if selected[index] {
+                        outcomes[index] = isolated[index]
+                            .map_or_else(ManagedOwnerOutcome::complete, ManagedOwnerOutcome::held);
                     }
-                };
-                if (isolated[0].is_some() || ordinary_idle(&rel, false))
-                    && (isolated[1].is_some()
-                        || ordinary_idle(&private, durable.phy_ego_shared_idle))
+                }
+                return Ok(Attempt::ManagedRound(outcomes.clone()));
+            }
+            if let Some((index, detail, delay)) = retry {
+                // A retrying owner cannot interrupt an unrelated active owner.
+                // Let the independent owner reach idle/held before persisting
+                // this attempt and unwinding the invocation.
+                let sibling = 1 - index;
+                if !selected[sibling]
+                    || isolated[sibling].is_some()
+                    || owner_idle(sibling)
+                    || retrying[sibling]
                 {
-                    return Ok(Attempt::Held(
-                        isolated.into_iter().flatten().next().expect("checked hold"),
-                    ));
+                    if selected[sibling] && owner_idle(sibling) {
+                        outcomes[sibling] = ManagedOwnerOutcome::complete();
+                    }
+                    if selected[sibling] && isolated[sibling].is_some() {
+                        outcomes[sibling] = ManagedOwnerOutcome::held(isolated[sibling].unwrap());
+                    }
+                    return Ok(Attempt::ManagedRetry {
+                        owner: index,
+                        outcomes: outcomes.clone(),
+                        detail,
+                        delay,
+                    });
                 }
             }
-            if let Some((detail, delay)) = retry {
-                return Ok(Attempt::Retry {
-                    stage: phase_key(phase).into(),
-                    detail,
-                    delay,
-                });
-            }
-            let idle = if perception {
-                perception_complete(&durable)
-                    && workflow_idle(&rel, LiveWorkflow::Perception, false)
-                    && workflow_idle(&private, LiveWorkflow::Perception, false)
-                    && workflow_idle(&rel, LiveWorkflow::Audit, false)
-                    && workflow_idle(&private, LiveWorkflow::Audit, false)
-            } else {
-                durable.rel_ego_current
-                    && durable.phy_ego_current
-                    && workflow_idle(&rel, LiveWorkflow::Ego, false)
-                    && workflow_idle(&private, LiveWorkflow::Ego, durable.phy_ego_shared_idle)
-            };
+            let idle = settled;
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(Attempt::WaitElapsed);
@@ -182,7 +247,12 @@ pub(super) fn run(
                 if idle_since.get_or_insert_with(Instant::now).elapsed()
                     >= Duration::from_millis(500)
                 {
-                    return Ok(Attempt::Complete);
+                    for index in 0..2 {
+                        if selected[index] {
+                            outcomes[index] = ManagedOwnerOutcome::complete();
+                        }
+                    }
+                    return Ok(Attempt::ManagedRound(outcomes.clone()));
                 }
             } else {
                 idle_since = None;
@@ -196,7 +266,14 @@ pub(super) fn run(
     let cleanup_started = Instant::now();
     let cleanup = (|| {
         if perception {
-            gateway.set_perception_only_runtime(None)?;
+            gateway.set_foreground_import_perception_runtime(
+                instance,
+                request.owner,
+                phy,
+                foreground_import,
+                selected[0],
+                None,
+            )?;
         }
         if let Some(worker) = phy_worker.as_mut() {
             worker

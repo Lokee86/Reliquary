@@ -8,7 +8,7 @@ type Result<T> = std::result::Result<T, OwnerSessionError>;
 impl RelWriter {
     pub(super) fn check_move_source(&self, q: &MoveRequest) -> Result<()> {
         self.session.ensure_write_certain()?;
-        if self.session.imports.has_parked() {
+        if self.session.imports.has_parked() || self.session.imports.has_background_imports() {
             return Err(conflict());
         }
         if let Some(start) = self.session.imports.open_epoch() {

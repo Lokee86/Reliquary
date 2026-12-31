@@ -56,8 +56,14 @@ impl Owner<'_> {
         rows: Vec<ObservationClaimVector>,
     ) -> Result<(), GatewayError> {
         match self {
-            Self::Rel(owner) => owner
-                .with_writer(|writer| Ok(writer.publish_observation_claim_vectors(profile, rows)?)),
+            Self::Rel(owner) => owner.with_writer(|writer| {
+                if let Some(import_id) = owner.foreground_import.as_deref() {
+                    Ok(writer
+                        .publish_foreground_observation_claim_vectors(import_id, profile, rows)?)
+                } else {
+                    Ok(writer.publish_observation_claim_vectors(profile, rows)?)
+                }
+            }),
             Self::Phy(owner, _) => owner
                 .with_writer(|writer| Ok(writer.publish_observation_claim_vectors(profile, rows)?)),
         }

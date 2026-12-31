@@ -11,6 +11,8 @@ use std::borrow::Cow;
 mod archive_stage;
 #[path = "native_import_completion.rs"]
 mod completion;
+#[path = "native_import_foreground.rs"]
+mod foreground;
 #[path = "native_import_freshness.rs"]
 mod freshness;
 #[path = "native_import_plan.rs"]
@@ -177,6 +179,69 @@ pub(super) fn validate_native_import_receipts(
                 return Err(OwnerSessionError::Record(
                     "archive close lacks its exact accepted receipt and source cut".into(),
                 ));
+            }
+        }
+        if marker
+            .payload
+            .starts_with(crate::records::import::foreground::MAGIC)
+        {
+            let record = crate::records::import::foreground::marker(marker.payload)
+                .map_err(OwnerSessionError::Record)?;
+            if !received.contains(record.id()) {
+                return Err(OwnerSessionError::Record(
+                    "foreground admission precedes its exact Archive receipt".into(),
+                ));
+            }
+            use crate::records::import::foreground::Marker;
+            let marker_cut = match &record {
+                Marker::Begin { round, .. } => Some((
+                    round.receipt_digest,
+                    round
+                        .eligible
+                        .iter()
+                        .map(|(episode, _)| *episode)
+                        .collect::<Vec<_>>(),
+                )),
+                Marker::Ready { receipt, .. }
+                | Marker::BackgroundReady { receipt, .. }
+                | Marker::ReconcileManaged { receipt, .. } => Some((
+                    receipt.receipt_digest,
+                    receipt
+                        .exceptions
+                        .iter()
+                        .map(|exception| exception.episode_id)
+                        .collect(),
+                )),
+                _ => None,
+            };
+            if let Some((digest, episodes)) = marker_cut {
+                let start = prefix
+                    .open_epoch()
+                    .ok_or(OwnerSessionError::ManagementConflict)?;
+                let key = decode_import_key(&start.import_key)
+                    .ok_or(OwnerSessionError::ManagementConflict)?;
+                if archive
+                    .import_receipt_identity(&key)
+                    .is_none_or(|receipt| receipt.receipt_digest != digest)
+                {
+                    return Err(OwnerSessionError::ManagementConflict);
+                }
+                let receipt = archive
+                    .import_receipt(&key)?
+                    .ok_or(OwnerSessionError::ManagementConflict)?;
+                let mapped = ImportSourceMap::from_receipt(&receipt);
+                let mut observed = std::collections::BTreeSet::new();
+                for episode in episodes {
+                    if !observed.insert(episode)
+                        || !native_dream_episode_is_mapped(
+                            archive,
+                            reliquary_archive::EpisodeId(episode),
+                            |conversation, node| mapped.contains(conversation, node),
+                        )?
+                    {
+                        return Err(OwnerSessionError::ManagementConflict);
+                    }
+                }
             }
         }
         prefix

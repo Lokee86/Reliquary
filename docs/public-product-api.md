@@ -408,3 +408,5 @@ ImportLifecycle records the caller-selected ImportLifecyclePlan in a private pro
 A lifecycle lease wait is a typed admission outcome, distinct from the bounded provider retry budget. Completed managed stage revisions and observation/settlement clocks are recorded and revalidated on reopen even after a later import advances the same owner. CLI processing receipts retain the native report.
 
 The scoped `capture_managed_audit_receipt` and `verify_managed_audit_receipt` APIs bind the pair's completed Perception checkpoints to historical native transactions; their opaque receipts contain no audit evidence text.
+
+`ImportLifecycle::run_background` continues one durable eligible tail pass separately from immutable foreground completion. `ImportLifecycleStatus.foreground` stores stage and owner dispositions; `background` exposes current tail status. The granted pair's original `native_import_foreground_receipt` exposes exact immutable owner-held exceptions, not a truncated log.

@@ -564,8 +564,8 @@ mod instance_perception;
 mod instance_perception_lifecycle;
 pub use dream_maintenance_worker::DreamMaintenanceLifecycle;
 pub use instance_perception::{
-    ManagedAuditReceipt, ManagedAuditStatus, PerceptionLifecycle, PerceptionProgressStatus,
-    PerceptionRoutes, PhyPerceptionWorker,
+    ManagedAuditReceipt, ManagedAuditStatus, ManagedEgoReceipt, PerceptionLifecycle,
+    PerceptionProgressStatus, PerceptionRoutes, PhyPerceptionWorker,
 };
 pub use live_processing::maintenance::DreamMaintenanceRoutes;
 mod instance_vectors;

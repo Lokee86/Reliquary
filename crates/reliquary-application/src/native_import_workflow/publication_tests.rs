@@ -949,3 +949,328 @@ fn large_single_turn_import_publishes_using_admitted_episode_not_supplemental_li
     assert_eq!(fs::read(&path).unwrap(), accepted);
     fs::remove_file(path).unwrap();
 }
+
+#[test]
+fn foreground_round_pins_accepted_siblings_and_preserves_retry_and_hold() {
+    use crate::native_import_source::{NativeImportFormat, NativeImportPlan};
+    use reliquary_owner_session::{InsomniaWorkState, model::EpisodeId};
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+    fs::create_dir_all(&root).unwrap();
+    let path = root.join(format!(
+        "foreground-round-{}-{}.rel",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let input = path.with_extension("json");
+    let rollout = "The release uses a staged rollout.";
+    let rollback = "A rollback can be triggered from the dashboard.";
+    let followup = "The follow-up uses a checklist.";
+    let color = "The checklist is blue.";
+    let data= [("a",format!("{rollout} {rollback}"),1),("b",format!("{followup} {color}"),2),("c","Held work.".into(),3)].into_iter().map(|(id,text,time)|serde_json::json!({"id":id,"current_node":"n","mapping":{"n":{"parent":null,"children":[],"message":{"id":"n","author":{"role":"user"},"create_time":time,"content":{"content_type":"text","parts":[text]}}}}})).collect::<Vec<_>>();
+    fs::write(&input, serde_json::to_vec(&data).unwrap()).unwrap();
+    let mut writer = RelWriter::create_current_path(&path, [0x75; 16]).unwrap();
+    let staged = NativeImportPlan::from_path(&input, NativeImportFormat::ChatGpt, None)
+        .unwrap()
+        .stage(&mut writer, "alice", || true)
+        .unwrap();
+    let id = &staged.import_id;
+    writer
+        .bind_native_import_processing(id, [1; 32], None)
+        .unwrap();
+    writer.begin_native_import_foreground(id, 30).unwrap();
+    let pending = writer
+        .read_session()
+        .native_import_foreground_remaining(id, 30)
+        .unwrap();
+    assert_eq!(pending.len(), 3);
+    let claim = writer
+        .claim_native_import_episode(id, pending[0], "worker", 30, 1000)
+        .unwrap();
+    let accepted = two_memories(&claim, rollout, rollback);
+    commit_prepared_native_import_with_routed_receipts(
+        &mut writer,
+        id,
+        &accepted,
+        &claim.work,
+        "test",
+        "v1",
+        31,
+        &[],
+    )
+    .unwrap();
+    assert!(!writer.admit_native_import_foreground(id, 31).unwrap());
+    assert!(writer.native_import_memory_ids(id).is_err());
+    let retry = writer
+        .claim_native_import_episode(id, pending[1], "worker", 32, 1000)
+        .unwrap();
+    writer
+        .defer_insomnia_claim(
+            Some(id),
+            &retry,
+            33,
+            1000,
+            "insomnia_diagnostic:insomnia_extraction_schema:0".into(),
+            None,
+        )
+        .unwrap();
+    let held = writer
+        .claim_native_import_episode(id, pending[2], "worker", 34, 1000)
+        .unwrap();
+    writer
+        .hold_native_import_claim(
+            id,
+            &held,
+            35,
+            "insomnia_diagnostic:insomnia_evidence_validation:0".into(),
+            None,
+        )
+        .unwrap();
+    // Crash after durable retry/hold publication and before foreground receipt.
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    assert!(writer.admit_native_import_foreground(id, 35).unwrap());
+    assert!(
+        writer
+            .claim_native_import_episode(id, pending[1], "worker", 1001, 1000)
+            .is_err()
+    );
+    let ids = writer.native_import_memory_ids(id).unwrap();
+    assert_eq!(ids.len(), 2);
+    let (profile, _, script) = start_dream(&mut writer, id, &ids);
+    let run = FixedDreamRun {
+        scope: FixedDreamScope::Import(id.clone()),
+        profile,
+        model: script.model(),
+        route_policy: [0; 32],
+    };
+    evaluate_step(&mut DreamOwnerWriter::Rel(&mut writer), &run, &ids, &script);
+    let capture = publish_step(&mut DreamOwnerWriter::Rel(&mut writer), &run, &ids);
+    settle_fixed_dream(&mut DreamOwnerWriter::Rel(&mut writer), capture, 36).unwrap();
+    let plan = NativeImportPostprocessingPlan {
+        memory_vector_profiles: vec![profile],
+        ..Default::default()
+    };
+    validate_native_import_postprocessing_plan(&writer, id, &plan).unwrap();
+    let receipt = writer
+        .publish_native_import_foreground_ready(id, [0, 2, 2, 0])
+        .unwrap();
+    assert_eq!(receipt.insomnia_completed, 1);
+    assert_eq!(receipt.exceptions.len(), 2);
+    assert!(
+        receipt
+            .exceptions
+            .iter()
+            .any(|e| e.episode_id == pending[1].0
+                && e.state == InsomniaWorkState::Failed
+                && e.retry_after_ns == Some(1000))
+    );
+    assert!(
+        receipt
+            .exceptions
+            .iter()
+            .any(|e| e.episode_id == pending[2].0 && e.state == InsomniaWorkState::Held)
+    );
+    assert!(writer.read_session().native_import_settlement(id).is_none());
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    assert_eq!(
+        writer.read_session().native_import_foreground_receipt(id),
+        Some(&receipt)
+    );
+    assert!(writer.read_session().native_import_foreground_ready(id));
+    assert!(
+        writer
+            .claim_native_import_episode(id, EpisodeId(pending[1].0), "worker", 1001, 1000)
+            .is_err()
+    );
+    writer.finish_native_import_foreground(id).unwrap();
+    assert!(writer.read_session().native_import_background_suspended(id));
+    assert!(writer.validate_live_processing().is_ok());
+    let second_path = path.with_extension("second.json");
+    fs::write(&second_path,serde_json::to_vec(&serde_json::json!([{"id":"later","current_node":"n","mapping":{"n":{"parent":null,"children":[],"message":{"id":"n","author":{"role":"user"},"create_time":4,"content":{"content_type":"text","parts":["Independent new source"]}}}}}])).unwrap()).unwrap();
+    let second = NativeImportPlan::from_path(&second_path, NativeImportFormat::ChatGpt, None)
+        .unwrap()
+        .stage(&mut writer, "alice", || true)
+        .unwrap();
+    writer
+        .bind_native_import_processing(&second.import_id, [1; 32], None)
+        .unwrap();
+    let claim = writer
+        .claim_native_import_episode(
+            &second.import_id,
+            EpisodeId(second.episode_ids[0]),
+            "worker",
+            50,
+            1000,
+        )
+        .unwrap();
+    let empty = prepare_native_ingest_from_claim(
+        &claim,
+        InsomniaExtraction {
+            candidates: vec![],
+            rejected: vec![],
+        },
+    )
+    .unwrap();
+    commit_prepared_native_import_with_routed_receipts(
+        &mut writer,
+        &second.import_id,
+        &empty,
+        &claim.work,
+        "test",
+        "v1",
+        51,
+        &[],
+    )
+    .unwrap();
+    writer
+        .publish_native_import_profile(&second.import_id, crate::dream_fixed_pool::tests::profile())
+        .unwrap();
+    settle_native_import(&mut writer, &second.import_id).unwrap();
+    let completed_at =
+        crate::native_import_source::native_import_status(writer.read_session(), &second.import_id)
+            .unwrap()
+            .started_at_ns
+            + 1;
+    let (second_receipt, _) = writer
+        .complete_native_import(&second.import_id, completed_at)
+        .unwrap();
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    assert!(writer.read_session().native_import_background_suspended(id));
+    writer
+        .bind_native_import_processing(id, [1; 32], None)
+        .unwrap();
+    let retry = writer
+        .claim_native_import_episode(id, pending[1], "worker", 1001, 1000)
+        .unwrap();
+    let new = two_memories(&retry, followup, color);
+    commit_prepared_native_import_with_routed_receipts(
+        &mut writer,
+        id,
+        &new,
+        &retry.work,
+        "test",
+        "v1",
+        1002,
+        &[],
+    )
+    .unwrap();
+    assert_eq!(writer.native_import_memory_ids(id).unwrap().len(), 4);
+    assert_eq!(
+        writer.read_session().native_import_foreground_receipt(id),
+        Some(&receipt)
+    );
+    assert!(writer.read_session().native_import_settlement(id).is_none());
+    assert_eq!(writer.read_session().rel_turn_count(), 4);
+    let reliquary_owner_session::records::ImportEpochStatus::Completed { complete, .. } = writer
+        .read_session()
+        .import_status(&second.import_id)
+        .unwrap()
+    else {
+        panic!("unrelated import must remain completed")
+    };
+    assert_eq!(complete, second_receipt);
+    for memory in ids {
+        assert!(
+            writer.initial_dream_settled(&RelWriter::native_import_dream_identity(id, memory).0)
+        );
+    }
+    // Reopen after the late accepted grouped Memory publication, before the
+    // downstream cohort's proof or queue completion. No repeated extraction.
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    let all_ids = writer.native_import_memory_ids(id).unwrap();
+    assert_eq!(all_ids.len(), 4);
+    let missing = writer
+        .native_import_missing_memory_vectors(id, profile)
+        .unwrap();
+    assert_eq!(missing.len(), 2);
+    for memory in &missing {
+        let record = writer
+            .read_session()
+            .current_memory(*memory)
+            .unwrap()
+            .record;
+        assert_eq!(record.source_time_ns, Some(retry.turns[0].timestamp_ns));
+        assert_eq!(record.source_episode_id, Some(pending[1].0));
+    }
+    let rows = memory_vectors(writer.read_session(), &missing);
+    writer
+        .publish_native_import_memory_vectors(id, profile, &rows)
+        .unwrap();
+    use crate::dream_fixed_pool::{
+        FixedDreamNext, prepare_fixed_dream, publish_fixed_dream, save_fixed_dream,
+    };
+    use reliquary_dream::{DreamClassifier, DreamVerifier};
+    let new_script = Script::default();
+    let run = FixedDreamRun {
+        scope: FixedDreamScope::Import(id.clone()),
+        profile,
+        model: new_script.model(),
+        route_policy: [0; 32],
+    };
+    let excluded = std::collections::BTreeSet::new();
+    let mut complete = false;
+    for _ in 0..32 {
+        let mut owner = DreamOwnerWriter::Rel(&mut writer);
+        match prepare_fixed_dream(&mut owner, &run, &all_ids, &excluded).unwrap() {
+            FixedDreamNext::Complete => {
+                complete = true;
+                break;
+            }
+            FixedDreamNext::Evaluate(work) => {
+                work.evaluate(
+                    &DreamClassifier::new(new_script.clone()),
+                    &DreamVerifier::new(new_script.clone()),
+                    8,
+                    || false,
+                    |id, rows| save_fixed_dream(&mut owner, id, rows),
+                )
+                .unwrap()
+                .unwrap();
+            }
+            FixedDreamNext::Publish { capture, .. } => {
+                assert!(publish_fixed_dream(&mut owner, capture, &excluded, 1003).unwrap());
+                settle_fixed_dream(&mut owner, capture, 1004).unwrap();
+            }
+            FixedDreamNext::Legacy(_) => panic!("unexpected unsettled legacy Dream capture"),
+        }
+    }
+    assert!(complete);
+    validate_native_import_postprocessing_plan(&writer, id, &plan).unwrap();
+    let late = writer
+        .publish_native_import_background_ready(id, [0, 4, 4, 0])
+        .unwrap();
+    assert_eq!(late.insomnia_completed, 2);
+    assert_eq!(late.exceptions.len(), 1);
+    assert_eq!(
+        writer.read_session().native_import_foreground_receipt(id),
+        Some(&receipt)
+    );
+    // A reopen after native Ready but before managed reconciliation still
+    // has the exact late receipt and no chance to replay accepted extraction.
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    assert_eq!(
+        writer.read_session().native_import_background_receipt(id),
+        Some(&late)
+    );
+    assert!(writer.read_session().native_import_managed_ready(id));
+    writer.yield_native_import_background(id, true).unwrap();
+    drop(writer);
+    let reopened = RelWriter::open_path_current(&path).unwrap();
+    assert_eq!(
+        reopened.read_session().native_import_foreground_receipt(id),
+        Some(&receipt)
+    );
+    assert!(
+        reopened
+            .read_session()
+            .native_import_background_suspended(id)
+    );
+    drop(reopened);
+    fs::remove_file(path).unwrap();
+    fs::remove_file(input).unwrap();
+    fs::remove_file(second_path).unwrap();
+}

@@ -242,6 +242,7 @@ impl Instance {
             ImportProcessingTarget::Ready,
             None,
             false,
+            false,
         )
     }
 
@@ -258,6 +259,7 @@ impl Instance {
             LiveProcessingSelection::All,
             ImportProcessingTarget::Ready,
             None,
+            false,
             false,
         )
     }
@@ -289,6 +291,7 @@ impl Instance {
             },
             None,
             true,
+            false,
         )
     }
 
@@ -316,6 +319,7 @@ impl Instance {
             LiveProcessingSelection::All,
             ImportProcessingTarget::EntityResolution,
             retry_episode,
+            false,
             false,
         )
     }
@@ -367,6 +371,32 @@ impl Instance {
             ImportProcessingTarget::Ready,
             Some(episode),
             false,
+            false,
+        )
+    }
+
+    /// Process only the initial scheduled Insomnia pass, then the accepted eligible native cohort.
+    pub fn start_import_foreground(
+        &self,
+        owner: OwnerId,
+        runtime: &ConfiguredRuntime,
+        options: ProcessOptions,
+    ) -> Result<OwnerProcessingJob, ProductError> {
+        if options.import_id.is_none() {
+            return Err(ProductError::new(
+                ProductErrorKind::InvalidInput,
+                "foreground processing requires import ID",
+            ));
+        }
+        self.start_processing_selected(
+            owner,
+            runtime,
+            options,
+            LiveProcessingSelection::All,
+            ImportProcessingTarget::Ready,
+            None,
+            false,
+            true,
         )
     }
 
@@ -379,6 +409,7 @@ impl Instance {
         import_target: ImportProcessingTarget,
         retry_episode: Option<EpisodeId>,
         unattended: bool,
+        foreground: bool,
     ) -> Result<OwnerProcessingJob, ProductError> {
         self.require(OwnerGrant::OperateRel(owner))?;
         if let Some(phy) = options.destination {
@@ -406,7 +437,7 @@ impl Instance {
             extraction_workers: entity_workers("entity_extraction"),
             resolution_workers: entity_workers("entity_resolution"),
         };
-        let job = self.gateway.inner.start_processing_with_retry(
+        let job = self.gateway.inner.start_processing_with_mode(
             Arc::clone(&self.inner),
             owner.into(),
             endpoint,
@@ -435,6 +466,7 @@ impl Instance {
             runtime.permits("archive"),
             entity_options,
             unattended,
+            foreground,
         )?;
         Ok(OwnerProcessingJob {
             instance: self.clone(),

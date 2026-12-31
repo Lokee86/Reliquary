@@ -285,6 +285,10 @@ pub(super) fn reject_rel_only_records(container: &Container) -> Result<(), Owner
         (b"RELIEPC2", "import epoch completion v2"),
         (b"RELIFRS1", "import Freshness settlement"),
         (
+            crate::records::import::foreground::MAGIC,
+            "import foreground/background proof",
+        ),
+        (
             crate::records::IMPORT_PROCESSING_MAGIC,
             "import processing plan",
         ),

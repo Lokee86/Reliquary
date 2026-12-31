@@ -171,3 +171,7 @@ Add owner/domain semantics to Application or the relevant semantic package, not 
 The adapter trait defines obligations for an integration. It cannot establish that an external host implementation satisfies them.
 
 The lifecycle treats owner processing lease contention as a distinct wait, not a failed stage or inference retry. A shared PHY remains exclusively leased by its current owner job; waiting jobs revalidate their exact accepted receipt and grants before retrying admission. A confirmed route refusal wins over any persisted peer cooldown. The countdown is derived from the stored deadline, not falsely presented as a provider-supplied hint.
+
+## Bounded foreground processing
+
+Gateway foreground mode performs one scheduled Insomnia attempt per initially due Episode (including the configured bounded immediate inference/schema repair). Retryable, held and terminal exceptions persist in their actual states. It does not consume every durable retry budget or sleep through future deadlines. A route-wide provider hard block is not success. After safe admission, only previously accepted grouped outputs enter the native downstream cohort. A distinct native foreground-ready state allows scoped managed Perception/Ego; ordinary native Ready still requires full physical settlement. The terminal Root foreground receipt is immutable; background native and managed progress is separately durable. Background resume uses its original owner/destination/source binding, never an unrelated writer or latest summary as a substitute for an import receipt.

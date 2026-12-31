@@ -667,6 +667,7 @@ impl RelWriter {
     ) -> Result<InsomniaWork, OwnerSessionError> {
         if let Some(import_id) = import_id {
             self.ensure_import_scope(import_id)?;
+            self.ensure_foreground_insomnia_mutation(import_id)?;
             self.validate_import_episode_identity(import_id, claim.episode.id)?;
         } else {
             self.ensure_write_ready()?;

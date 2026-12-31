@@ -43,6 +43,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             ("--ego", false),
             ("--resume-paused", false),
             ("--lifecycle-status", false),
+            ("--background", false),
             ("--wait-seconds", false),
         ],
     )?;
@@ -74,11 +75,11 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             },
         )?;
         return Ok(
-            json!({"operation":"import_lifecycle_status","status":status,"insomnia":host.instance.processing_status(host.rel,Some(id))?,"import":host.instance.native_import_status(host.rel,id)?}),
+            json!({"operation":"import_lifecycle_status","status":status,"insomnia":host.instance.processing_status(host.rel,Some(id))?,"import":host.instance.native_import_status(host.rel,id)?,"native_foreground":host.instance.native_import_foreground_receipt(host.rel,id,host.phy)?}),
         );
     }
     let runtime = operational::runtime(operational::config_path(args))?;
-    run_staged(
+    run_selected(
         &host,
         &runtime,
         id,
@@ -86,6 +87,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
         &path,
         args.iter().any(|arg| arg == "--resume-paused"),
         number_option::<u64>(args, "--wait-seconds")?,
+        args.iter().any(|arg| arg == "--background"),
     )
 }
 
@@ -97,6 +99,28 @@ pub(crate) fn run_staged(
     path: &Path,
     resume_paused: bool,
     wait_seconds: Option<u64>,
+) -> Result<Value, ProductError> {
+    run_selected(
+        host,
+        runtime,
+        id,
+        plan,
+        path,
+        resume_paused,
+        wait_seconds,
+        false,
+    )
+}
+
+fn run_selected(
+    host: &LocalHost,
+    runtime: &ConfiguredRuntime,
+    id: &str,
+    plan: ImportLifecyclePlan,
+    path: &Path,
+    resume_paused: bool,
+    wait_seconds: Option<u64>,
+    background: bool,
 ) -> Result<Value, ProductError> {
     let lifecycle = ImportLifecycle::new(path)?
         .with_managed_wait(Duration::from_secs(wait_seconds.unwrap_or(86400)))?;
@@ -111,16 +135,59 @@ pub(crate) fn run_staged(
     let mut last = None;
     let mut last_report = None;
     let mut when = Instant::now();
-    let result=lifecycle.run(&host.gateway,&host.instance,runtime,&request,interrupt.flag(),|status,processing,managed|{
-        if let Some(report)=processing {last_report=Some((*report).clone());}
-        let current=(status.phase,status.disposition);
-        if last!=Some(current)||when.elapsed()>=Duration::from_secs(1) {
-            eprintln!("{}",json!({"operation":"import_lifecycle_progress","status":status,"processing":processing,"managed":managed}));
-            last=Some(current);when=Instant::now();
-        }
-    })?;
+    let mut observe =
+        |status: &reliquary_memory::ImportLifecycleStatus,
+         processing: Option<&reliquary_memory::ProcessingReport>,
+         managed: Option<&reliquary_memory::ManagedAuditStatus>| {
+            if let Some(report) = processing {
+                last_report = Some(report.clone());
+            }
+            let current = (
+                status.phase,
+                status.disposition,
+                status
+                    .background
+                    .as_ref()
+                    .map(|tail| (tail.phase, tail.disposition)),
+            );
+            if last != Some(current) || when.elapsed() >= Duration::from_secs(1) {
+                eprintln!(
+                    "{}",
+                    json!({"operation":"import_lifecycle_progress","status":status,"processing":processing,"managed":managed})
+                );
+                last = Some(current);
+                when = Instant::now();
+            }
+        };
+    let result = if background {
+        lifecycle.run_background(
+            &host.gateway,
+            &host.instance,
+            runtime,
+            &request,
+            interrupt.flag(),
+            &mut observe,
+        )?
+    } else {
+        lifecycle.run(
+            &host.gateway,
+            &host.instance,
+            runtime,
+            &request,
+            interrupt.flag(),
+            &mut observe,
+        )?
+    };
+    let ok = if background {
+        result
+            .background
+            .as_ref()
+            .is_some_and(|tail| tail.disposition == ImportLifecycleDisposition::Complete)
+    } else {
+        result.disposition == ImportLifecycleDisposition::Complete
+    };
     Ok(
-        json!({"operation":"process","until":"ready","import_id":id,"ok":result.disposition==ImportLifecycleDisposition::Complete,"status":result,"report":last_report,
+        json!({"operation":if background {"import_background"} else {"process"},"until":"ready","import_id":id,"ok":ok,"status":result,"report":last_report,"native_foreground":host.instance.native_import_foreground_receipt(host.rel,id,host.phy)?,
         "insomnia":host.instance.processing_status(host.rel,Some(id))?}),
     )
 }

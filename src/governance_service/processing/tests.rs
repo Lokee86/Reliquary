@@ -298,6 +298,81 @@ fn resumes_the_exact_encrypted_capture_after_service_reopen() {
     assert_eq!(resumed["outcome"], "resumed");
     assert_eq!(service.processing.0.lock().unwrap()[&owner].import_id, id);
     worker.recv_timeout(Duration::from_secs(15)).unwrap();
+    let timeout = std::time::Instant::now() + Duration::from_secs(15);
+    let foreground = loop {
+        let status = {
+            let jobs = service.processing.0.lock().unwrap();
+            let job = &jobs[&owner].job;
+            job.is_finished().then(|| job.lifecycle_status().unwrap())
+        };
+        if let Some(status) = status {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < timeout,
+            "foreground did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(foreground.disposition, ImportLifecycleDisposition::Complete);
+    assert!(
+        foreground
+            .foreground
+            .as_ref()
+            .unwrap()
+            .completed_with_outstanding
+    );
+    assert!(
+        !foreground
+            .background
+            .as_ref()
+            .unwrap()
+            .native_import_complete
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let job = service
+        .processing
+        .0
+        .lock()
+        .unwrap()
+        .remove(&owner)
+        .unwrap()
+        .job;
+    assert_eq!(
+        job.join().unwrap().state,
+        crate::ProcessingState::ForegroundReady
+    );
+
+    // Exercise the actual trusted resident scheduler, not a manual retry.
+    let timeout = std::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        service.resume_registered_imports();
+        if service.processing.0.lock().unwrap().contains_key(&owner) {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < timeout,
+            "due background tail not scheduled"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let terminal = loop {
+        let status = {
+            let jobs = service.processing.0.lock().unwrap();
+            let job = &jobs[&owner].job;
+            job.is_finished().then(|| job.lifecycle_status().unwrap())
+        };
+        if let Some(status) = status {
+            break status;
+        }
+        assert!(
+            std::time::Instant::now() < timeout,
+            "background did not finish"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(terminal.foreground, foreground.foreground);
+    assert!(terminal.background.unwrap().native_import_complete);
     let job = service
         .processing
         .0

@@ -696,7 +696,8 @@ impl RelSession {
         match self.imports.status(import_id)? {
             ImportEpochStatus::Open(_)
                 if self.open_native_import_id() != Some(import_id)
-                    && !self.imports.is_parked(import_id) =>
+                    && !self.imports.is_parked(import_id)
+                    && !self.imports.foreground_suspended(import_id) =>
             {
                 None
             }

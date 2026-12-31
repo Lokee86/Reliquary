@@ -304,7 +304,10 @@ impl RelSession {
             OwnerSessionError::Record("native import receipt is unavailable".into())
         })?;
         if open && self.imports.settlement(import_id).is_none() {
-            self.validate_import_work_complete(&mapped)?;
+            self.validate_import_work_mapped(
+                &mapped,
+                !self.imports.foreground_admitted(import_id),
+            )?;
         }
         let mut result = Vec::new();
         for (key, completion) in &self.grouped_completions {
@@ -312,6 +315,16 @@ impl RelSession {
                 .native_import_grouped_epochs
                 .get(key)
                 .is_none_or(|epoch| epoch != import_id)
+            {
+                continue;
+            }
+            // Only terminal accepted work contributes to an admitted partial cohort.
+            if open
+                && self.imports.foreground_admitted(import_id)
+                && self.insomnia.work(key.0).is_none_or(|work| {
+                    work.state != reliquary_insomnia_store::InsomniaWorkState::Complete
+                        || work.attempt_count != key.1
+                })
             {
                 continue;
             }

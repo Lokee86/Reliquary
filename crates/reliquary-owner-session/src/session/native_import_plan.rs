@@ -14,6 +14,7 @@ impl RelWriter {
     ) -> Result<(), OwnerSessionError> {
         self.session
             .validate_copied_import_destination(import_id, destination)?;
+        self.resume_native_import_background(import_id)?;
         self.resume_native_import_archive_stage(import_id)?;
         self.require_import_processing_order(import_id)?;
         if let Some(previous) = self.session.imports.processing_binding(import_id) {
@@ -125,6 +126,12 @@ impl RelSession {
     /// Copied sources can only use the PHY recorded in their Archive receipt.
     /// Native file imports retain their existing operator-selected destination.
     /// Returns true when an automatic copied-source PHY is bound.
+    /// Destination bound to the actual named import, even if its tail is parked.
+    pub fn native_import_processing_destination(&self, id: &str) -> Option<[u8; 16]> {
+        self.imports
+            .processing_binding(id)
+            .and_then(|binding| binding.destination)
+    }
     pub fn validate_copied_import_destination(
         &self,
         import_id: &str,
@@ -159,6 +166,45 @@ impl RelSession {
         Ok(Some(receipt.copied_source_phy))
     }
 
+    /// Content-free candidate IDs for the exact canonical copied namespace.
+    /// Active native work owns the REL; otherwise the supervisor may inspect
+    /// every parked semantic tail and its independently persisted lifecycle
+    /// journal. Completed native epochs can still have pending managed work.
+    pub fn accepted_copied_import_ids(&self, namespace: &str) -> Vec<String> {
+        let same_source = |start: &crate::records::ImportStart| {
+            start.source_format == reliquary_archive::HERMES_COPIED_SOURCE_FORMAT
+                && start.source_namespace == namespace
+        };
+        if let Some(active) = self.imports.open_epoch() {
+            return same_source(active)
+                .then(|| active.import_id.clone())
+                .into_iter()
+                .collect();
+        }
+        let mut candidates = self
+            .imports
+            .statuses()
+            .into_iter()
+            .filter_map(|status| {
+                let start = match status {
+                    ImportEpochStatus::Open(start)
+                        if self.imports.foreground_suspended(&start.import_id) =>
+                    {
+                        start
+                    }
+                    ImportEpochStatus::Completed { start, .. } => start,
+                    _ => return None,
+                };
+                same_source(&start).then_some(start)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|start| (start.pre.archive_version, start.import_id.clone()));
+        candidates
+            .into_iter()
+            .map(|start| start.import_id)
+            .collect()
+    }
+
     /// Resolve the one open copied import, or a named durable receipt, under
     /// its originally accepted source namespace.
     pub fn accepted_copied_import(
@@ -174,7 +220,39 @@ impl RelSession {
             },
             None => match self.imports.open_epoch() {
                 Some(start) => (start.clone(), false),
-                None => return Ok(None),
+                None => {
+                    // A copied background tail is discoverable only for this exact
+                    // canonical namespace and only when no current epoch owns REL.
+                    let mut eligible = Vec::new();
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
+                    for candidate in self.imports.statuses() {
+                        let ImportEpochStatus::Open(start) = candidate else {
+                            continue;
+                        };
+                        if !self.imports.foreground_suspended(&start.import_id)
+                            || start.source_format != reliquary_archive::HERMES_COPIED_SOURCE_FORMAT
+                            || start.source_namespace != source_namespace
+                        {
+                            continue;
+                        }
+                        let mut runnable = self.native_import_background_ready(&start.import_id);
+                        self.scoped_insomnia_status(Some(&start.import_id), now, |s| {
+                            runnable |= s.due;
+                        })?;
+                        if runnable {
+                            eligible.push(start);
+                        }
+                    }
+                    match eligible
+                        .into_iter()
+                        .min_by_key(|start| start.pre.archive_version)
+                    {
+                        Some(start) => (start, false),
+                        None => return Ok(None),
+                    }
+                }
             },
         };
         if start.source_format != reliquary_archive::HERMES_COPIED_SOURCE_FORMAT

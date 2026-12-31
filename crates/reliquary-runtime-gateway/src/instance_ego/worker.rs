@@ -83,6 +83,7 @@ pub(super) struct EgoWorker {
     status: BTreeMap<OwnerId, LiveWork>,
     reported_phy_hold: Mutex<Option<[u8; 32]>>,
     refresh_phy_below_cadence: bool,
+    foreground_import: Option<(OwnerId, String)>,
     admission: Weak<EgoWorker>,
 }
 
@@ -162,11 +163,73 @@ impl Gateway {
         &self,
         instance: Arc<Instance>,
         phy: OwnerId,
+        rels: Vec<OwnerId>,
+        profile_dir: &Path,
+        routes: EgoRoutes,
+        perception: Option<&PerceptionLifecycle>,
+        refresh_phy_below_cadence: bool,
+    ) -> Result<EgoWorkerHandle, GatewayError> {
+        self.start_ego_worker_scoped(
+            instance,
+            phy,
+            rels,
+            profile_dir,
+            routes,
+            perception,
+            refresh_phy_below_cadence,
+            None,
+            true,
+        )
+    }
+
+    /// An exact native foreground-ready REL authorizes its selected REL/PHY
+    /// Ego work only. The ordinary Ego admission path is unchanged.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_ego_worker_for_import_selection(
+        &self,
+        instance: Arc<Instance>,
+        phy: OwnerId,
+        rel: OwnerId,
+        import_id: Option<&str>,
+        include_rel: bool,
+        include_phy: bool,
+        profile_dir: &Path,
+        routes: EgoRoutes,
+        perception: Option<&PerceptionLifecycle>,
+    ) -> Result<EgoWorkerHandle, GatewayError> {
+        if !include_rel && !include_phy {
+            return Err(OwnerSessionError::ManagementStale.into());
+        }
+        if let Some(id) = import_id
+            && !instance.native_import_managed_ready(rel, id)?
+        {
+            return Err(OwnerSessionError::ManagementStale.into());
+        }
+        self.start_ego_worker_scoped(
+            instance,
+            phy,
+            if include_rel { vec![rel] } else { vec![] },
+            profile_dir,
+            routes,
+            perception,
+            true,
+            import_id.map(|id| (rel, id.to_owned())),
+            include_phy,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_ego_worker_scoped(
+        &self,
+        instance: Arc<Instance>,
+        phy: OwnerId,
         mut rels: Vec<OwnerId>,
         profile_dir: &Path,
         routes: EgoRoutes,
         perception: Option<&PerceptionLifecycle>,
         refresh_phy_below_cadence: bool,
+        foreground_import: Option<(OwnerId, String)>,
+        include_phy_ego: bool,
     ) -> Result<EgoWorkerHandle, GatewayError> {
         if !Arc::ptr_eq(&self.owners, &instance.owners) || !profile_dir.is_dir() {
             return Err(GatewayError::HostAdapter(
@@ -187,7 +250,11 @@ impl Gateway {
         let running = Arc::new(AtomicBool::new(true));
         let route = routes.identity;
         let driver = Arc::new_cyclic(|admission| {
-            let owners: Vec<_> = std::iter::once(phy).chain(rels.iter().copied()).collect();
+            let owners: Vec<_> = include_phy_ego
+                .then_some(phy)
+                .into_iter()
+                .chain(rels.iter().copied())
+                .collect();
             let status = owners
                 .iter()
                 .copied()
@@ -214,6 +281,7 @@ impl Gateway {
                 status,
                 reported_phy_hold: Mutex::new(None),
                 refresh_phy_below_cadence,
+                foreground_import,
                 admission: admission.clone(),
             }
         });
@@ -436,8 +504,20 @@ impl EgoWorker {
         }
     }
 
+    fn foreground_ready(&self) -> Result<(), GatewayError> {
+        if let Some((owner, import_id)) = &self.foreground_import
+            && !self
+                .instance
+                .native_import_managed_ready(*owner, import_id)?
+        {
+            return Err(OwnerSessionError::ManagementStale.into());
+        }
+        Ok(())
+    }
+
     fn poll_owner(&self, owner: OwnerId) -> Result<bool, EgoPollError> {
         self.still_authorized(owner)?;
+        self.foreground_ready()?;
         let mut pending = self
             .pending
             .lock()

@@ -230,6 +230,27 @@ impl Instance {
         Ok(receipt.map(|(id, phy, complete)| (id, phy.map(OwnerId::from_bytes), complete)))
     }
 
+    /// Discover exact canonical candidates without admitting a new writer or
+    /// overlooking managed-only background work after native settlement.
+    pub fn accepted_copied_import_ids(
+        &self,
+        owner: OwnerId,
+        namespace: &str,
+    ) -> Result<Vec<String>, GatewayError> {
+        let candidates =
+            self.with_reliquary(owner, |rel| rel.accepted_copied_import_ids(namespace))?;
+        let mut result = Vec::new();
+        for id in candidates {
+            if matches!(
+                self.accepted_copied_import(owner, Some(&id), namespace),
+                Ok(Some(_))
+            ) {
+                result.push(id);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn stage_native_import(
         &self,
         owner: OwnerId,
@@ -427,6 +448,106 @@ impl Instance {
         })??)
     }
 
+    pub fn native_import_foreground_receipt(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<Option<reliquary_owner_session::ImportForegroundNativeReceipt>, GatewayError> {
+        self.authorize_native_foreground_destination(owner, import_id)?;
+        self.with_writable_reliquary(owner, |session| {
+            session.native_import_foreground_receipt(import_id).cloned()
+        })
+    }
+    pub fn finish_native_import_foreground(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<(), GatewayError> {
+        self.authorize_native_foreground_destination(owner, import_id)?;
+        Ok(self.with_rel_writer(owner, |writer| {
+            writer.finish_native_import_foreground(import_id)
+        })??)
+    }
+
+    pub fn native_import_background_receipt(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<Option<reliquary_owner_session::ImportForegroundNativeReceipt>, GatewayError> {
+        self.authorize_native_foreground_destination(owner, import_id)?;
+        self.with_writable_reliquary(owner, |session| {
+            session.native_import_background_receipt(import_id).cloned()
+        })
+    }
+    pub fn finish_native_import_background(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+    ) -> Result<(), GatewayError> {
+        self.authorize_native_foreground_destination(owner, import_id)?;
+        Ok(self.with_rel_writer(owner, |writer| {
+            writer.yield_native_import_background(import_id, true)
+        })??)
+    }
+
+    fn authorize_native_foreground_destination(
+        &self,
+        owner: OwnerId,
+        id: &str,
+    ) -> Result<(), GatewayError> {
+        let destination = self
+            .with_writable_reliquary(owner, |session| {
+                session.native_import_processing_destination(id)
+            })?
+            .map(OwnerId::from_bytes);
+        self.require_source_processing_destination(owner, destination)
+    }
+    pub fn resume_native_import_managed_background(
+        &self,
+        owner: OwnerId,
+        id: &str,
+    ) -> Result<(), GatewayError> {
+        self.authorize_native_foreground_destination(owner, id)?;
+        if self.with_writable_reliquary(owner, |session| {
+            session
+                .open_native_import_id()
+                .is_some_and(|open| open != id)
+        })? {
+            return Err(GatewayError::ProcessingLeaseBusy);
+        }
+        Ok(self.with_rel_writer(owner, |writer| {
+            writer.resume_native_import_managed_background(id)
+        })??)
+    }
+    pub fn suspend_native_import_managed_background(
+        &self,
+        owner: OwnerId,
+        id: &str,
+    ) -> Result<(), GatewayError> {
+        self.authorize_native_foreground_destination(owner, id)?;
+        Ok(self.with_rel_writer(owner, |writer| {
+            writer.yield_native_import_background(id, false)
+        })??)
+    }
+    pub fn native_import_managed_ready(
+        &self,
+        owner: OwnerId,
+        id: &str,
+    ) -> Result<bool, GatewayError> {
+        self.authorize_native_foreground_destination(owner, id)?;
+        self.with_writable_reliquary(owner, |session| session.native_import_managed_ready(id))
+    }
+    pub fn native_import_background_ready(
+        &self,
+        owner: OwnerId,
+        id: &str,
+    ) -> Result<bool, GatewayError> {
+        self.authorize_native_foreground_destination(owner, id)?;
+        self.with_writable_reliquary(owner, |session| {
+            session.native_import_background_ready(id)
+                && session.open_native_import_id() == Some(id)
+        })
+    }
     pub fn native_import_statuses(
         &self,
         owner: OwnerId,

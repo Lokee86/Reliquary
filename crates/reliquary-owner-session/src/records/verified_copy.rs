@@ -105,7 +105,7 @@ impl VerifiedOwnerCopyPlan {
         if epochs.open_epoch().is_some() {
             return Err("owner has an open import epoch".into());
         }
-        if epochs.has_parked() {
+        if epochs.has_parked() || epochs.has_background_imports() {
             return Err("owner has an archive-closed import epoch".into());
         }
         let (source_digest, source_len) = digest_file(source_path).map_err(|e| e.to_string())?;

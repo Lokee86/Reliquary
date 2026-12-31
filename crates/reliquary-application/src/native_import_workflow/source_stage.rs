@@ -15,6 +15,7 @@ pub enum NativeImportState {
     Staging,
     Staged,
     ArchiveClosed,
+    Background,
     Settled,
     Completed,
 }
@@ -77,6 +78,8 @@ pub fn native_import_status(session: &RelSession, id: &str) -> Option<NativeImpo
         decode_key(&start.import_key).and_then(|key| session.native_import_receipt_digest(&key));
     let state = if completed_at_ns.is_some() {
         NativeImportState::Completed
+    } else if session.native_import_background_suspended(id) {
+        NativeImportState::Background
     } else if session.native_import_archive_closed(id) {
         NativeImportState::ArchiveClosed
     } else if session.native_import_settlement(id).is_some() {

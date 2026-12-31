@@ -829,7 +829,7 @@ fn publish(
             serde_json::to_vec(&operations).map_err(|_| OwnerSessionError::ManagementEvidence)?,
         );
         let cut = rel.perception_source_cut();
-        writer.publish_observation_batch(ObservationBatch {
+        let batch = ObservationBatch {
             owner_id: cut.owner_id,
             history_generation: cut.history_generation,
             input_fingerprint: hash.finalize().into(),
@@ -840,7 +840,12 @@ fn publish(
             },
             operations,
             progress,
-        })?;
+        };
+        if let Some(import_id) = owner.foreground_import.as_deref() {
+            writer.publish_foreground_observation_batch(import_id, batch)?;
+        } else {
+            writer.publish_observation_batch(batch)?;
+        }
         Ok(())
     })?;
     owner.status.committed(LiveStage::Publication, None);
