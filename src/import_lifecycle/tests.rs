@@ -242,6 +242,15 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
             .disposition,
         ImportLifecycleDisposition::Paused
     );
+    let pause = instance
+        .processing_status(owner, Some(&request.import_id))
+        .unwrap()
+        .provider_pause;
+    assert!(
+        pause.is_some(),
+        "the selected provider cooldown survives reopening"
+    );
+    let calls_before_resume = calls.lock().unwrap()["second"];
     release.store(true, Ordering::Release);
     request.resume_paused = true;
     let status = lifecycle
@@ -264,7 +273,7 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
         (2, 1, 0)
     );
     assert_eq!(calls.lock().unwrap()["first"], 1);
-    assert!(calls.lock().unwrap()["second"] >= 2);
+    assert_eq!(calls.lock().unwrap()["second"], calls_before_resume + 1);
     assert_eq!(
         lifecycle.status(&instance, &request).unwrap().unwrap(),
         status

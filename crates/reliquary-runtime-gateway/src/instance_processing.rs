@@ -1268,6 +1268,22 @@ impl Instance {
         let import_id = options.import_id.as_deref();
         let endpoint = SharedEndpoint(endpoint);
         let ownership = ownership.map(SharedEndpoint);
+        // A fresh process must honor the original route-wide provider deadline,
+        // even when another Episode was already due before the throttle.
+        if import_id.is_some() {
+            let progress = self.insomnia_progress(owner, import_id)?;
+            if let Some(pause) = progress.provider_pause
+                && let Some(detail) = DiagnosticDetail::restored_insomnia_pause(pause)
+            {
+                return Ok((
+                    progress,
+                    Some(InsomniaProviderStop {
+                        detail,
+                        deadline_ns: Some(pause.deadline_ns),
+                    }),
+                ));
+            }
+        }
         if let Some(target) = target {
             if !stop.load(Ordering::Acquire) {
                 let worker = format!("operator-resume-{}", uuid::Uuid::new_v4());

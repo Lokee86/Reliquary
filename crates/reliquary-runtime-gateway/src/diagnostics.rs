@@ -498,6 +498,27 @@ impl DiagnosticDetail {
         diagnostic.blocks_provider().then_some(diagnostic)
     }
 
+    pub(crate) fn restored_insomnia_pause(
+        pause: reliquary_application::processing_plan::InsomniaProviderPause,
+    ) -> Option<Self> {
+        let code = match pause.diagnostic_code {
+            "inference_transport" => DiagnosticCode::InferenceTransport,
+            "inference_connect" => DiagnosticCode::InferenceConnect,
+            "inference_send_timeout" => DiagnosticCode::InferenceSendTimeout,
+            "inference_send" => DiagnosticCode::InferenceSend,
+            "inference_read" => DiagnosticCode::InferenceRead,
+            "inference_backpressure" => DiagnosticCode::InferenceBackpressure,
+            "provider_rejected" => DiagnosticCode::ProviderRejected,
+            _ => return None,
+        };
+        let detail = Self {
+            provider_status: pause.provider_status,
+            ..Self::new(code)
+        }
+        .delay(Duration::from_millis(pause.retry_ms));
+        detail.pauses_provider().then_some(detail)
+    }
+
     pub(crate) fn durable_insomnia_reason(self) -> String {
         format!(
             "insomnia_diagnostic:{}:{}",
