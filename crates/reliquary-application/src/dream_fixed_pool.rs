@@ -123,6 +123,90 @@ fn eligible(
         })
 }
 
+/// An exact first-pass Memory count and the current fixed capture's persisted
+/// pair work. Pair resolution is not proof of Memory publication.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct NativeDreamCounts {
+    pub source_total: usize,
+    pub eligible_total: usize,
+    pub settled: usize,
+    pub remaining: usize,
+    pub excluded: usize,
+    pub capture_pairs: Option<NativeDreamPairCounts>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
+pub struct NativeDreamPairCounts {
+    pub total: usize,
+    pub resolved: usize,
+    pub pending: usize,
+}
+
+/// Scope this projection to the import's accepted outputs and current
+/// import-bound capture. Reuse the exact evaluator admission predicate so
+/// retired/ineligible sources are not confused with unfinished work.
+pub fn native_dream_counts(
+    read: &ManagementRead<'_>,
+    sources: &[MemoryId],
+    excluded: &BTreeSet<MemoryId>,
+    origin: [u8; 16],
+    import: &str,
+    routed: bool,
+) -> NativeDreamCounts {
+    let sources: BTreeSet<_> = sources.iter().copied().collect();
+    let settled = sources
+        .iter()
+        .filter(|&&id| {
+            read.first_dream_pass(id)
+                .is_some_and(|(_, settled)| settled)
+        })
+        .count();
+    let remaining = sources
+        .iter()
+        .filter(|&&id| match read.first_dream_pass(id) {
+            Some((_, true)) => false,
+            Some((_, false)) => true,
+            None => eligible(read, id, &sources, excluded),
+        })
+        .count();
+    let capture_pairs = read
+        .fixed_dream_capture()
+        .filter(|capture| match &capture.scope {
+            FixedDreamScope::Import(id) => !routed && id == import,
+            FixedDreamScope::Live {
+                origin: captured_origin,
+                import: Some(id),
+                ..
+            } => routed && *captured_origin == origin && id == import,
+            _ => false,
+        })
+        .map(|capture| {
+            let resolved = capture
+                .pairs
+                .iter()
+                .filter(|pair| {
+                    matches!(
+                        pair.result,
+                        FixedDreamResult::Complete { .. } | FixedDreamResult::Ineligible
+                    )
+                })
+                .count();
+            NativeDreamPairCounts {
+                total: capture.pairs.len(),
+                resolved,
+                pending: capture.pairs.len() - resolved,
+            }
+        });
+    NativeDreamCounts {
+        source_total: sources.len(),
+        eligible_total: settled + remaining,
+        settled,
+        remaining,
+        excluded: sources.len() - settled - remaining,
+        capture_pairs,
+    }
+}
+
 fn prepare_pair(
     owner: &EntityOwnerSession<'_>,
     read: &ManagementRead<'_>,

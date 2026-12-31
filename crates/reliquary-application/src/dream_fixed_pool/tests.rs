@@ -258,13 +258,51 @@ fn live_rel_and_phy_resume_the_verification_and_graph_receipts() {
         let old = rows[0].memory_id;
         let source = rows[1].memory_id;
         let run = FixedDreamRun {
-            scope: FixedDreamRun::live_scope(owner_id, None, script.model(), [0; 32]),
+            scope: FixedDreamRun::live_scope(
+                owner_id,
+                phy.then_some("synthetic-import"),
+                script.model(),
+                [0; 32],
+            ),
             profile,
             model: script.model(),
             route_policy: [0; 32],
         };
         evaluate_step(&mut owner.writer(), &run, &[source], &script);
         assert_eq!(script.calls(), [1, 0]);
+        if phy {
+            let writer = owner.writer();
+            let read = read(&writer).unwrap();
+            let counts = native_dream_counts(
+                &read,
+                &[source],
+                &BTreeSet::new(),
+                owner_id,
+                "synthetic-import",
+                true,
+            );
+            assert_eq!((counts.settled, counts.remaining), (0, 1));
+            assert_eq!(
+                counts.capture_pairs,
+                Some(NativeDreamPairCounts {
+                    total: 1,
+                    resolved: 0,
+                    pending: 1
+                })
+            );
+            assert!(
+                native_dream_counts(
+                    &read,
+                    &[source],
+                    &BTreeSet::new(),
+                    owner_id,
+                    "another-import",
+                    true
+                )
+                .capture_pairs
+                .is_none()
+            );
+        }
         drop(owner);
         let mut owner = open();
         let changed_classifier = DreamBindings {
@@ -307,6 +345,27 @@ fn live_rel_and_phy_resume_the_verification_and_graph_receipts() {
         .unwrap()
         .unwrap();
         assert_eq!(script.calls(), [1, 1]);
+        if phy {
+            let writer = owner.writer();
+            let read = read(&writer).unwrap();
+            let counts = native_dream_counts(
+                &read,
+                &[source],
+                &BTreeSet::new(),
+                owner_id,
+                "synthetic-import",
+                true,
+            );
+            assert_eq!((counts.settled, counts.remaining), (0, 1));
+            assert_eq!(
+                counts.capture_pairs,
+                Some(NativeDreamPairCounts {
+                    total: 1,
+                    resolved: 1,
+                    pending: 0
+                })
+            );
+        }
         assert!(matches!(
             prepare_fixed_dream(&mut owner.writer(), &run, &[source], &BTreeSet::new()),
             Err(DreamWorkflowError::IncompleteFrontier)
@@ -332,6 +391,18 @@ fn live_rel_and_phy_resume_the_verification_and_graph_receipts() {
         let read = read(&writer).unwrap();
         assert!(read.fixed_dream_capture().is_none());
         assert!(read.first_dream_pass(source).unwrap().1);
+        if phy {
+            let counts = native_dream_counts(
+                &read,
+                &[source],
+                &BTreeSet::new(),
+                owner_id,
+                "synthetic-import",
+                true,
+            );
+            assert_eq!((counts.settled, counts.remaining), (1, 0));
+            assert!(counts.capture_pairs.is_none());
+        }
         assert_eq!(
             read.memory_record(old, None).unwrap().superseded_by,
             Some(source)

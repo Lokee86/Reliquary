@@ -114,6 +114,8 @@ pub struct LiveStatusItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<DiagnosticDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub native_dream: Option<crate::NativeDreamCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub retry_in_ms: Option<u64>,
 }
 
@@ -165,6 +167,10 @@ impl Entry {
     }
 
     fn transition(&mut self, state: LiveState, stage: Option<LiveStage>) {
+        if self.item.stage != stage {
+            self.item.counts = None;
+            self.item.native_dream = None;
+        }
         if self.item.stage != stage || state == LiveState::Waiting {
             self.provider_failure = None;
         }
@@ -225,6 +231,7 @@ impl LiveOwner {
                     stage_elapsed_ms: None,
                     last_progress_at_ms: None,
                     counts: None,
+                    native_dream: None,
                     diagnostic: None,
                     retry_in_ms: None,
                 },
@@ -569,6 +576,32 @@ impl LiveWork {
                 rows.recent.insert(outcome.item.workflow, outcome);
             }
         }
+    }
+
+    /// Project the durable native Dream ledger from the owning session. Do
+    /// not update last-commit time solely because a capture was initialized.
+    pub(crate) fn native_dream_progress(&self, counts: crate::NativeDreamCounts) {
+        self.update(|entry| {
+            if entry.item.stage != Some(LiveStage::Dream) {
+                return;
+            }
+            let advanced = entry.item.native_dream.as_ref().is_some_and(|before| {
+                counts.settled > before.settled
+                    || match (&before.capture_pairs, &counts.capture_pairs) {
+                        (Some(a), Some(b)) => a.total == b.total && b.resolved > a.resolved,
+                        _ => false,
+                    }
+            });
+            if advanced {
+                entry.item.last_progress_at_ms = Some(wall_time());
+            }
+            entry.item.counts = Some(LiveCounts {
+                completed: counts.settled,
+                pending: Some(counts.remaining),
+                partial: false,
+            });
+            entry.item.native_dream = Some(counts);
+        });
     }
 
     /// Call only after the workflow receives a committed result.
@@ -923,6 +956,44 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_dream_counts_survive_waits_and_do_not_leak_into_later_stages() {
+        let scope = Arc::new(LiveOwner::default());
+        let owner = OwnerId::from_bytes([1; 16]);
+        let work = scope.track(LiveWorkflow::Processing, Arc::new(|| true));
+        work.running(LiveStage::Dream);
+        let mut progress = crate::NativeDreamCounts {
+            source_total: 200,
+            eligible_total: 199,
+            settled: 128,
+            remaining: 71,
+            excluded: 1,
+            capture_pairs: Some(crate::NativeDreamPairCounts {
+                total: 100,
+                resolved: 10,
+                pending: 90,
+            }),
+        };
+        work.native_dream_progress(progress.clone());
+        work.waiting(LiveStage::Dream, LiveRoute::General);
+        let first = scope.observe(owner, true, None);
+        assert_eq!(first.items[0].native_dream.as_ref(), Some(&progress));
+        progress.capture_pairs = Some(crate::NativeDreamPairCounts {
+            total: 100,
+            resolved: 26,
+            pending: 74,
+        });
+        work.native_dream_progress(progress.clone());
+        let next = scope.observe(owner, true, None);
+        assert_eq!(next.items[0].counts.unwrap().completed, 128);
+        assert_eq!(next.items[0].native_dream.as_ref(), Some(&progress));
+        assert!(next.items[0].last_progress_at_ms.is_some());
+        work.running(LiveStage::EntityResolution);
+        let next = scope.observe(owner, true, None);
+        assert!(next.items[0].counts.is_none());
+        assert!(next.items[0].native_dream.is_none());
+    }
 
     #[test]
     fn processing_provider_diagnostic_retains_safe_retry_metadata() {

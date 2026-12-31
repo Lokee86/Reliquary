@@ -89,6 +89,7 @@ pub struct ProcessingJob {
     live: Arc<ProcessingLive>,
     instance: Arc<Instance>,
     owner: OwnerId,
+    destination: Option<OwnerId>,
 }
 
 impl ProcessingJob {
@@ -105,6 +106,16 @@ impl ProcessingJob {
 
     pub fn live_status(&self) -> Result<LiveStatusSnapshot, GatewayError> {
         self.live.rel.snapshot(&self.instance, self.owner, true)
+    }
+
+    pub fn live_destination_status(&self) -> Result<Option<LiveStatusSnapshot>, GatewayError> {
+        self.destination
+            .map(|destination| {
+                self.instance
+                    .authorize_routed_owners(self.owner, destination)?;
+                self.live.phy.snapshot(&self.instance, destination, false)
+            })
+            .transpose()
     }
 
     pub fn request_stop(&self) {
@@ -510,6 +521,7 @@ impl Gateway {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let thread_report = Arc::clone(&report);
+        let destination = options.destination;
         let worker = thread::Builder::new()
             .name("reliquary-processing".into())
             .spawn(move || {
@@ -710,6 +722,7 @@ impl Gateway {
                 live,
                 instance: job_instance,
                 owner,
+                destination,
             }),
             Err(error) => Err(GatewayError::HostAdapter(error.to_string())),
         }
