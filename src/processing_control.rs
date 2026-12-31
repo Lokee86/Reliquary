@@ -251,6 +251,32 @@ impl SourceProcessingControls {
         self.command_with_recovery(instance, owner, request, job, false, false, check_source)
     }
 
+    /// Governed lifecycle jobs can own several native phase handles in sequence.
+    /// The same durable control admission remains authoritative for cancellation.
+    pub(crate) fn command_exact_lifecycle(
+        &self,
+        instance: &Instance,
+        owner: OwnerId,
+        request: SourceProcessingRequest,
+        busy: bool,
+        request_stop: impl FnOnce(),
+        mut check_source: impl FnMut(&ImportRetryTarget) -> Result<(), ProductError>,
+    ) -> Result<SourceProcessingReceipt, ProductError> {
+        let phase = match &request.action {
+            SourceProcessingAction::Pause => "pause",
+            SourceProcessingAction::Resume => "resume",
+            SourceProcessingAction::Retry { .. } => "retry",
+        };
+        crate::error::observe(OPERATION, phase, || {
+            let (receipt, paused) =
+                self.apply(instance, owner, request, busy, false, &mut check_source)?;
+            if paused {
+                request_stop();
+            }
+            Ok(receipt)
+        })
+    }
+
     fn command_with_recovery(
         &self,
         instance: &Instance,
@@ -649,7 +675,7 @@ fn require_authority(
     Ok(())
 }
 
-fn private_directory(directory: &Path) -> Result<(), ProductError> {
+pub(crate) fn private_directory(directory: &Path) -> Result<(), ProductError> {
     match fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.is_dir() => Ok(()),
         Ok(_) => Err(invalid_journal()),

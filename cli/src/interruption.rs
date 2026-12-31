@@ -19,6 +19,10 @@ impl InterruptGuard {
         Ok(Self)
     }
 
+    pub fn flag(&self) -> &'static AtomicBool {
+        &INTERRUPTED
+    }
+
     pub fn interrupted(&self) -> bool {
         INTERRUPTED.load(Ordering::Acquire)
     }

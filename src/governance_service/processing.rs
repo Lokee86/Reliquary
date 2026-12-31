@@ -1,7 +1,10 @@
 //! Launch only an accepted, exact copied import under service-held owner leases.
 
 use super::*;
-use crate::{OwnerProcessingJob, ProcessOptions};
+use crate::{
+    ImportLifecycle, ImportLifecycleDisposition, ImportLifecyclePlan, ImportLifecycleRequest,
+    ImportLifecycleStatus, OwnerProcessingJob, ProcessOptions, ProcessingState,
+};
 use reliquary_runtime_gateway::{GatewayError, ProcessingPublicationFence};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,7 +18,73 @@ pub(super) struct ProcessingJobs(Mutex<BTreeMap<OwnerId, RunningImport>>);
 
 struct RunningImport {
     import_id: String,
-    job: OwnerProcessingJob,
+    job: RunningJob,
+}
+
+enum RunningJob {
+    Native(OwnerProcessingJob),
+    Lifecycle(LifecycleJob),
+}
+struct JobCompletion {
+    state: ProcessingState,
+}
+struct LifecycleJob {
+    stop: Arc<std::sync::atomic::AtomicBool>,
+    worker: Option<std::thread::JoinHandle<Result<ImportLifecycleStatus, ProductError>>>,
+    status: Arc<Mutex<Option<ImportLifecycleStatus>>>,
+}
+impl RunningJob {
+    fn is_finished(&self) -> bool {
+        match self {
+            Self::Native(job) => job.is_finished(),
+            Self::Lifecycle(job) => job
+                .worker
+                .as_ref()
+                .is_none_or(|worker| worker.is_finished()),
+        }
+    }
+    fn request_stop(&self) {
+        match self {
+            Self::Native(job) => job.request_stop(),
+            Self::Lifecycle(job) => job.stop.store(true, std::sync::atomic::Ordering::Release),
+        }
+    }
+    fn lifecycle_status(&self) -> Option<ImportLifecycleStatus> {
+        match self {
+            Self::Native(_) => None,
+            Self::Lifecycle(job) => job.status.lock().ok()?.clone(),
+        }
+    }
+    fn join(self) -> Result<JobCompletion, ProductError> {
+        Ok(JobCompletion {
+            state: match self {
+                Self::Native(job) => job.join()?.state,
+                Self::Lifecycle(mut job) => match job
+                    .worker
+                    .take()
+                    .ok_or_else(unavailable)?
+                    .join()
+                    .map_err(|_| unavailable())??
+                    .disposition
+                {
+                    ImportLifecycleDisposition::Complete => ProcessingState::Ready,
+                    ImportLifecycleDisposition::Paused => ProcessingState::Stopped,
+                    ImportLifecycleDisposition::Held => ProcessingState::Held,
+                    ImportLifecycleDisposition::Failed => ProcessingState::Failed,
+                    ImportLifecycleDisposition::Deferred => ProcessingState::Deferred,
+                    ImportLifecycleDisposition::Running => ProcessingState::Incomplete,
+                },
+            },
+        })
+    }
+}
+impl Drop for LifecycleJob {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl GovernedService {
@@ -34,9 +103,8 @@ impl GovernedService {
         let requests = [target.request(action)];
         let jobs = self.processing.0.lock().map_err(|_| unavailable())?;
         self.publish(session, &requests, || {
-            let job = jobs
-                .get(&target.owner)
-                .filter(|active| !active.job.is_finished());
+            let recorded = jobs.get(&target.owner);
+            let job = recorded.filter(|active| !active.job.is_finished());
             if stop && let Some(active) = job {
                 active.job.request_stop();
             }
@@ -44,6 +112,7 @@ impl GovernedService {
                 "import_id": job.map(|active| active.import_id.as_str()),
                 "running": job.is_some(),
                 "stop_requested": stop && job.is_some(),
+                "lifecycle":recorded.and_then(|record|record.job.lifecycle_status()),
             }))
         })
     }
@@ -124,7 +193,7 @@ impl GovernedService {
                     owner,
                     RunningImport {
                         import_id: name,
-                        job,
+                        job: RunningJob::Native(job),
                     },
                 );
             }
@@ -193,6 +262,7 @@ impl GovernedService {
         permission: Permission,
     ) -> Result<(Value, Vec<AccessRequest>), ProductError> {
         self.check_session(session)?;
+        let explicit_resume = permission != Permission::CaptureTurn;
         let mut requests = vec![target.request(permission)];
         self.catalog
             .authorize(&session.actor, &requests)
@@ -218,7 +288,14 @@ impl GovernedService {
             .authorize(&session.actor, &requests)
             .map_err(policy_error)?;
         let fence = self.scoped_publication_fence(session, &requests);
-        let result = self.launch_import(target.owner, principal, accepted, fence, false)?;
+        let result = self.launch_import(
+            target.owner,
+            principal,
+            accepted,
+            fence,
+            false,
+            explicit_resume,
+        )?;
         Ok((result, requests))
     }
 
@@ -305,7 +382,7 @@ impl GovernedService {
                     )
                     .map_err(|_| GatewayError::CredentialRevoked)
             });
-            let _ = self.launch_import(owner, &principal, accepted, fence, true);
+            let _ = self.launch_import(owner, &principal, accepted, fence, true, false);
         }
     }
 
@@ -316,6 +393,7 @@ impl GovernedService {
         accepted: AcceptedImport,
         fence: ProcessingPublicationFence,
         recover_retry: bool,
+        explicit_resume: bool,
     ) -> Result<Value, ProductError> {
         if accepted.complete {
             return Ok(serde_json::json!({"import_id": accepted.id, "state": "ready"}));
@@ -344,16 +422,43 @@ impl GovernedService {
         }
         let mut instance = self.instance_with_principal(principal, grants)?;
         Arc::make_mut(&mut instance.inner).bind_processing_publication(fence);
-        let job = instance.start_import_processing_unattended(
+        let lifecycle = ImportLifecycle::new(&self.directory)?;
+        let request = ImportLifecycleRequest {
             owner,
-            runtime,
-            ProcessOptions {
-                import_id: Some(accepted.id.clone()),
-                destination: accepted.destination,
-                ..ProcessOptions::default()
-            },
-            false,
-        )?;
+            import_id: accepted.id.clone(),
+            destination: accepted.destination,
+            plan: ImportLifecyclePlan::default(),
+            resume_paused: explicit_resume,
+        };
+        // Admission was already checked under the original source publication
+        // fence. Startup uses the same exact accepted import and source controls.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let status = Arc::new(Mutex::new(None));
+        let thread_stop = stop.clone();
+        let thread_status = status.clone();
+        let runtime = runtime.clone();
+        let worker = std::thread::Builder::new()
+            .name("governed-import-lifecycle".into())
+            .spawn(move || {
+                let gateway = instance.gateway.clone();
+                lifecycle.run(
+                    &gateway,
+                    &instance,
+                    &runtime,
+                    &request,
+                    &thread_stop,
+                    |status, _, _| {
+                        if let Ok(mut observed) = thread_status.lock() {
+                            *observed = Some(status.clone());
+                        }
+                    },
+                )
+            })?;
+        let job = RunningJob::Lifecycle(LifecycleJob {
+            stop,
+            worker: Some(worker),
+            status,
+        });
         let result = serde_json::json!({"import_id": accepted.id, "state": "running"});
         jobs.insert(
             owner,

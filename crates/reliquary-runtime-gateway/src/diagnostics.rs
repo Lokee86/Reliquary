@@ -466,7 +466,7 @@ impl DiagnosticDetail {
         detail
     }
 
-    pub(crate) fn stage(&self) -> Option<crate::LiveStage> {
+    pub fn stage(&self) -> Option<crate::LiveStage> {
         self.stage
     }
     pub(crate) fn stage_counts(&self) -> Option<crate::LiveCounts> {
@@ -506,11 +506,11 @@ impl DiagnosticDetail {
         )
     }
 
-    pub(crate) fn retry_delay(self) -> Option<Duration> {
+    pub fn retry_delay(self) -> Option<Duration> {
         self.retry_after_ms.map(Duration::from_millis)
     }
 
-    pub(crate) fn is_processing_retry(self) -> bool {
+    pub fn is_processing_retry(self) -> bool {
         match self.code {
             DiagnosticCode::InferenceTransport
             | DiagnosticCode::InferenceConnect
@@ -546,7 +546,7 @@ impl DiagnosticDetail {
             )
     }
 
-    pub(crate) fn blocks_provider(self) -> bool {
+    pub fn blocks_provider(self) -> bool {
         self.code == DiagnosticCode::RouteUnconfigured
             || matches!(self.provider_status, Some(401 | 403 | 404 | 405))
     }

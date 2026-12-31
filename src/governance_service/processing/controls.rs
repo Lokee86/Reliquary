@@ -73,10 +73,18 @@ impl GovernedService {
                 None
             };
             self.publish(session, &requests, || {
-                let receipt =
-                    controls.command_exact(&instance, target.owner, request, job, |retry| {
-                        verify_retry_source(&instance, target.owner, &namespace, retry)
-                    })?;
+                let receipt = controls.command_exact_lifecycle(
+                    &instance,
+                    target.owner,
+                    request,
+                    job.is_some_and(|job| !job.is_finished()),
+                    || {
+                        if let Some(job) = job {
+                            job.request_stop();
+                        }
+                    },
+                    |retry| verify_retry_source(&instance, target.owner, &namespace, retry),
+                )?;
                 let next = match receipt.outcome {
                     SourceProcessingOutcome::Resumed => resume,
                     SourceProcessingOutcome::Requeued => {

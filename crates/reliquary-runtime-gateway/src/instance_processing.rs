@@ -1107,6 +1107,19 @@ impl Instance {
         })??)
     }
 
+    /// Authorize the exact accepted import and destination before a host-local
+    /// lifecycle journal may resume it. Neither a path nor a journal grants access.
+    pub fn native_import_lifecycle_binding(
+        &self,
+        owner: OwnerId,
+        import_id: &str,
+        destination: Option<OwnerId>,
+    ) -> Result<[u8; 32], GatewayError> {
+        self.require_source_processing_destination(owner, destination)?;
+        self.check_import_processing_binding(owner, import_id, destination)?;
+        Ok(self.with_writable_reliquary(owner, |rel| rel.management_read().history_generation)?)
+    }
+
     pub fn source_processing_binding(
         &self,
         owner: OwnerId,

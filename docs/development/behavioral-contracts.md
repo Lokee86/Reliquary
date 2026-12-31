@@ -189,3 +189,5 @@ REL Ego topic embeddings use the selected REL owner vector privacy policy and a 
 Entity error reduction prioritizes actual hard HTTP provider refusal over a local configured request-budget failure, while owner authorization and conflict failures retain the highest priority.
 
 The effective verifier rejection identity also binds the active outbound credential/PII redaction categories for its actual recipient. Policy corrections can unblock a held verifier without replaying accepted stages or changing owner-wide receipt identity.
+
+- Import lifecycle control: root import_lifecycle tests reopen the exact accepted native receipt after a transient pause and unfinished sibling hold, without resending the completed source; the CLI managed fixture completes native, Perception and Ego and reopens the final lifecycle without provider work. A local sidecar cannot confer grants or stand in for actual owner receipts.

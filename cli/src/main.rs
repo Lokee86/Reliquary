@@ -294,6 +294,7 @@ mod context_source;
 mod conversation;
 mod governance_command;
 mod import_command;
+mod import_lifecycle_command;
 mod inspection;
 mod interaction_input;
 mod interruption;

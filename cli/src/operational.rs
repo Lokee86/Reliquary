@@ -80,6 +80,7 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
                 json!({"operation":"work_status","import_id":option(args,"--import"),"insomnia":status,"imports":imports}),
             )
         }
+        Some("lifecycle") => crate::import_lifecycle_command::run(args),
         Some("close") => {
             validate_options(args, 2, &[("--import", false), ("--stage", false)])?;
             let id = required_option(args, "--import")?;
@@ -122,7 +123,9 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
                 "this local invocation has no control channel for another process; stop the owning process",
             ))
         }
-        _ => Err(invalid("work requires status, close, resume, or stop")),
+        _ => Err(invalid(
+            "work requires status, close, resume, lifecycle, or stop",
+        )),
     }
 }
 

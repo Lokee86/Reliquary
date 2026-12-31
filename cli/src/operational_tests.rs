@@ -1601,6 +1601,60 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     assert_eq!(drained["stages"]["phy_ego"], "complete");
     assert_eq!(drained["retried_ego_verifications"], 0);
 
+    // A one-click import uses the durable lifecycle plan for both native
+    // and explicitly selected managed stages. Reopen through the CLI without
+    // the source file and verify the accepted stages do not repeat provider work.
+    let lifecycle_rel = "lifecycle-managed.rel";
+    let lifecycle_phy = "lifecycle-managed.phy";
+    cli.json(&["rel", "create", lifecycle_rel]);
+    cli.json(&["phy", "create", lifecycle_phy]);
+    let lifecycle = cli.json(&[
+        "rel",
+        "import",
+        lifecycle_rel,
+        "--source",
+        input,
+        "--format",
+        "chatgpt",
+        "--process",
+        "--managed",
+        "--phy",
+        lifecycle_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ]);
+    assert_eq!(lifecycle["processing"]["status"]["disposition"], "complete");
+    let lifecycle_id = lifecycle["import_id"].as_str().unwrap();
+    let audit = cli.json(&[
+        "rel",
+        "managed",
+        "status",
+        lifecycle_rel,
+        "--phy",
+        lifecycle_phy,
+    ]);
+    assert_eq!(audit["durable"]["rel_ego_current"], true);
+    assert_eq!(audit["durable"]["phy_ego_current"], true);
+    let before_resume = provider.requests.load(Ordering::Relaxed);
+    let reopened = cli.json(&[
+        "rel",
+        "work",
+        "lifecycle",
+        lifecycle_rel,
+        "--import",
+        lifecycle_id,
+        "--managed",
+        "--phy",
+        lifecycle_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ]);
+    assert_eq!(reopened["status"]["disposition"], "complete");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), before_resume);
     let separate_rel = "separate-managed.rel";
     let separate_phy = "separate-managed.phy";
     cli.json(&["rel", "create", separate_rel]);
