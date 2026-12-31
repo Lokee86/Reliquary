@@ -191,3 +191,5 @@ Entity error reduction prioritizes actual hard HTTP provider refusal over a loca
 The effective verifier rejection identity also binds the active outbound credential/PII redaction categories for its actual recipient. Policy corrections can unblock a held verifier without replaying accepted stages or changing owner-wide receipt identity.
 
 - Import lifecycle control: root import_lifecycle tests reopen the exact accepted native receipt after a transient pause and unfinished sibling hold, without resending the completed source; a second regression persists an embedding-stage retry deadline and attempt count across a cold reopen, then completes the exact import without re-extraction; the CLI managed fixture completes native, Perception and Ego and reopens the final lifecycle without provider work. A local sidecar cannot confer grants or stand in for actual owner receipts.
+
+Explicit REL Ego import-drain admits a valid, advanced durable Memory/audit cut below routine recurrence cadence. Compatible shared audit activity still fences publication; only a settled audit permits an independent continuation. Current or regressed cuts are never reprocessed.

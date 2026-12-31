@@ -158,7 +158,9 @@ impl EgoWorker {
                     }
                     if run.kind == EgoRunKind::RelIndependentRecurring {
                         return self.with_shared_perception_status(owner, |available| {
-                            if available {
+                            if available
+                                && !(self.refresh_phy_below_cadence && rel_audit_settled(rel))
+                            {
                                 Err(OwnerSessionError::ManagementStale)
                             } else {
                                 phy.publish_ego_rel_summary(publication)

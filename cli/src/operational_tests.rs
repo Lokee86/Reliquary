@@ -1604,6 +1604,7 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         "30",
     ]);
     assert_eq!(below_cadence["status"], "quiescent");
+    assert_eq!(below_cadence["durable"]["rel_ego_current"], false);
     assert_eq!(below_cadence["durable"]["phy_ego_current"], false);
     assert_eq!(below_cadence["durable"]["phy_ego_shared_idle"], true);
     assert_eq!(
@@ -1629,7 +1630,9 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         "--json",
     ]);
     assert_eq!(drained["status"], "quiescent");
+    assert_eq!(drained["durable"]["rel_ego_current"], true);
     assert_eq!(drained["durable"]["phy_ego_current"], true);
+    assert_eq!(drained["stages"]["rel_ego"], "complete");
     assert_eq!(drained["stages"]["phy_ego"], "complete");
     assert_eq!(drained["retried_ego_verifications"], 0);
 
@@ -1715,6 +1718,45 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     ]);
     assert_eq!(reopened["status"]["disposition"], "complete");
     assert_eq!(provider.requests.load(Ordering::Relaxed), before_resume);
+    let next_input = "lifecycle-second-import.json";
+    let next = fs::read_to_string(input)
+        .unwrap()
+        .replace("managed-chat", "managed-chat-second");
+    fs::write(next_input, next).unwrap();
+    let second = cli.json(&[
+        "rel",
+        "import",
+        lifecycle_rel,
+        "--source",
+        next_input,
+        "--format",
+        "chatgpt",
+        "--process",
+        "--managed",
+        "--phy",
+        lifecycle_phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+    ]);
+    assert_eq!(second["processing"]["status"]["disposition"], "complete");
+    let second_audit = cli.json(&[
+        "rel",
+        "managed",
+        "status",
+        lifecycle_rel,
+        "--phy",
+        lifecycle_phy,
+    ]);
+    assert_eq!(second_audit["durable"]["rel_ego_current"], true);
+    assert_eq!(second_audit["durable"]["phy_ego_current"], true);
+    assert!(
+        second_audit["durable"]["rel_ego_revision"]
+            .as_u64()
+            .unwrap()
+            > audit["durable"]["rel_ego_revision"].as_u64().unwrap()
+    );
     let separate_rel = "separate-managed.rel";
     let separate_phy = "separate-managed.phy";
     cli.json(&["rel", "create", separate_rel]);

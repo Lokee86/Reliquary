@@ -200,7 +200,7 @@ pub(crate) fn run_with_progress(
                 }
                 let durable = host.instance.managed_audit_status(host.rel, phy)?;
                 let idle = scheduled_idle(&durable, &rel_status, &phy_status, perception, ego)
-                    && (!import_drain || durable.phy_ego_current);
+                    && (!import_drain || (durable.rel_ego_current && durable.phy_ego_current));
                 // The held REL must not block the other requested work. Stop
                 // once that independent work reaches its ordinary idle cut.
                 if ego
