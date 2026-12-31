@@ -187,8 +187,11 @@ fn live_processing_recovers_exact_rel_and_phy_work_after_reopen() {
         .find(|stage| stage.stage == ImportStage::Entity)
         .unwrap();
     assert_eq!(entity.state, StageState::Deferred);
-    assert_eq!(entity.pending, 1);
-    assert_eq!(entity_calls.load(Ordering::Relaxed), 1);
+    // The routed operator reports both uncommitted owners; the REL-only
+    // viewer below still sees only the REL's single pending mention.
+    assert_eq!(entity.pending, 2);
+    let failed_calls = entity_calls.load(Ordering::Relaxed);
+    assert_eq!(failed_calls, 1, "one admitted mention at limit one");
     assert_eq!(
         viewer
             .live_stage_status(owner, None, ImportStage::Entity)
