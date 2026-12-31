@@ -922,3 +922,26 @@ fn ego_embedding_memory_privacy_is_owner_scoped_and_ignores_archive_flags() {
         0
     );
 }
+
+#[test]
+fn ego_rejection_digest_changes_with_effective_redaction() {
+    let bind = |pii| {
+        runtime(parse(json!({"format_version":1,
+            "owners":{(OWNER):{"systems":{"ego":{"redaction":{"pii":pii}}}}}
+        })))
+        .worker_endpoint("ego")
+        .unwrap()
+        .for_owner([1; 16])
+        .unwrap()
+    };
+    let clear = bind(false);
+    let corrected = bind(true);
+    assert_eq!(
+        clear.contract_digest("ego.rel_verify"),
+        corrected.contract_digest("ego.rel_verify")
+    );
+    assert_ne!(
+        clear.rejection_digest("ego.rel_verify"),
+        corrected.rejection_digest("ego.rel_verify")
+    );
+}

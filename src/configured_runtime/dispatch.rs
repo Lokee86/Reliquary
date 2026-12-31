@@ -766,6 +766,11 @@ impl GeneralEndpoint for Completion {
             target.rejection_digest(op),
             binding.effective.operations.get(op),
             binding.hashes.get(op),
+            binding
+                .effective
+                .redaction(self.system)
+                .and_then(|policy| policy.effective(target.recipient_host()))
+                .map(|policy| (policy.credentials, policy.pii)),
         ))
         .ok()?;
         Some(*blake3::hash(&bytes).as_bytes())

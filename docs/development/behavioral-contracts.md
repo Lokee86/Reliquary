@@ -183,3 +183,5 @@ Entity waves share a scoped refusal admission gate. Hard provider authorization 
 REL Ego topic embeddings use the selected REL owner vector privacy policy and a dedicated profile identity for that effective Memory redaction. Archive-only redaction does not displace compatible topic vectors. Existing untransformed topic vector identity remains unchanged.
 
 Entity error reduction prioritizes actual hard HTTP provider refusal over a local configured request-budget failure, while owner authorization and conflict failures retain the highest priority.
+
+The effective verifier rejection identity also binds the active outbound credential/PII redaction categories for its actual recipient. Policy corrections can unblock a held verifier without replaying accepted stages or changing owner-wide receipt identity.
