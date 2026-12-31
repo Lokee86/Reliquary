@@ -27,6 +27,7 @@ pub(super) struct NativeBirthAdmission {
     pub memory_cut: u64,
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct DreamArchivePrefix<'a> {
     pub archive: &'a Archive,
     pub cuts: &'a BTreeMap<u64, (u64, u64)>,

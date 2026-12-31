@@ -248,6 +248,7 @@ impl PhyAuditRead<'_> {
                 .allows(&self.common.memories, id, cut.memory);
         let user_saved = self.include_user_saves && direct_user_save(cut.owner_id, record);
         ((settled || user_saved)
+            && record.authority_kind != crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
             && !record.archived
             && record.superseded_by.is_none()
             && matches!(record.lifecycle_state.as_str(), "knowledge" | "canonical"))

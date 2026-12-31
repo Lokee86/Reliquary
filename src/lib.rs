@@ -14,6 +14,7 @@ mod governance_service;
 mod host;
 mod maintenance;
 mod management;
+mod memory_migration;
 mod native_import;
 mod owner;
 mod processing;
@@ -56,6 +57,7 @@ pub use host::{
 pub use host::{context::*, ego::*, external_source::*, project_source::*};
 pub use maintenance::*;
 pub use management::*;
+pub use memory_migration::*;
 pub use native_import::*;
 pub use owner::{
     OwnerId, OwnerInfo, OwnerKind, OwnerScope, Phylactery, ProtectedRelInfo, Rel, RelRead,

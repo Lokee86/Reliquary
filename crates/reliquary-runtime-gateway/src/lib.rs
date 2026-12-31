@@ -508,6 +508,7 @@ pub use instance_context::{
     ContextMemoryRef, ProjectContextAttachmentRef,
 };
 mod instance_management;
+mod instance_memory_migration;
 mod instance_native_import;
 pub use instance_native_import::ConversationMoveReceipt;
 mod instance_owner;

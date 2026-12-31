@@ -25,6 +25,25 @@ impl RelSession {
 }
 
 impl ManagementRead<'_> {
+    pub fn foreign_cohort_status(
+        &self,
+        id: [u8; 32],
+    ) -> Option<crate::records::foreign_memory::ForeignCohortStatus> {
+        self.common.foreign_memory.status(id)
+    }
+    pub fn foreign_cohort_vector_status(
+        &self,
+        id: [u8; 32],
+        profile: CompatibilityProfileId,
+    ) -> Result<crate::records::foreign_memory::ForeignCohortVectorStatus, OwnerSessionError> {
+        self.common.foreign_vector_status(id, profile)
+    }
+    pub fn foreign_memory_receipt(
+        &self,
+        id: MemoryId,
+    ) -> Option<&crate::records::foreign_memory::ForeignMemoryReceipt> {
+        self.common.foreign_memory.receipt(id)
+    }
     pub fn fixed_dream_capture(&self) -> Option<&FixedDreamCapture> {
         self.common.dream_pairs.fixed.as_ref()
     }

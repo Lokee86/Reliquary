@@ -117,3 +117,12 @@ Add pure or bounded interpretation to the semantic owner for that domain. Add pe
 ## Notes
 
 Model outcomes are inputs to product workflows; this page does not promise any model's accuracy or availability.
+
+
+### Foreign-source processing (draft)
+
+Foreign admission is not Insomnia extraction. The migration planner can reuse exact source inventory span evidence, but Mem0 OSS emits syntactic entity labels (PROPER, QUOTED, TOPIC, IDENTIFIER), not Reliquary semantic identity kinds. A unique literal anchor can skip extraction; the first occurrence of a distinct source entity may still need a narrow kind/identity decision. Subsequent mentions may reuse a receipt-backed source identity mapping; an equal name alone does not establish local identity. Missing/ambiguous links require ordinary evidence-bound extraction or resolution.
+
+The bounded classification helper calls only missing category, type or temporal fields, requiring an exact unique text anchor for each accepted decision. It cannot infer native authority from a foreign memory summary. No imported embedding vectors are used. Foreign vector input requires a receipt-backed member and exact current body, and the existing verified destination embedding workflow publishes under the active profile. Readiness is derived from retained profile/body mappings; no synthetic completion is recorded.
+
+Foreign authority does not promote to native canonical authority or supersede native facts. Dream planning prefers native duplicate representatives and rejects foreign-to-native supersession. Owner lifecycle preparation and replay enforce that guard; a foreign-root batch cannot mutate native lifecycle. Native-to-native behavior is unchanged. Full foreign Dream/Freshness admission and distinct Perception/Ego/Identity evidence citations are still pending, so product foreign apply is disabled.

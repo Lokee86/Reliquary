@@ -103,6 +103,12 @@ The governing service can resolve a named accepted copied-source receipt or the 
 
 Terminal Memory pruning reuses the same validated frame transform for ordinary copies and protected artifacts. A candidate retains the source's storage mode. For an encrypted REL, the transform reads the authenticated stream under the writer lease and writes encrypted frames directly to the candidate. Reopening the candidate verifies the terminal manifest, retained history and owner clocks.
 
+
+### Foreign Memory admission (draft)
+
+The [foreign receipt codec](../../crates/reliquary-owner-session/src/records/foreign_memory.rs) and [owner workflow](../../crates/reliquary-owner-session/src/session/foreign_memory.rs) define separate source membership, authority and admission. The stable owner-local Memory ID is independent of operator or export page; the operator is retained as an admission actor, not a native assertion source. An absent title stays absent. RELFMEM1 binds a canonical source receipt and exact body digest to an earlier RELFCOH1 cohort of immutable source fingerprints; classification changes do not change cohort membership. Owner replay verifies that each foreign revision-one creation has an earlier receipted source and remains explicitly foreign throughout revisions. The ordinary Memory body store is the sole copy of the content. A receipt without a birth is pending and safely resumable. The admitted-birth counts are derived from durable records, not model claims. Foreign native private audit and observation eligibility fails closed; future Perception/Ego must use a distinct, explicitly attributed evidence path. Native Archive/Insomnia fences are unchanged. Changed checkpoint suffixes of foreign-enabled owners force full replay. Terminal Memory pruning currently refuses foreign-enabled owners until source-evidence erasure is supported. Product apply is intentionally disabled, and downstream foreign stage workers are not implemented.
+
+
 ## Moving a copied conversation
 
 The [pair of writers](../../crates/reliquary-owner-session/src/session/conversation_move.rs) validates the captured branch and eligible evidence before upgrading either REL. The transfer preserves exact turns, local attachments, Echoes, Episodes, ordinary Memories and tracked Freshness. Shared branch evidence remains accessible in the source. Incomplete provenance cannot bring another chat into the destination.
@@ -159,6 +165,11 @@ Both the REL and PHY writers can commit a direct user-origin Memory under the ow
 ## Archive generation policy
 
 [Archive vector preparation and publication](../../crates/reliquary-owner-session/src/session/archive_vector_publication.rs) use the same layout. The configured path enumerates the chosen windows and exact passage IDs, then filters existing rows against that set. The writer repeats preparation and checks source version before accepting work. An old definition can remain readable without becoming a row in the new generation.
+
+## Migrated existing Memory provenance
+
+The external Memory adoption workflow writes through the existing direct Memory publication and owner synchronization boundary, without synthesizing an episode or transcript. The owner-local management reference contains the stable mutation identity followed by the explicit versioned Mem0 adoption tag and a bounded JSON source reference. For the private audit view, that exact owner/principal-bound tag identifies an explicitly adopted user-scoped Memory alongside direct user saves; no source episode is fabricated. Existing direct saves keep their prior reference rules. Source credentials and vectors are not imported.
+
 
 ## Related docs
 

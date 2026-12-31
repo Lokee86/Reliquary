@@ -46,6 +46,16 @@ pub(crate) fn frame_history_digest(
         if &prefix == MANIFEST {
             break;
         }
+        if matches!(&prefix, b"RELFMEM1" | b"RELFMEM2") {
+            let mut payload = prefix.to_vec();
+            frame.read_to_end(&mut payload).map_err(|e| e.to_string())?;
+            let canonical =
+                super::foreign_memory::redact_foreign_receipt_for_bodies(&payload, pruned)?
+                    .unwrap_or(payload);
+            hash.update((canonical.len() as u64).to_le_bytes());
+            hash.update(canonical);
+            continue;
+        }
         if &prefix == b"RELMRTE2" {
             let mut payload = prefix.to_vec();
             frame.read_to_end(&mut payload).map_err(|e| e.to_string())?;
@@ -376,6 +386,11 @@ pub(crate) fn pointer_free_frame(magic: &[u8]) -> bool {
     matches!(
         magic,
         b"RELMFMT1"
+            | b"RELFMEM1"
+            | b"RELFMEM2"
+            | b"RELFMRT1"
+            | b"RELFCOH1"
+            | b"RELFFB01"
             | b"RELMBOD1"
             | b"RELMCRT1"
             | b"RELMDLT1"

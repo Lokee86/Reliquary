@@ -76,6 +76,11 @@ Root exposes opaque supported contracts. Gateway authorizes and schedules; Appli
 
 Start at [Root policy](../../src/configuration/policy.rs) for validation, [revisions](../../src/configuration/revisions.rs) for conditional updates, [dispatch](../../src/configured_runtime/dispatch.rs) for owner bindings and [CLI](../../cli/src/config_command/policy.rs) for operator entry points. Follow the [Dream recovery path](application.md#dream-result-compatibility) before changing result identity.
 
+## Existing Memory platform migration
+
+Change the [Application migration workflow](../../crates/reliquary-application/src/memory_migration.rs) for bounded mapping/classification and entity anchor planning; [Gateway entry](../../crates/reliquary-runtime-gateway/src/instance_memory_migration.rs), [Root API](../../src/memory_migration.rs) and [CLI command](../../cli/src/migration_command.rs) are the read-only entrypoints. The protecting fixture is mem0_migration_preview_classifications_and_private_routing in [CLI integration tests](../../cli/tests/cli.rs). The [foreign receipt codec](../../crates/reliquary-owner-session/src/records/foreign_memory.rs), [owner replay/admission](../../crates/reliquary-owner-session/src/session/foreign_memory.rs) and [staged format upgrade](../../crates/reliquary-container/src/upgrade.rs) have synthetic admission/reopen tests. Product apply remains blocked pending foreign processing and safe provenance erasure.
+
+
 ## Related docs
 
 - [System ownership](system.md)

@@ -916,3 +916,154 @@ fn option_values_starting_with_dash_and_json_literal_are_preserved() {
     let err: Value = serde_json::from_slice(&bad_reclaim.stderr).unwrap();
     assert_eq!(err["error"]["kind"], "invalid_input");
 }
+
+#[test]
+fn mem0_migration_preview_classifications_and_private_routing() {
+    let temp = Temp::new("mem0-migration");
+    let rel = temp.path("project.rel");
+    let phy = temp.path("personal.phy");
+    let source = temp.path("source.json");
+    let mapping = temp.path("mapping.json");
+    Rel::create(&rel).unwrap();
+    Phylactery::create(&phy).unwrap();
+    let mut original = serde_json::json!({"results":[
+        {"id":"shared-1","memory":"The workshop has a blue door.",
+         "agent_id":"workshop","user_id":null,"run_id":"session-test","role":"assistant","attributed_to":"assistant",
+         "created_at":"2025-02-01T12:00:00Z","updated_at":"2025-02-02T12:00:00Z",
+         "categories":["project","constraints"],"metadata":{"source_message_id":"msg-1"},
+         "embedding":[1.0,2.0]},
+        {"id":"personal-1","memory":"My private favorite is tea.",
+         "user_id":"selected-user","created_at":"2025-02-03T00:00:00Z",
+         "categories":["health","food_preferences"],"metadata":{"scope":"private"}},
+        {"id":"wrong-user","memory":"Another user's private details.",
+         "user_id":"other-user","created_at":"2025-02-03T00:00:00Z"},
+        {"id":"unknown","memory":"An unmapped record.","created_at":"2025-02-03T00:00:00Z"},
+        {"id":"bad-time","memory":"Cannot infer a timestamp.","user_id":"selected-user"},
+        {"id":"actor-private","memory":"User-attributed data.","attributed_to":"user","created_at":"2025-02-03T00:00:00Z"}
+    ], "oss_entity_rows":[{"id":"blue","payload":{"data":"blue door","entity_type":"TOPIC","agent_id":"workshop","run_id":"session-test","linked_memory_ids":["shared-1"]}},{"id":"private-link","payload":{"data":"tea","entity_type":"TOPIC","user_id":"other-user","linked_memory_ids":["personal-1"]}}]});
+    let first = original["results"][0].clone();
+    original["results"].as_array_mut().unwrap().push(first);
+    let source_bytes = serde_json::to_vec(&original).unwrap();
+    fs::write(&source, &source_bytes).unwrap();
+    fs::write(
+        &mapping,
+        serde_json::to_vec(&serde_json::json!({
+            "source_namespace":"fixture-mem0",
+            "source_flavor":"oss_v3",
+            "private_user_id":"selected-user",
+            "project_memory_ids":["shared-1","personal-1","wrong-user","actor-private"]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let arguments = [
+        "rel",
+        "migrate",
+        rel.to_str().unwrap(),
+        "--format",
+        "mem0",
+        "--source",
+        source.to_str().unwrap(),
+        "--mapping",
+        mapping.to_str().unwrap(),
+        "--phy",
+        phy.to_str().unwrap(),
+    ];
+    let run = |args: &[&str]| {
+        let output = command(args);
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let rel_before = fs::read(&rel).unwrap();
+    let phy_before = fs::read(&phy).unwrap();
+    // A REL grant does not authorize the explicitly selected PHY or publication.
+    {
+        let gateway = Gateway::new();
+        let rel_owner = gateway.mount_rel(&Rel::open(&rel).unwrap(), false).unwrap();
+        let phy_owner = gateway
+            .mount_phylactery(&Phylactery::open(&phy).unwrap(), false)
+            .unwrap();
+        let token = "mem0-migration-view-only-fixture-000";
+        let (admission, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+            "fixture",
+            token,
+            [OwnerGrant::ViewRel(rel_owner)],
+        )])
+        .install(&gateway)
+        .unwrap();
+        let instance = admission.authenticate(token).unwrap();
+        let map_bytes = fs::read(&mapping).unwrap();
+        assert!(
+            instance
+                .migrate_mem0(rel_owner, Some(phy_owner), &source_bytes, &map_bytes, false)
+                .is_err()
+        );
+        assert!(
+            instance
+                .migrate_mem0(rel_owner, None, &source_bytes, &map_bytes, true)
+                .is_err()
+        );
+    }
+    let preview = run(&arguments);
+    let report = &preview["result"];
+    assert_eq!(report["source_count"], 7);
+    assert_eq!(report["duplicate_source"], 1);
+    assert_eq!(report["planned"], 2);
+    assert_eq!(report["publication_blocked"], true);
+    assert!(report["rel"]["proposed_cohort_id"].as_str().is_some());
+    assert!(report["phy"]["proposed_cohort_id"].as_str().is_some());
+    assert_eq!(
+        report["records"][0]["classifications"]["category"],
+        "constraint"
+    );
+    assert_eq!(
+        report["records"][0]["classifications"]["memory_type"],
+        "project"
+    );
+    assert!(report["records"][0]["classifications"]["authority_kind"].is_null());
+    assert_eq!(
+        report["records"][1]["classifications"]["memory_type"],
+        "health"
+    );
+    assert_eq!(
+        report["records"][1]["classifications"]["category"],
+        "preference"
+    );
+    assert_eq!(
+        report["records"][0]["entity_links"][0]["disposition"],
+        "exact_span_needs_native_entity_reconciliation"
+    );
+    assert_eq!(
+        report["records"][1]["entity_links"][0]["disposition"],
+        "scope_conflict"
+    );
+    assert_eq!(report["unmapped"], 3);
+    assert_eq!(report["unsupported"], 1);
+    // Count source row occurrences, including the identical duplicate.
+    assert_eq!(report["omitted_vectors"], 2);
+    assert_eq!(report["records"][0]["destination"], "rel");
+    assert_eq!(report["records"][1]["destination"], "phy");
+    assert_eq!(report["records"][2]["status"], "unmapped");
+    assert_eq!(fs::read(&rel).unwrap(), rel_before);
+    assert_eq!(fs::read(&phy).unwrap(), phy_before);
+    assert_eq!(fs::read(&source).unwrap(), source_bytes);
+
+    let mut apply_args = arguments.to_vec();
+    apply_args.push("--apply");
+    let applied = command(&apply_args);
+    assert!(!applied.status.success());
+    assert_eq!(fs::read(&rel).unwrap(), rel_before);
+    assert_eq!(fs::read(&phy).unwrap(), phy_before);
+    let mut changed = original;
+    changed["results"][0]["memory"] = serde_json::json!("A changed fact.");
+    fs::write(&source, serde_json::to_vec(&changed).unwrap()).unwrap();
+    let duplicate_conflict = command(&arguments);
+    assert!(!duplicate_conflict.status.success());
+    assert_eq!(fs::read(&rel).unwrap(), rel_before);
+    assert_eq!(fs::read(&phy).unwrap(), phy_before);
+}

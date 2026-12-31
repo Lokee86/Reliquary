@@ -86,6 +86,7 @@ fn prepare(
         .graph
         .prepare_dream_changes(&admission, &cut.changes)?;
     let mut memories = Cow::Borrowed(&common.memories);
+    super::foreign_memory::validate_dream_authority(&common.memories, cut)?;
     let mut lifecycles = Vec::new();
     for intent in &cut.lifecycles {
         let observed = cut

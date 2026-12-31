@@ -29,6 +29,7 @@ fn dream_evidence_frame(prefix: &[u8]) -> bool {
         || prefix.starts_with(BEGIN_MAGIC)
         || prefix.starts_with(b"RELDRC")
         || prefix.starts_with(b"RELDRF")
+        || prefix.starts_with(b"RELFCOH")
         || reliquary_archive::move_candidate(prefix)
 }
 
@@ -265,6 +266,7 @@ pub struct DreamEvidenceStore {
     initial_settlements: BTreeMap<String, InitialDreamSettlement>,
     settled_sources: Vec<MemoryId>,
     settlement_positions: BTreeMap<MemoryId, u64>,
+    pub(crate) foreign_activity_cuts: BTreeMap<u64, u64>,
     frontiers: BTreeMap<String, frontier::StoredFrontier>,
 }
 
@@ -317,6 +319,7 @@ impl DreamEvidenceStore {
             initial_settlements: BTreeMap::new(),
             settled_sources: Vec::new(),
             settlement_positions: BTreeMap::new(),
+            foreign_activity_cuts: BTreeMap::new(),
             frontiers: BTreeMap::new(),
         };
         let mut frontier_positions = Vec::new();
@@ -353,6 +356,12 @@ impl DreamEvidenceStore {
                 .read_to_end(&mut buffer)
                 .map_err(|error| error.to_string())?;
             let payload = buffer.as_slice();
+            if payload.starts_with(b"RELFCOH") {
+                store
+                    .foreign_activity_cuts
+                    .insert(object.offset, store.settlement_count());
+                continue;
+            }
             if reliquary_archive::move_candidate(payload) {
                 let publication = reliquary_archive::move_in_frame(payload)
                     .map_err(|e| e.to_string())?

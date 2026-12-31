@@ -130,6 +130,11 @@ Unless otherwise stated, crate code roots are `crates/<package>/`. The `quinn-pr
 
 The [configuration reference](../configured-runtime.md#runtime-policies) owns preset semantics, authentication and rollout limits. [CLI](../reference/cli.md#runtime-policy-commands) owns operator syntax. [Public API](../public-product-api.md#runtime-policy-api) owns host binding. [Behavioral contracts](behavioral-contracts.md#runtime-configuration-contracts) identify the recovery and isolation tests.
 
+## External Memory migration coverage
+
+The [operator migration guide](../operator-workflow.md#migrate-existing-memories-from-another-platform) records source platform capabilities, Mem0 mapping and limitations. The public Instance surface, Gateway coordination and Application validation are covered by [CLI migration reopen fixtures](../../cli/tests/cli.rs). Preview, stored provenance, exact replay, conflict refusal and private routing exercise the same owner writer used by direct Memory management; provider or source-server access is not required.
+
+
 ## Related docs
 
 - [Behavioral contracts](behavioral-contracts.md)

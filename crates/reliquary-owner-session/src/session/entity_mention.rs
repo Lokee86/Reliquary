@@ -30,6 +30,11 @@ pub(super) fn commit(
         ));
     }
     let memory = common.memories.current(MemoryId(request.key.memory_id))?;
+    if memory.record.authority_kind == crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND {
+        return Err(OwnerSessionError::Record(
+            "foreign Entity evidence requires its own governed publication path".into(),
+        ));
+    }
     let PayloadState::Available(body) = memory.payload else {
         return Err(OwnerSessionError::Record(
             "mention body is unavailable".into(),

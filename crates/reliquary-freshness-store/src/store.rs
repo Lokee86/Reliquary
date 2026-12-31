@@ -34,6 +34,7 @@ fn freshness_replay_frame(prefix: &[u8]) -> bool {
         crate::historical_snapshot::MAGIC,
         crate::RETAINED_FRESHNESS_AUTHORITY_MARKER,
         b"RELDRF",
+        b"RELFFB",
         b"RELINSC7",
         b"RELINSC8",
     ]
@@ -176,8 +177,9 @@ impl FreshnessStore {
         })
     }
 
-    /// Owner-decoded Dream effects retain their physical ordering and use the
-    /// same policy and transition validation as ordinary Freshness records.
+    /// Owner-decoded Dream and foreign baseline effects retain their physical
+    /// ordering and use ordinary policy and transition validation. The caller
+    /// must verify the distinct foreign receipt before admitting foreign bytes.
     pub fn open_with_grouped_dream(
         container: &Container,
         mut decode_grouped: impl FnMut(
@@ -206,7 +208,7 @@ impl FreshnessStore {
         while let Some(frame) = frames.next_frame().map_err(display_error)? {
             let payload = frame.payload;
             let global_version = frame.global_version;
-            if payload.starts_with(b"RELDRF") {
+            if payload.starts_with(b"RELDRF") || payload.starts_with(b"RELFFB") {
                 for effect in decode_dream(&payload, &store)? {
                     store.ingest_payload(&effect)?;
                 }

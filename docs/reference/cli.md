@@ -159,6 +159,16 @@ Use `config schema` for a JSON Schema for editors. Preview additionally checks b
 
 `rel process` accepts `--manual-system` with one of `insomnia`, `dream`, `entity_extraction`, `entity_resolution`, `archive` or `vectors`. This admits a manual stage for the invocation. Keep its prerequisites available. Automatic stages remain eligible.
 
+## Existing Memory migration
+
+| Command | Options | Result |
+| --- | --- | --- |
+| rel migrate PATH --format mem0 --source FILE --mapping FILE [--phy PATH] [--dry-run] | Default read-only preview. Destination owner files must already exist. | JSON source and mapping digests, source rows and dispositions, destination identities, missing/unmapped fields and incompatible vectors. |
+| rel migrate PATH --format mem0 --source FILE --mapping FILE [--phy PATH] --apply | Explicit adoption of the previewable mapped records. Cannot combine apply and dry-run. | JSON per-row durable import/duplicate/skip counts. A conflict refuses import and returns a nonzero exit. No inference or Archive processing. |
+
+See the [operator migration guide](../operator-workflow.md#migrate-existing-memories-from-another-platform) for the supported Mem0 result shape, explicit mapping grammar, bounds, replay behavior, and compatibility matrix. This command is distinct from conversation import.
+
+
 ## Related docs
 
 - [License for redistributing the CLI](../../README.md#license)

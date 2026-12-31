@@ -369,7 +369,7 @@ impl Phylactery {
     }
     pub fn info(&self) -> Result<OwnerInfo, ProductError> {
         Ok(OwnerInfo {
-            format: "2.1",
+            format: self.session.format_version(),
             kind: OwnerKind::Phylactery,
             owner_id: self.owner_id(),
             scope: OwnerScope::Unspecified,

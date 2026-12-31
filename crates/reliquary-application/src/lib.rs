@@ -53,6 +53,7 @@ mod history_workflow;
 mod ingest_publication;
 mod maintenance_workflow;
 mod management_workflow;
+pub mod memory_migration;
 mod perception_lifecycle_workflow;
 pub mod perception_workflow;
 pub use management_workflow::inspection;
@@ -108,9 +109,9 @@ pub use reliquary_vectors::{
     EmbeddingEndpoint, EmbeddingEndpointError, SwitchboardEmbeddingEndpoint, VectorNormalization,
 };
 pub use vector_publication::{
-    PreparedMemoryVectors, commit_native_import_memory_vectors, commit_phy_memory_vectors,
-    commit_rel_memory_vectors, evaluate_memory_vectors, prepare_compatibility_profile,
-    verify_compatibility_profile,
+    PreparedMemoryVectors, commit_foreign_phy_memory_vectors, commit_foreign_rel_memory_vectors,
+    commit_native_import_memory_vectors, commit_phy_memory_vectors, commit_rel_memory_vectors,
+    evaluate_memory_vectors, prepare_compatibility_profile, verify_compatibility_profile,
 };
 mod verified_copy_workflow;
 pub use dream_candidates::{

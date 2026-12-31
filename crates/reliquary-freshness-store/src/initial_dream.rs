@@ -1,6 +1,32 @@
 //! Preparation and exact replay of owner-grouped first-cycle effects.
 use super::*;
 impl FreshnessStore {
+    /// Prepare a foreign-only birth baseline. The owner must supply a verified
+    /// physical foreign cohort receipt; this value is a local activity cut, not
+    /// a fabricated accepted native Archive turn. A separate owner carrier
+    /// proves the source before these bytes are ingested. No admission or
+    /// Dream effect is produced here.
+    pub fn prepare_foreign_birth(
+        &self,
+        id: FreshnessMemoryId,
+        local_activity: u64,
+    ) -> Result<Vec<u8>, String> {
+        if !self.policy_persisted
+            || self.births.contains_key(&id)
+            || self.admissions.contains_key(&id)
+        {
+            return Err("invalid or duplicate foreign Freshness birth".into());
+        }
+        let owner = self.owner_uuid.ok_or("Freshness owner required")?;
+        let entry = JournalEntry::Birth {
+            memory_id: id,
+            accepted_turn: local_activity,
+            admitted_at_birth: false,
+        };
+        self.validate_entry(&entry)?;
+        encode_entry(owner, &entry)
+    }
+
     /// Prepare first-cycle enrollment without writing. Existing enrollment is
     /// retained; completing Dream never reanchors birth or admission.
     pub fn prepare_initial_admission(

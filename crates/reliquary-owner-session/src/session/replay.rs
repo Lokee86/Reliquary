@@ -295,7 +295,7 @@ pub(super) fn open_common_replaying(
             dream_archive,
             &mut dream_prefix,
         )?;
-    memories.retain_pruned_body_fence(pruned_bodies);
+    memories.retain_pruned_body_fence(pruned_bodies.clone());
     let mut admissions_by_pass = BTreeMap::new();
     for admission in dream_admissions {
         if admissions_by_pass
@@ -436,7 +436,15 @@ pub(super) fn open_common_replaying(
         &profiles,
         &memory_vectors,
     )?;
+    let foreign_memory = super::foreign_memory::ForeignMemoryHistory::open(
+        container,
+        &memories,
+        &dreams,
+        dream_archive.map(|prefix| prefix.cuts),
+        &pruned_bodies,
+    )?;
     let common = CommonState {
+        foreign_memory,
         phy_observations,
         user_memory_requests,
         memories,

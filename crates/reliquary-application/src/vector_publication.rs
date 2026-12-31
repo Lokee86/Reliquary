@@ -240,3 +240,26 @@ pub fn commit_phy_memory_vectors(
     }
     writer.publish_memory_vectors(prepared.profile, &prepared.rows)
 }
+
+/// Foreign vectors follow the existing verified destination endpoint workflow.
+/// Only source-bound prepared rows can be committed to the foreign cohort.
+pub fn commit_foreign_rel_memory_vectors(
+    writer: &mut RelWriter,
+    cohort: [u8; 32],
+    prepared: &PreparedMemoryVectors,
+) -> Result<bool, OwnerSessionError> {
+    if writer.owner_id() != prepared.owner {
+        return Err(OwnerSessionError::ManagementEvidence);
+    }
+    writer.publish_foreign_memory_vectors(cohort, prepared.profile, &prepared.rows)
+}
+pub fn commit_foreign_phy_memory_vectors(
+    writer: &mut PhyWriter,
+    cohort: [u8; 32],
+    prepared: &PreparedMemoryVectors,
+) -> Result<bool, OwnerSessionError> {
+    if writer.owner_id() != prepared.owner {
+        return Err(OwnerSessionError::ManagementEvidence);
+    }
+    writer.publish_foreign_memory_vectors(cohort, prepared.profile, &prepared.rows)
+}

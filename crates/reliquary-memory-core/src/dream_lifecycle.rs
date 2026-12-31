@@ -28,8 +28,19 @@ impl MemoryStore {
         {
             return Err(MemoryError::RevisionConflict);
         }
+        if current.authority_kind == "foreign" && intent.state == "canonical" {
+            return Err(MemoryError::InvalidField(
+                "foreign Memory cannot become native canonical authority",
+            ));
+        }
         if let Some(target) = intent.superseded_by {
-            if target == intent.id || self.current(target)?.record.archived {
+            let successor = self.current(target)?.record;
+            if successor.authority_kind == "foreign" && current.authority_kind != "foreign" {
+                return Err(MemoryError::InvalidField(
+                    "foreign supersession cannot retire native authority",
+                ));
+            }
+            if target == intent.id || successor.archived {
                 return Err(MemoryError::RevisionConflict);
             }
         }

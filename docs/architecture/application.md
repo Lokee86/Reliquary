@@ -103,6 +103,11 @@ A standalone user-origin Memory uses the selected REL or PHY cut and the princip
 
 [Fixed-pool preparation](../../crates/reliquary-application/src/dream_fixed_pool.rs) applies source and nomination limits when creating a capture. Optional digests in [evaluation evidence](../../crates/reliquary-application/src/dream_fixed_pool/evaluation.rs) distinguish changes to classifier and verifier semantics. A pending verifier may change independently. A different classifier or an already attempted incompatible verification returns `IncompleteFrontier`. The existing owner record carries opaque evidence. Default bindings omit the new fields.
 
+## Memory-platform migration
+
+The [Mem0 planning workflow](../../crates/reliquary-application/src/memory_migration.rs) validates bounded source rows and conservative owner mapping, classifies known labels separately by category and type, checks unique literal entity spans against source text and scope, and reports remaining work. Product publication remains blocked pending full foreign processing and provenance erasure. Internal receipt-backed admission, a narrow missing-field classifier, and cohort-gated destination vector publication are implemented. Native Insomnia fences remain unchanged.
+
+
 ## Related docs
 
 - [Reliquary source and binary distribution terms](../../README.md#license)

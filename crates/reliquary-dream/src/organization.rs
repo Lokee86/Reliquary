@@ -84,17 +84,21 @@ pub fn plan_organization(
             .iter()
             .filter(|member| !member.archived && !superseded.iter().any(|(id, _)| *id == member.id))
     };
-    let peer = active_members().any(|member| member.id != source);
+    let peer = active_members().any(|member| {
+        member.id != source
+            && (source_fact.authority_kind == "foreign" || member.authority_kind != "foreign")
+    });
     let representative = preferred_duplicate(active_members().filter(|member| {
         member.id != source || !peer || source_fact.lifecycle_state != "extracted"
     }));
     let canonical: Vec<_> = representative
         .filter(|member| {
-            explicit_authority_promotes(
-                &member.authority_kind,
-                &member.category,
-                &member.memory_type,
-            )
+            source_fact.authority_kind != "foreign"
+                && explicit_authority_promotes(
+                    &member.authority_kind,
+                    &member.category,
+                    &member.memory_type,
+                )
         })
         .cloned()
         .into_iter()
