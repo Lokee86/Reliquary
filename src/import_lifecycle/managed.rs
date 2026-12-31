@@ -137,6 +137,7 @@ pub(super) fn run(
                 }
             };
             let mut retry = None;
+            let mut retrying = [false; 2];
             let mut isolated = [None, None];
             for (index, snapshot) in [&rel, &private].into_iter().enumerate() {
                 if !selected[index] {
@@ -159,6 +160,7 @@ pub(super) fn run(
                         if matches!(item.state, LiveState::Retrying | LiveState::Failed)
                             && detail.is_processing_retry()
                         {
+                            retrying[index] = true;
                             let delay = item
                                 .retry_in_ms
                                 .map(Duration::from_millis)
@@ -210,7 +212,11 @@ pub(super) fn run(
                 // Let the independent owner reach idle/held before persisting
                 // this attempt and unwinding the invocation.
                 let sibling = 1 - index;
-                if !selected[sibling] || isolated[sibling].is_some() || owner_idle(sibling) {
+                if !selected[sibling]
+                    || isolated[sibling].is_some()
+                    || owner_idle(sibling)
+                    || retrying[sibling]
+                {
                     if selected[sibling] && owner_idle(sibling) {
                         outcomes[sibling] = ManagedOwnerOutcome::complete();
                     }

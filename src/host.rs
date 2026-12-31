@@ -227,8 +227,8 @@ impl Gateway {
         rel_enabled: bool,
         runtime: Option<&crate::ConfiguredRuntime>,
     ) -> Result<(), ProductError> {
-        self.require_dedicated_import_gateway(instance, owner, phy)?;
         if let Some(runtime) = runtime {
+            self.require_dedicated_import_gateway(instance, owner, phy)?;
             if let Some(import_id) = foreground_import
                 && !instance
                     .inner

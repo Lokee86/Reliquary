@@ -1037,7 +1037,8 @@ impl ImportLifecycle {
             perception: perception.clone(),
             ego: ego.clone(),
             due_episodes: progress.due,
-            deferred_episodes: progress.pending + progress.processing + progress.retrying,
+            deferred_episodes: (progress.pending + progress.processing + progress.retrying)
+                .saturating_sub(progress.due),
             held_episodes: progress.held + progress.failed,
             managed_outstanding,
             next_retry_unix_ms,

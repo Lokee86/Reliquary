@@ -249,6 +249,9 @@ impl Instance {
         phy: OwnerId,
         receipt: &ManagedAuditReceipt,
     ) -> Result<bool, GatewayError> {
+        if receipt.selection() == [false; 2] {
+            return Ok(false);
+        }
         if let Some(proof) = &receipt.rel
             && !self.with_reliquary(rel, |session| {
                 proof.matches(

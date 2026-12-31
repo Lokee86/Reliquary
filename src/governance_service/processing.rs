@@ -429,7 +429,6 @@ impl GovernedService {
                 "owner processing is already active",
             ));
         }
-        jobs.remove(&owner);
         self.permit_import_dispatch(owner, &accepted, &fence, recover_retry)?;
         let mut grants = vec![OwnerGrant::OperateRel(owner)];
         if let Some(phy) = accepted.destination {
@@ -484,6 +483,7 @@ impl GovernedService {
                 );
             }
         }
+        jobs.remove(&owner);
         // Admission was already checked under the original source publication
         // fence. Startup uses the same exact accepted import and source controls.
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
