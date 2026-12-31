@@ -1653,6 +1653,27 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
     assert_eq!(drained["stages"]["phy_ego"], "complete");
     assert_eq!(drained["retried_ego_verifications"], 0);
 
+    // Already-settled work must be confirmable at the supported minimum
+    // one-second one-stage budget; the managed idle dwell fits within it.
+    let settled = cli.json(&[
+        "rel",
+        "work",
+        "lifecycle",
+        rel,
+        "--import",
+        import_id,
+        "--perception",
+        "--phy",
+        phy,
+        "--profile-dir",
+        profile,
+        "--config",
+        config,
+        "--wait-seconds",
+        "1",
+    ]);
+    assert_eq!(settled["status"]["disposition"], "complete");
+
     // A one-click import uses the durable lifecycle plan for both native
     // and explicitly selected managed stages. Reopen through the CLI without
     // the source file and verify the accepted stages do not repeat provider work.

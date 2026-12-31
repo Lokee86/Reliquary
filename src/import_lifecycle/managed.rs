@@ -41,7 +41,7 @@ pub(super) fn run(
     profile: &Path,
     phase: ImportLifecyclePhase,
     stop: &AtomicBool,
-    deadline: Instant,
+    deadline: &mut Instant,
     mut observe: impl FnMut(&ManagedAuditStatus),
 ) -> Result<Attempt, ProductError> {
     let phy = request
@@ -66,7 +66,10 @@ pub(super) fn run(
         match instance.start_phy_perception(phy) {
             Ok(worker) => phy_worker = Some(worker),
             Err(error) => {
-                gateway.set_perception_only_runtime(None)?;
+                let cleanup_started = Instant::now();
+                let cleanup = gateway.set_perception_only_runtime(None);
+                *deadline += cleanup_started.elapsed();
+                cleanup?;
                 return Err(error);
             }
         }
@@ -169,32 +172,45 @@ pub(super) fn run(
                     && workflow_idle(&rel, LiveWorkflow::Ego, false)
                     && workflow_idle(&private, LiveWorkflow::Ego, durable.phy_ego_shared_idle)
             };
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Ok(Attempt::WaitElapsed);
+            }
             if idle {
-                if idle_since.get_or_insert_with(Instant::now).elapsed() >= Duration::from_secs(1) {
+                // Two or more polling observations, with a dwell that fits
+                // the documented one-second minimum invocation budget.
+                if idle_since.get_or_insert_with(Instant::now).elapsed()
+                    >= Duration::from_millis(500)
+                {
                     return Ok(Attempt::Complete);
                 }
             } else {
                 idle_since = None;
             }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Ok(Attempt::WaitElapsed);
-            }
             std::thread::sleep(Duration::from_millis(250).min(left));
         }
     })();
-    if perception {
-        gateway.set_perception_only_runtime(None)?;
-    }
-    if let Some(worker) = phy_worker.as_mut() {
-        worker
-            .stop()
-            .map_err(|_| invalid("PHY Perception worker did not drain"))?;
-    }
-    if let Some(worker) = ego_worker.as_mut() {
-        worker
-            .stop()
-            .map_err(|_| invalid("Ego worker did not drain"))?;
-    }
+    // Required cleanup must drain already-admitted work, but is excluded
+    // from the invocation's shared managed wait allowance. Retry deadlines
+    // in the durable journal remain absolute and continue aging meanwhile.
+    let cleanup_started = Instant::now();
+    let cleanup = (|| {
+        if perception {
+            gateway.set_perception_only_runtime(None)?;
+        }
+        if let Some(worker) = phy_worker.as_mut() {
+            worker
+                .stop()
+                .map_err(|_| invalid("PHY Perception worker did not drain"))?;
+        }
+        if let Some(worker) = ego_worker.as_mut() {
+            worker
+                .stop()
+                .map_err(|_| invalid("Ego worker did not drain"))?;
+        }
+        Ok::<(), ProductError>(())
+    })();
+    *deadline += cleanup_started.elapsed();
+    cleanup?;
     result
 }

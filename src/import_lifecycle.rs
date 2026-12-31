@@ -491,7 +491,9 @@ impl ImportLifecycle {
                     &self.profile,
                     journal.status.phase,
                     stop,
-                    managed_deadline.expect("managed deadline established"),
+                    managed_deadline
+                        .as_mut()
+                        .expect("managed deadline established"),
                     |status| observe(&journal.status, None, Some(status)),
                 ),
                 ImportLifecyclePhase::Complete => Ok(Attempt::Complete),
