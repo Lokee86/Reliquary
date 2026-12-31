@@ -971,15 +971,31 @@ impl ImportLifecycle {
             (&journal.perception_outcomes, &journal.ego_outcomes),
             |checkpoint| (&checkpoint.perception_outcomes, &checkpoint.ego_outcomes),
         );
-        let managed_outstanding = perception.iter().chain(ego.iter()).any(|o| {
-            matches!(
-                o.disposition,
-                ManagedOwnerDisposition::Pending
-                    | ManagedOwnerDisposition::Held
-                    | ManagedOwnerDisposition::Deferred
-                    | ManagedOwnerDisposition::DependencyDeferred
-            )
-        });
+        let reconciled = journal.background_checkpoint.as_ref().map_or_else(
+            || {
+                journal
+                    .native_stages
+                    .iter()
+                    .find(|stage| stage.stage == "insomnia")
+                    .map_or(0, |stage| stage.completed)
+            },
+            |checkpoint| checkpoint.last_reconciled_episodes,
+        );
+        // A crash after late native publication or before a managed receipt
+        // cannot make background status appear complete merely because the
+        // original foreground owner receipts were all complete.
+        let unreconciled_native =
+            progress.complete > reconciled && (request.plan.perception || request.plan.ego);
+        let managed_outstanding = unreconciled_native
+            || perception.iter().chain(ego.iter()).any(|o| {
+                matches!(
+                    o.disposition,
+                    ManagedOwnerDisposition::Pending
+                        | ManagedOwnerDisposition::Held
+                        | ManagedOwnerDisposition::Deferred
+                        | ManagedOwnerDisposition::DependencyDeferred
+                )
+            });
         let deadlines = progress
             .next_retry_ms
             .map(|delay| now_ms().map(|now| now.saturating_add(delay)))
@@ -997,7 +1013,9 @@ impl ImportLifecycle {
                     .as_ref()
                     .and_then(|c| c.retry_at_unix_ms),
             );
-        let next_retry_unix_ms = deadlines.min();
+        let next_retry_unix_ms = deadlines
+            .min()
+            .or_else(|| unreconciled_native.then(|| now_ms().unwrap_or(u64::MAX)));
         let (phase, recorded, diagnostic_code) = journal
             .background_checkpoint
             .as_ref()
@@ -1018,7 +1036,8 @@ impl ImportLifecycle {
         ) && diagnostic_code.is_some()
         {
             recorded.unwrap()
-        } else if progress.due != 0
+        } else if unreconciled_native
+            || progress.due != 0
             || next_retry_unix_ms.is_some()
             || journal
                 .background_checkpoint
