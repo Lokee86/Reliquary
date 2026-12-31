@@ -1277,6 +1277,110 @@ fn accepted_a_and_b_publish_managed_ego_before_late_a_and_preserve_historical_re
             .foreground,
         Some(a_receipt.clone())
     );
+    // A third all-held import on the same owners cannot borrow B's genuinely
+    // published audit/Ego proof. No new inference and no revision change.
+    let c = write_source(
+        "c.json",
+        &[("held-c", 5_000_000_001, "never infer held C".into())],
+    );
+    let c = instance
+        .stage_native_import(
+            owner,
+            NativeImportPlan::from_path(&c, NativeImportFormat::Normalized, None).unwrap(),
+        )
+        .unwrap();
+    let before_c_calls = calls.lock().unwrap().len();
+    let before_c_rel = instance
+        .inspect_ego_rel_summary(phy, owner, None)
+        .unwrap()
+        .unwrap()
+        .revision;
+    let before_c_phy = instance
+        .inspect_ego_phy_summary(phy, None)
+        .unwrap()
+        .unwrap()
+        .revision;
+    drop(instance);
+    drop(gateway);
+    {
+        let mut writer = RelWriter::open_path_current(&rel_path).unwrap();
+        let time = now();
+        let claim = writer
+            .claim_native_import_episode(
+                &c.import_id,
+                EpisodeId(c.episode_ids[0]),
+                "fixture",
+                time,
+                120_000_000_000,
+            )
+            .unwrap();
+        writer
+            .hold_native_import_claim(
+                &c.import_id,
+                &claim,
+                time + 1,
+                "synthetic all held".into(),
+                None,
+            )
+            .unwrap();
+    }
+    let (gateway, _, _, instance) = open();
+    let c_request = ImportLifecycleRequest {
+        owner,
+        import_id: c.import_id,
+        destination: Some(phy),
+        plan,
+        resume_paused: false,
+    };
+    let c_status = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime,
+            &c_request,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(c_status.disposition, ImportLifecycleDisposition::Complete);
+    let c_receipt = c_status.foreground.unwrap();
+    assert!(c_receipt.completed_with_outstanding);
+    assert!(
+        c_receipt
+            .ego
+            .iter()
+            .chain(c_receipt.perception.iter())
+            .all(|o| o.disposition == ManagedOwnerDisposition::DependencyDeferred)
+    );
+    assert_eq!(
+        calls.lock().unwrap().len(),
+        before_c_calls,
+        "all-held source reused no inference"
+    );
+    assert_eq!(
+        instance
+            .inspect_ego_rel_summary(phy, owner, None)
+            .unwrap()
+            .unwrap()
+            .revision,
+        before_c_rel
+    );
+    assert_eq!(
+        instance
+            .inspect_ego_phy_summary(phy, None)
+            .unwrap()
+            .unwrap()
+            .revision,
+        before_c_phy
+    );
+    assert_eq!(
+        lifecycle
+            .status(&instance, &b_request)
+            .unwrap()
+            .unwrap()
+            .foreground,
+        Some(b_receipt.clone())
+    );
     // No background host is running in this fixture: late work waits until
     // its durable due time, then processes at the current cut exactly once.
     let left = due.saturating_sub(now());
@@ -1338,6 +1442,14 @@ fn accepted_a_and_b_publish_managed_ego_before_late_a_and_preserve_historical_re
             .unwrap()
             .foreground,
         Some(b_receipt)
+    );
+    assert_eq!(
+        lifecycle
+            .status(&instance, &c_request)
+            .unwrap()
+            .unwrap()
+            .foreground,
+        Some(c_receipt)
     );
     assert_eq!(
         calls
