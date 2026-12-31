@@ -233,6 +233,7 @@ fn run_parallel_extraction<T: Sync, R: Send, E: Send>(
         }
         return;
     }
+    let admission = reliquary_switchboard::ProviderWave::default();
     let halt = AtomicBool::new(false);
     let index = AtomicUsize::new(0);
     let reference = OperationReference::current_or_new();
@@ -244,25 +245,28 @@ fn run_parallel_extraction<T: Sync, R: Send, E: Send>(
             let halt = &halt;
             let evaluate = &evaluate;
             let batches = batches.clone();
+            let admission = admission.clone();
             scope.spawn(move || {
-                with_operation_reference(reference, || {
-                    while !stop.load(Ordering::Acquire) && !halt.load(Ordering::Acquire) {
-                        let Some(batch) =
-                            batches.clone().nth(index.fetch_add(1, Ordering::Relaxed))
-                        else {
-                            break;
-                        };
-                        if stop.load(Ordering::Acquire) || halt.load(Ordering::Acquire) {
-                            break;
+                admission.enter(|| {
+                    with_operation_reference(reference, || {
+                        while !stop.load(Ordering::Acquire) && !halt.load(Ordering::Acquire) {
+                            let Some(batch) =
+                                batches.clone().nth(index.fetch_add(1, Ordering::Relaxed))
+                            else {
+                                break;
+                            };
+                            if stop.load(Ordering::Acquire) || halt.load(Ordering::Acquire) {
+                                break;
+                            }
+                            let result = evaluate(batch);
+                            if result.1.is_err() {
+                                halt.store(true, Ordering::Release);
+                            }
+                            if send.send((batch.len(), result)).is_err() {
+                                break;
+                            }
                         }
-                        let result = evaluate(batch);
-                        if result.1.is_err() {
-                            halt.store(true, Ordering::Release);
-                        }
-                        if send.send((batch.len(), result)).is_err() {
-                            break;
-                        }
-                    }
+                    })
                 });
             });
         }
