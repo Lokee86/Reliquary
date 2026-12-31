@@ -13,6 +13,8 @@ use entity::ForeignEntityHistory;
 #[path = "foreign_memory_dream.rs"]
 mod dream;
 use dream::ForeignDreamHistory;
+#[path = "foreign_memory_audit.rs"]
+mod audit;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct ForeignMemoryHistory {
@@ -23,6 +25,11 @@ pub(super) struct ForeignMemoryHistory {
     entities: ForeignEntityHistory,
     #[serde(default)]
     dreams: ForeignDreamHistory,
+    #[serde(default)]
+    audits: BTreeMap<
+        ([u8; 32], crate::records::foreign_memory::ForeignAuditKind),
+        crate::records::foreign_memory::ForeignAuditReceipt,
+    >,
     #[serde(default)]
     redacted: BTreeMap<MemoryId, ForeignRedactedReceipt>,
     #[serde(default)]
@@ -54,6 +61,7 @@ fn matches_frame(prefix: &[u8]) -> bool {
         || body.starts_with(b"RELFECO")
         || body.starts_with(b"RELFDIN")
         || body.starts_with(b"RELFDST")
+        || body.starts_with(b"RELFAUD")
         || body.starts_with(b"RELPER01")
         || body.starts_with(b"RELMTMB1")
         || body.starts_with(b"RELMCRT1")
@@ -73,6 +81,7 @@ fn receipt_frame(prefix: &[u8]) -> bool {
         || body.starts_with(b"RELFECO")
         || body.starts_with(b"RELFDIN")
         || body.starts_with(b"RELFDST")
+        || body.starts_with(b"RELFAUD")
 }
 
 impl ForeignMemoryHistory {
@@ -274,6 +283,16 @@ impl ForeignMemoryHistory {
                         "foreign Freshness baseline conflicts with prior receipt and birth",
                     ));
                 }
+            } else if body.starts_with(b"RELFAUD") {
+                if envelope.is_some() || !history.enabled {
+                    return Err(invalid("foreign audit requires upgraded owner"));
+                }
+                let &(memory_version, graph_version) = foreign_dream_cuts
+                    .get(&frame.object().offset)
+                    .ok_or_else(|| invalid("foreign audit lacks physical Memory/Graph prefix"))?;
+                let receipt = crate::records::foreign_memory::ForeignAuditReceipt::decode(body)
+                    .map_err(invalid)?;
+                history.replay_audit(receipt, memories, memory_version, graph_version)?;
             } else if body.starts_with(b"RELFDIN") || body.starts_with(b"RELFDST") {
                 if envelope.is_some() || !history.enabled {
                     return Err(invalid("foreign Dream frame requires upgraded owner"));

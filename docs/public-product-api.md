@@ -339,7 +339,7 @@ Use [RuntimePolicy](../src/configuration/policy.rs) with `RuntimePolicy::parse`,
 
 ## Existing Memory migration
 
-The authenticated Instance exposes migrate_mem0(rel, phy, source_bytes, mapping_bytes, apply) for bounded read-only foreign Memory planning. Preview requires read access to each destination. Apply refuses without a durable foreign cohort implementation. Scope, deterministic label mapping, exact entity anchor planning and source identity conflicts are reported without owner writes. See [operator migration](operator-workflow.md#migrate-existing-memories-from-another-platform).
+The authenticated Instance exposes migrate_mem0(rel, phy, source_bytes, mapping_bytes, apply) for bounded read-only foreign Memory planning. Preview requires read access to each destination. The legacy apply boolean refuses; the distinct configured staged-copy method migrate_mem0_configured requires explicit owner management grants, verified staged 2.3 owners, configured routes, and acknowledgment of linked/derived erasure holds. prepare_foreign_owner_copy creates and verifies a separately named local evaluation copy, never replaces the original, and is_foreign_staged_owner checks the format without opening a writer. No active adoption is available in this draft. The preview reports scope, deterministic label mapping, exact entity anchor planning, source identity conflicts and retained foreign stage receipts without owner writes. See [operator migration](operator-workflow.md#migrate-existing-memories-from-another-platform).
 
 
 ## Related docs

@@ -75,6 +75,7 @@ fn graph_prefix_frame_with_identity(prefix: &[u8], identity: bool) -> bool {
         b"RELDR",
         b"RELFDIN",
         b"RELFDST",
+        b"RELFAUD",
         b"RELMCOR",
         b"RELMRET",
         b"CVDREAM2",
@@ -200,7 +201,10 @@ pub(super) fn validate_graph_prefix(
         {
             packed_vectors.insert(id.0);
         }
-        if frame.payload.starts_with(b"RELFDIN") || frame.payload.starts_with(b"RELFDST") {
+        if frame.payload.starts_with(b"RELFDIN")
+            || frame.payload.starts_with(b"RELFDST")
+            || frame.payload.starts_with(b"RELFAUD")
+        {
             if container.version() != reliquary_container::FOREIGN_2_3 {
                 return Err(OwnerSessionError::Record(
                     "foreign Dream requires upgraded owner".into(),

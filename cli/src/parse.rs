@@ -63,6 +63,8 @@ pub(super) fn validate_options(
                 | "--read-only"
                 | "--passphrase"
                 | "--unlock"
+                | "--staged"
+                | "--accept-linked-erasure-hold"
         ) {
             index += 1;
         } else {

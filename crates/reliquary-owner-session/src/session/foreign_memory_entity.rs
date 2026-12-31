@@ -258,7 +258,16 @@ impl ForeignMemoryHistory {
             if !self.births.contains(&id) {
                 status.unadmitted += 1;
             } else if let Some(value) = self.entities.coverage.get(&id) {
-                if value.overlapping_additions > 0 {
+                if value.overlapping_additions > 0
+                    || value.known.iter().chain(&value.discovered).any(|key| {
+                        self.entities.completed.get(key).is_some_and(|decision| {
+                            matches!(
+                                decision.status,
+                                MemoryEntityResolutionStatus::Ambiguous { .. }
+                            )
+                        })
+                    })
+                {
                     status.held_ambiguity += 1;
                 } else if value
                     .known
@@ -276,14 +285,20 @@ impl ForeignMemoryHistory {
         }
         Ok(status)
     }
+    pub(in crate::session) fn foreign_entity_coverage(
+        &self,
+        id: MemoryId,
+    ) -> Option<&ForeignEntityCoverageRequest> {
+        self.entities.coverage.get(&id)
+    }
     pub(in crate::session) fn foreign_entity_ready(&self, id: MemoryId) -> bool {
         self.entities.coverage.get(&id).is_some_and(|value| {
             value.overlapping_additions == 0
-                && value
-                    .known
-                    .iter()
-                    .chain(&value.discovered)
-                    .all(|key| self.entities.completed.contains_key(key))
+                && value.known.iter().chain(&value.discovered).all(|key| {
+                    self.entities.completed.get(key).is_some_and(|d| {
+                        !matches!(d.status, MemoryEntityResolutionStatus::Ambiguous { .. })
+                    })
+                })
         })
     }
     fn entity_source_key(

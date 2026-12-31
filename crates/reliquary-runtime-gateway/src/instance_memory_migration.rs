@@ -36,3 +36,59 @@ impl Instance {
         Ok(plan.report())
     }
 }
+
+impl Instance {
+    pub fn foreign_apply_staged(&self, owner: OwnerId, is_phy: bool) -> Result<bool, GatewayError> {
+        self.with_management_read(owner, is_phy, |read| read.foreign_admission_enabled())
+    }
+    /// Governed owner-local staged migration. Product facade verifies explicit
+    /// grants, configuration policy and the overall mapping before invoking.
+    pub fn apply_mem0_owner<E: reliquary_application::EmbeddingEndpoint>(
+        &self,
+        owner: OwnerId,
+        is_phy: bool,
+        has_phy: bool,
+        source: &[u8],
+        mapping: &[u8],
+        routes: &reliquary_application::memory_migration::apply::ForeignApplyRoutes<'_, E>,
+    ) -> Result<
+        Option<reliquary_application::memory_migration::apply::ForeignApplyOutcome>,
+        GatewayError,
+    > {
+        use reliquary_application::memory_migration::apply::{
+            MigrationWriter, apply_foreign_owner,
+        };
+        let mut plan =
+            prepare_mem0_migration(source, mapping, has_phy).map_err(GatewayError::Management)?;
+        self.with_management_read(owner, is_phy, |read| read.foreign_admission_enabled())?
+            .then_some(())
+            .ok_or_else(|| {
+                GatewayError::Management(reliquary_application::ManagementError::InvalidInput(
+                    "foreign apply requires an explicitly upgraded staged 2.3 owner",
+                ))
+            })?;
+        let principal = self.principal();
+        let outcome = if is_phy {
+            self.with_entity_phy_writer(owner, |writer| {
+                apply_foreign_owner(
+                    &mut plan,
+                    &mut MigrationWriter::Phy(writer),
+                    principal,
+                    routes,
+                )
+            })?
+        } else {
+            self.with_rel_writer(owner, |writer| {
+                apply_foreign_owner(
+                    &mut plan,
+                    &mut MigrationWriter::Rel(writer),
+                    principal,
+                    routes,
+                )
+            })?
+        };
+        outcome.map_err(|error| {
+            GatewayError::Management(reliquary_application::ManagementError::Owner(error))
+        })
+    }
+}

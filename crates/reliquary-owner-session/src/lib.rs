@@ -124,3 +124,43 @@ pub use session::{
     MemoryHistoryCutObservation, MemoryIdPage, MemoryOwnerHistoryObservation,
     MemoryPublicationOrigin, ReadOnlyCurrentOwnerObserver,
 };
+
+/// Foreign migration staging is an explicit independently verified physical
+/// copy; ordinary owner open never upgrades to the foreign format.
+pub fn prepare_foreign_staged_copy(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    scope: records::foreign_memory::ForeignOwnerScope,
+) -> Result<(), OwnerSessionError> {
+    use reliquary_container::{Container, FileKind};
+    if target.exists() {
+        return Err(OwnerSessionError::Record(
+            "foreign staging destination already exists".into(),
+        ));
+    }
+    let kind = match scope {
+        records::foreign_memory::ForeignOwnerScope::Project => FileKind::Reliquary,
+        records::foreign_memory::ForeignOwnerScope::User => FileKind::Phylactery,
+    };
+    let owner = Container::open_writer_as(source, kind)?;
+    let candidate = owner.upgrade_foreign_copy(target, None)?;
+    owner.verify_foreign_upgrade(&candidate)?;
+    drop(candidate);
+    drop(owner);
+    match kind {
+        FileKind::Reliquary => drop(RelWriter::open_path_current(target)?),
+        FileKind::Phylactery => drop(PhyWriter::open_path_current(target)?),
+    }
+    Ok(())
+}
+pub fn is_foreign_staged_copy(
+    path: &std::path::Path,
+    scope: records::foreign_memory::ForeignOwnerScope,
+) -> Result<bool, OwnerSessionError> {
+    use reliquary_container::{Container, FOREIGN_2_3, FileKind};
+    let kind = match scope {
+        records::foreign_memory::ForeignOwnerScope::Project => FileKind::Reliquary,
+        records::foreign_memory::ForeignOwnerScope::User => FileKind::Phylactery,
+    };
+    Ok(Container::open_read_only_as(path, kind)?.version() == FOREIGN_2_3)
+}

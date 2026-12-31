@@ -393,6 +393,7 @@ pub(crate) fn pointer_free_frame(magic: &[u8]) -> bool {
             | b"RELFECO1"
             | b"RELFDIN1"
             | b"RELFDST1"
+            | b"RELFAUD1"
             | b"RELFCOH1"
             | b"RELFFB01"
             | b"RELMBOD1"

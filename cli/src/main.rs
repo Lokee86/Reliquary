@@ -46,7 +46,7 @@ REL COMMANDS:
     verify <PATH> [--stdin]
     repair-tail <PATH> [--stdin]
     import <PATH> --source <FILE> --format <chatgpt|normalized> [--start <TIME> --end <TIME>]
-    migrate <PATH> --format mem0 --source <JSON> --mapping <JSON> [--phy <PATH>] [--dry-run|--apply]
+    migrate <PATH> --format mem0 --source <JSON> --mapping <JSON> [--phy <PATH>] [--dry-run|--stage-rel <PATH> [--stage-phy <PATH>]|--apply --staged --accept-linked-erasure-hold --as-of <DATE> [--config <PATH>]]
     process <PATH> --config <FILE> --until <idle|ready|entity-resolution> [--import <ID>] [--phy <PHY>] [--manual-system NAME] [--live-status]
     work <status|stop> <PATH> [--import <ID>]
     work resume <PATH> [--import <ID>] [--live-status] ...

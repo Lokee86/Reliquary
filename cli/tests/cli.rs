@@ -918,6 +918,102 @@ fn option_values_starting_with_dash_and_json_literal_are_preserved() {
 }
 
 #[test]
+fn mem0_foreign_staging_preserves_native_owners_and_refuses_direct_apply() {
+    let temp = Temp::new("mem0-stage-copies");
+    let rel = temp.path("original.rel");
+    let phy = temp.path("original.phy");
+    let staged_rel = temp.path("staged.rel");
+    let staged_phy = temp.path("staged.phy");
+    let source = temp.path("source.json");
+    let mapping = temp.path("mapping.json");
+    Rel::create(&rel).unwrap();
+    Phylactery::create(&phy).unwrap();
+    fs::write(&source,serde_json::to_vec(&serde_json::json!({"results":[
+        {"id":"a","memory":"The workshop has a blue door.","agent_id":"workshop","categories":["project","constraints"],"created_at":"2025-02-01T12:00:00Z"},
+        {"id":"b","memory":"I like tea.","user_id":"chosen-user","categories":["food_preferences","health"],"created_at":"2025-02-01T12:00:00Z"}
+    ]})).unwrap()).unwrap();
+    fs::write(&mapping,serde_json::to_vec(&serde_json::json!({"source_namespace":"synthetic","source_flavor":"oss_v3","project_memory_ids":["a"],"private_user_id":"chosen-user"})).unwrap()).unwrap();
+    let rel_before = fs::read(&rel).unwrap();
+    let phy_before = fs::read(&phy).unwrap();
+    let args = [
+        "rel",
+        "migrate",
+        rel.to_str().unwrap(),
+        "--format",
+        "mem0",
+        "--source",
+        source.to_str().unwrap(),
+        "--mapping",
+        mapping.to_str().unwrap(),
+        "--phy",
+        phy.to_str().unwrap(),
+    ];
+    let refused = command(
+        &[
+            args.as_slice(),
+            &[
+                "--apply",
+                "--staged",
+                "--accept-linked-erasure-hold",
+                "--as-of",
+                "2026-12-30",
+            ],
+        ]
+        .concat(),
+    );
+    assert!(!refused.status.success());
+    assert_eq!(fs::read(&rel).unwrap(), rel_before);
+    assert_eq!(fs::read(&phy).unwrap(), phy_before);
+    let output = command(
+        &[
+            args.as_slice(),
+            &[
+                "--stage-rel",
+                staged_rel.to_str().unwrap(),
+                "--stage-phy",
+                staged_phy.to_str().unwrap(),
+            ],
+        ]
+        .concat(),
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["mode"],
+        "stage_copy"
+    );
+    assert!(
+        reliquary_memory::is_foreign_staged_owner(&staged_rel, reliquary_memory::OwnerKind::Rel)
+            .unwrap()
+    );
+    assert!(
+        reliquary_memory::is_foreign_staged_owner(
+            &staged_phy,
+            reliquary_memory::OwnerKind::Phylactery
+        )
+        .unwrap()
+    );
+    assert_eq!(fs::read(&rel).unwrap(), rel_before);
+    assert_eq!(fs::read(&phy).unwrap(), phy_before);
+    let again = command(
+        &[
+            args.as_slice(),
+            &[
+                "--stage-rel",
+                staged_rel.to_str().unwrap(),
+                "--stage-phy",
+                staged_phy.to_str().unwrap(),
+            ],
+        ]
+        .concat(),
+    );
+    assert!(!again.status.success());
+}
+
+#[test]
 fn mem0_migration_preview_classifications_and_private_routing() {
     let temp = Temp::new("mem0-migration");
     let rel = temp.path("project.rel");

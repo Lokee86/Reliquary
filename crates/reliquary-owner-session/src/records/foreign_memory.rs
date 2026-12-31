@@ -888,6 +888,125 @@ pub struct ForeignDreamStageStatus {
     pub complete: usize,
 }
 
+/// Foreign audit output is intentionally not a native Observation/Ego or
+/// an assertion of the owner's identity. References resolve to exact source
+/// receipts and body coordinates; the original body is never duplicated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForeignAuditKind {
+    Perception,
+    Ego,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForeignAuditField {
+    Title,
+    Content,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignAuditSource {
+    pub memory: crate::DreamMemoryCut,
+    pub receipt_digest: [u8; 32],
+    pub archived: bool,
+    pub title_bytes: u32,
+    pub content_bytes: u32,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignAuditCapture {
+    pub owner: [u8; 16],
+    pub cohort: [u8; 32],
+    pub scope: ForeignOwnerScope,
+    pub memory_version: u64,
+    pub graph_version: u64,
+    pub sources: Vec<ForeignAuditSource>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignAuditCitation {
+    pub memory: MemoryId,
+    pub receipt_digest: [u8; 32],
+    pub body: MemoryBodyId,
+    pub revision: u64,
+    pub field: ForeignAuditField,
+    pub span: [u32; 2],
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignAuditOutput {
+    pub statement: String,
+    pub subject: Option<String>,
+    pub status: String,
+    pub time_scope: String,
+    pub citations: Vec<ForeignAuditCitation>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignAuditReceipt {
+    pub capture: ForeignAuditCapture,
+    pub kind: ForeignAuditKind,
+    pub routes: Vec<String>,
+    pub route_contract_digests: Vec<Option<[u8; 32]>>,
+    pub exposure: Vec<ForeignAuditCitation>,
+    pub outputs: Vec<ForeignAuditOutput>,
+}
+impl ForeignAuditReceipt {
+    pub(crate) fn encode(&self) -> Result<Vec<u8>, String> {
+        if self.capture.sources.is_empty()
+            || self.capture.sources.len() > 125
+            || self.routes.len() > 4
+            || self.routes.is_empty()
+            || self.route_contract_digests.len() != self.routes.len()
+            || self
+                .routes
+                .iter()
+                .any(|r| r.trim().is_empty() || r.len() > 256)
+            || self.exposure.len() > 1024
+            || self.outputs.len() > 1024
+            || self.outputs.iter().any(|o| {
+                o.statement.trim().is_empty()
+                    || o.statement.len() > 4096
+                    || o.subject
+                        .as_ref()
+                        .is_some_and(|s| s.trim().is_empty() || s.len() > 160)
+                    || o.subject.is_some() != (self.kind == ForeignAuditKind::Ego)
+                    || !(matches!(
+                        o.status.as_str(),
+                        "observed" | "planned" | "requested" | "possible" | "expected"
+                    ) || (o.status == "reported"
+                        && self.kind == ForeignAuditKind::Ego
+                        && self.capture.scope == ForeignOwnerScope::User
+                        && o.time_scope == "unspecified"))
+                    || !matches!(
+                        o.time_scope.as_str(),
+                        "past" | "current" | "future" | "unspecified"
+                    )
+                    || o.citations.is_empty()
+                    || o.citations.len() > 8
+            })
+        {
+            return Err("invalid foreign audit receipt".into());
+        }
+        let mut frame = b"RELFAUD1".to_vec();
+        frame.extend(serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        if frame.len() > 4 * 1024 * 1024 {
+            return Err("foreign audit receipt exceeds bound".into());
+        }
+        Ok(frame)
+    }
+    pub(crate) fn decode(frame: &[u8]) -> Result<Self, String> {
+        if !frame.starts_with(b"RELFAUD1") || frame.len() > 4 * 1024 * 1024 {
+            return Err("invalid foreign audit marker".into());
+        }
+        let v: Self = serde_json::from_slice(&frame[8..]).map_err(|e| e.to_string())?;
+        if v.encode()? != frame {
+            return Err("noncanonical foreign audit receipt".into());
+        }
+        Ok(v)
+    }
+}
+
 /// Explicit, exact request to terminally retire a foreign source Memory.
 /// Unlike native retirement this requires foreign source identity, an owner
 /// management grant and source receipt proof, never native direct authority.

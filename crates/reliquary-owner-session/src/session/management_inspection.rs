@@ -25,6 +25,60 @@ impl RelSession {
 }
 
 impl ManagementRead<'_> {
+    pub fn foreign_admission_enabled(&self) -> bool {
+        self.common.foreign_memory.enabled
+    }
+    pub fn foreign_entity_coverage(
+        &self,
+        id: MemoryId,
+    ) -> Option<&crate::records::foreign_memory::ForeignEntityCoverageRequest> {
+        self.common.foreign_memory.foreign_entity_coverage(id)
+    }
+    pub fn foreign_audit_capture(
+        &self,
+        cohort: [u8; 32],
+    ) -> Result<crate::records::foreign_memory::ForeignAuditCapture, OwnerSessionError> {
+        self.common.foreign_memory.audit_capture(
+            cohort,
+            &self.common.memories,
+            self.common.memories.memory_version(),
+            self.common.graph.graph_version(),
+        )
+    }
+    pub fn foreign_audit_receipt(
+        &self,
+        cohort: [u8; 32],
+        kind: crate::records::foreign_memory::ForeignAuditKind,
+    ) -> Option<&crate::records::foreign_memory::ForeignAuditReceipt> {
+        self.common.foreign_memory.audit_receipt(cohort, kind)
+    }
+    /// Foreign-only inspection, not native direct evidence.
+    pub fn foreign_audit_body(
+        &self,
+        source: &crate::records::foreign_memory::ForeignAuditSource,
+    ) -> Result<MemoryBody, OwnerSessionError> {
+        let receipt = self
+            .common
+            .foreign_memory
+            .receipt(source.memory.id)
+            .ok_or(OwnerSessionError::ManagementMissing)?;
+        if receipt.digest().map_err(OwnerSessionError::Record)? != source.receipt_digest {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
+        let (record, body) = self
+            .common
+            .memories
+            .revision_projection(source.memory.id, Some(source.memory.revision))?;
+        if record.body_id != source.memory.body_id
+            || record.authority_kind != crate::records::foreign_memory::FOREIGN_AUTHORITY_KIND
+        {
+            return Err(OwnerSessionError::ManagementEvidence);
+        }
+        Ok(body
+            .ok_or(OwnerSessionError::ManagementMissing)?
+            .into_owned())
+    }
+
     pub fn foreign_cohort_status(
         &self,
         id: [u8; 32],

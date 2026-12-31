@@ -164,7 +164,8 @@ Use `config schema` for a JSON Schema for editors. Preview additionally checks b
 | Command | Options | Result |
 | --- | --- | --- |
 | rel migrate PATH --format mem0 --source FILE --mapping FILE [--phy PATH] [--dry-run] | Default read-only preview. Destination owner files must already exist. | JSON source and mapping digests, source rows and dispositions, destination identities, missing/unmapped fields and incompatible vectors. |
-| rel migrate PATH --format mem0 --source FILE --mapping FILE [--phy PATH] --apply | Explicit adoption of the previewable mapped records. Cannot combine apply and dry-run. | JSON per-row durable import/duplicate/skip counts. A conflict refuses import and returns a nonzero exit. No inference or Archive processing. |
+| rel migrate PATH --format mem0 --source FILE --mapping FILE [--phy PATH] --stage-rel PATH [--stage-phy PATH] | Explicit verified copy creation. Existing output paths refuse. | Separate 2.3 evaluation copies; original files unchanged. |
+| rel migrate STAGED_PATH --format mem0 --source FILE --mapping FILE [--phy STAGED_PATH] --apply --staged --accept-linked-erasure-hold --as-of DATE [--config PATH] | Bounded draft staged-copy evaluation using configured routes. Native paths refuse before opening a writer. No active adoption. | Per-stage admission, Entity, destination vectors, Dream, ordinary foreign Perception and foreign Ego counts. Holds return nonzero and keep staged progress. Individual linked/derived erasure is not yet possible. No source replacement, native Archive/Insomnia or Identity authority. |
 
 See the [operator migration guide](../operator-workflow.md#migrate-existing-memories-from-another-platform) for the supported Mem0 result shape, explicit mapping grammar, bounds, replay behavior, and compatibility matrix. This command is distinct from conversation import.
 
