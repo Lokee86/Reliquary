@@ -17,6 +17,8 @@ use std::{
     },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(test)]
+mod background_retry_tests;
 mod managed;
 #[cfg(test)]
 mod tests;
@@ -1273,74 +1275,7 @@ impl ImportLifecycle {
                     ProcessingState::BackgroundReady | ProcessingState::Ready
                 );
                 if !cohort_ready {
-                    checkpoint.disposition = match report.state {
-                        ProcessingState::Stopped => ImportLifecycleDisposition::Paused,
-                        ProcessingState::Held => ImportLifecycleDisposition::Held,
-                        ProcessingState::Failed => ImportLifecycleDisposition::Failed,
-                        _ => ImportLifecycleDisposition::Deferred,
-                    };
-                    checkpoint.diagnostic_code = report
-                        .blocked
-                        .as_ref()
-                        .or(report.retry.as_ref())
-                        .map(|d| d.code().as_str().to_owned())
-                        .or_else(|| match checkpoint.disposition {
-                            ImportLifecycleDisposition::Held => Some("processing_held".into()),
-                            ImportLifecycleDisposition::Paused => Some("processing_paused".into()),
-                            ImportLifecycleDisposition::Failed => Some("processing_failed".into()),
-                            _ => None,
-                        });
-                    checkpoint.retry_at_unix_ms = report
-                        .provider_retry_ms
-                        .or(report.insomnia.next_retry_ms)
-                        .map(|delay| now_ms().map(|now| now.saturating_add(delay)))
-                        .transpose()?;
-                    // Insomnia owns its durable per-Episode retry budgets.
-                    // A later native stage failure needs its separate bounded
-                    // cohort retry budget; otherwise unreconciled accepted
-                    // outputs would trigger an immediate supervisor loop.
-                    if checkpoint.disposition == ImportLifecycleDisposition::Deferred {
-                        if let Some(stage) = report.stages.iter().find(|stage| {
-                            matches!(
-                                stage.state,
-                                StageState::Deferred
-                                    | StageState::Failed
-                                    | StageState::NotConfigured
-                            ) && stage.stage != ImportStage::Relationship
-                        }) {
-                            if let Some(detail) = report
-                                .retry
-                                .filter(|d| d.is_processing_retry() && !d.blocks_provider())
-                            {
-                                let key = format!("native_{}", stage_name(stage.stage));
-                                let count = checkpoint.retry_counts.entry(key).or_default();
-                                *count = count.saturating_add(1);
-                                checkpoint.diagnostic_code = Some(detail.code().as_str().into());
-                                if *count >= MAX_RETRIES {
-                                    checkpoint.disposition = ImportLifecycleDisposition::Held;
-                                    checkpoint.retry_at_unix_ms = None;
-                                } else {
-                                    let fallback_ms = 1000u64 << count.saturating_sub(1);
-                                    let requested_ms = detail.retry_delay().map_or(0, |delay| {
-                                        u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)
-                                    });
-                                    let next =
-                                        now_ms()?.saturating_add(fallback_ms.max(requested_ms));
-                                    checkpoint.retry_at_unix_ms = Some(
-                                        checkpoint.retry_at_unix_ms.map_or(next, |at| at.max(next)),
-                                    );
-                                }
-                            } else {
-                                checkpoint.disposition = ImportLifecycleDisposition::Held;
-                                checkpoint.diagnostic_code = Some("processing_incomplete".into());
-                                checkpoint.retry_at_unix_ms = None;
-                            }
-                        } else if report.insomnia.due == 0 && checkpoint.retry_at_unix_ms.is_none()
-                        {
-                            checkpoint.disposition = ImportLifecycleDisposition::Held;
-                            checkpoint.diagnostic_code = Some("processing_incomplete".into());
-                        }
-                    }
+                    record_native_background_outcome(&mut checkpoint, &report, now_ms()?);
                     publish(&mut journal, &checkpoint)?;
                     return Ok(journal.status);
                 }
@@ -1769,6 +1704,75 @@ fn managed_stage_receipt(
         not_requested: count(ManagedOwnerDisposition::NotRequested),
         deferred_source_episodes: 0,
         held_source_episodes: 0,
+    }
+}
+
+fn record_native_background_outcome(
+    checkpoint: &mut BackgroundCheckpoint,
+    report: &ProcessingReport,
+    now: u64,
+) {
+    checkpoint.disposition = match report.state {
+        ProcessingState::Stopped => ImportLifecycleDisposition::Paused,
+        ProcessingState::Held => ImportLifecycleDisposition::Held,
+        ProcessingState::Failed => ImportLifecycleDisposition::Failed,
+        _ => ImportLifecycleDisposition::Deferred,
+    };
+    checkpoint.diagnostic_code = report
+        .blocked
+        .as_ref()
+        .or(report.retry.as_ref())
+        .map(|d| d.code().as_str().to_owned())
+        .or_else(|| match checkpoint.disposition {
+            ImportLifecycleDisposition::Held => Some("processing_held".into()),
+            ImportLifecycleDisposition::Paused => Some("processing_paused".into()),
+            ImportLifecycleDisposition::Failed => Some("processing_failed".into()),
+            _ => None,
+        });
+    checkpoint.retry_at_unix_ms = report
+        .provider_retry_ms
+        .or(report.insomnia.next_retry_ms)
+        .map(|delay| now.saturating_add(delay));
+    // Insomnia owns its durable per-Episode retry budgets.
+    // A later native stage failure needs its separate bounded
+    // cohort retry budget; otherwise unreconciled accepted
+    // outputs would trigger an immediate supervisor loop.
+    if checkpoint.disposition == ImportLifecycleDisposition::Deferred {
+        if let Some(stage) = report.stages.iter().find(|stage| {
+            matches!(
+                stage.state,
+                StageState::Deferred | StageState::Failed | StageState::NotConfigured
+            ) && stage.stage != ImportStage::Relationship
+        }) {
+            if let Some(detail) = report
+                .retry
+                .filter(|d| d.is_processing_retry() && !d.blocks_provider())
+            {
+                let key = format!("native_{}", stage_name(stage.stage));
+                let count = checkpoint.retry_counts.entry(key).or_default();
+                *count = count.saturating_add(1);
+                checkpoint.diagnostic_code = Some(detail.code().as_str().into());
+                if *count >= MAX_RETRIES {
+                    checkpoint.disposition = ImportLifecycleDisposition::Held;
+                    checkpoint.retry_at_unix_ms = None;
+                } else {
+                    let fallback_ms = 1000u64 << count.saturating_sub(1);
+                    let requested_ms = detail.retry_delay().map_or(0, |delay| {
+                        u64::try_from(delay.as_millis()).unwrap_or(u64::MAX)
+                    });
+                    let next = now.saturating_add(fallback_ms.max(requested_ms));
+                    checkpoint.retry_at_unix_ms =
+                        Some(checkpoint.retry_at_unix_ms.map_or(next, |at| at.max(next)));
+                }
+            } else {
+                checkpoint.disposition = ImportLifecycleDisposition::Held;
+                checkpoint.diagnostic_code = Some("processing_incomplete".into());
+                checkpoint.retry_at_unix_ms = None;
+            }
+        } else if report.insomnia.due == 0 && checkpoint.retry_at_unix_ms.is_none() {
+            checkpoint.disposition = ImportLifecycleDisposition::Held;
+            checkpoint.diagnostic_code = Some("processing_incomplete".into());
+        }
     }
 }
 
