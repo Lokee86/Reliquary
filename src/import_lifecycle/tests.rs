@@ -202,6 +202,7 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
     };
     let (gateway, _, instance) = open();
     let stop = AtomicBool::new(false);
+    let started = std::time::Instant::now();
     let status = lifecycle
         .run(
             &gateway,
@@ -210,9 +211,11 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
             &request,
             &stop,
             |_, report, _| {
-                if report.is_some_and(|report| {
-                    report.insomnia.complete == 1 && report.insomnia.retrying > 0
-                }) {
+                if started.elapsed() > Duration::from_secs(30)
+                    || report.is_some_and(|report| {
+                        report.insomnia.complete == 1 && report.insomnia.retrying > 0
+                    })
+                {
                     stop.store(true, Ordering::Release);
                 }
             },
@@ -277,5 +280,176 @@ fn reopened_lifecycle_finishes_eligible_work_and_preserves_isolated_hold() {
     assert_eq!(
         lifecycle.status(&instance, &request).unwrap().unwrap(),
         status
+    );
+}
+
+struct FlakyEmbedding(Arc<AtomicBool>);
+impl EmbeddingEndpoint for FlakyEmbedding {
+    fn model(&self) -> Option<&str> {
+        Some("fixture")
+    }
+    fn dimensions(&self) -> u32 {
+        2
+    }
+    fn normalization(&self) -> EmbeddingNormalization {
+        EmbeddingNormalization::L2
+    }
+    fn supports_bounded_embedding(&self) -> bool {
+        true
+    }
+    fn embed_bounded(
+        &self,
+        mode: EmbeddingMode,
+        inputs: &[String],
+        _max_response_bytes: usize,
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        self.embed(mode, inputs)
+    }
+    fn embed(
+        &self,
+        _: EmbeddingMode,
+        inputs: &[String],
+    ) -> Result<Vec<Vec<f32>>, EmbeddingEndpointError> {
+        if self.0.load(Ordering::Acquire) {
+            Ok(vec![vec![1.0, 0.0]; inputs.len()])
+        } else {
+            Err(EmbeddingEndpointError::HttpStatus(429))
+        }
+    }
+}
+
+#[test]
+fn later_stage_retry_journal_survives_reopen_without_reextracting() {
+    fs::create_dir_all(".test-tmp").unwrap();
+    let temp = tempfile::tempdir_in(".test-tmp").unwrap();
+    let rel_path = temp.path().join("fixture.rel");
+    let source = temp.path().join("fixture.json");
+    drop(Rel::create(&rel_path).unwrap());
+    let open = || {
+        let gateway = Gateway::new();
+        let owner = gateway
+            .mount_rel(&Rel::open(&rel_path).unwrap(), true)
+            .unwrap();
+        let token = "lifecycle-vector-fixture-credential-01234567890123456789";
+        let (adapter, _) = TrustedHostAdmission::new([HostCredentialBinding::new(
+            "fixture",
+            token,
+            [OwnerGrant::OperateRel(owner)],
+        )])
+        .install(&gateway)
+        .unwrap();
+        let instance = adapter.authenticate(token).unwrap();
+        (gateway, owner, instance)
+    };
+    fs::write(&source,json!({
+        "schema":"reliquary-native-live-2day-v1","window_start":"1970-01-01T00:00:01Z","window_end_exclusive":"1970-01-01T00:00:04Z",
+        "conversations":[{"id":"a","title":"First"}],
+        "turns":[{"conversation_id":"a","id":"a1","role":"user","timestamp_ns":1000000001i64,"content":"first fixture","branch_id":"main","canonical":true}],
+        "branches":[{"conversation_id":"a","id":"main","leaf_node_id":"a1","canonical":true}],
+        "episodes":[{"conversation_id":"a","start_node_id":"a1","end_node_id":"a1","turn_count":1}]
+    }).to_string()).unwrap();
+    let (gateway, owner, instance) = open();
+    let staged = instance
+        .stage_native_import(
+            owner,
+            NativeImportPlan::from_path(&source, NativeImportFormat::Normalized, None).unwrap(),
+        )
+        .unwrap();
+    let calls = Arc::new(Mutex::new(BTreeMap::new()));
+    let allow = Arc::new(AtomicBool::new(false));
+    let runtime = || {
+        ConfiguredRuntime::hosted(
+            Arc::new(Endpoint {
+                calls: calls.clone(),
+                release: Arc::new(AtomicBool::new(true)),
+            }),
+            Arc::new(FlakyEmbedding(allow.clone())),
+            HostedInferenceIdentity::new(
+                "fixture",
+                "fixture",
+                "fixture",
+                "fixture",
+                2,
+                HostedEmbeddingInputSemantics::Shared,
+                EmbeddingNormalization::L2,
+            )
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let lifecycle = ImportLifecycle::new(temp.path()).unwrap();
+    let mut request = ImportLifecycleRequest {
+        owner,
+        import_id: staged.import_id,
+        destination: None,
+        plan: ImportLifecyclePlan::default(),
+        resume_paused: false,
+    };
+    let stop = AtomicBool::new(false);
+    let status = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime(),
+            &request,
+            &stop,
+            |status, _, _| {
+                if status.disposition == ImportLifecycleDisposition::Deferred {
+                    stop.store(true, Ordering::Release);
+                }
+            },
+        )
+        .unwrap();
+    assert_eq!(status.disposition, ImportLifecycleDisposition::Paused);
+    assert_eq!(status.retry_counts.get("vectors"), Some(&1), "{status:?}");
+    assert!(status.retry_at_unix_ms.is_some());
+    assert_eq!(
+        instance
+            .processing_status(owner, Some(&request.import_id))
+            .unwrap()
+            .complete,
+        1
+    );
+    assert_eq!(calls.lock().unwrap()["first"], 1);
+    drop(instance);
+    drop(gateway);
+    drop(lifecycle);
+    fs::remove_file(source).unwrap();
+    let (gateway, _, instance) = open();
+    let lifecycle = ImportLifecycle::new(temp.path()).unwrap();
+    assert_eq!(
+        lifecycle.status(&instance, &request).unwrap().unwrap(),
+        status
+    );
+    allow.store(true, Ordering::Release);
+    request.resume_paused = true;
+    let completed = lifecycle
+        .run(
+            &gateway,
+            &instance,
+            &runtime(),
+            &request,
+            &AtomicBool::new(false),
+            |_, _, _| {},
+        )
+        .unwrap();
+    assert_eq!(
+        completed.disposition,
+        ImportLifecycleDisposition::Complete,
+        "{completed:?}"
+    );
+    assert_eq!(completed.retry_counts.get("vectors"), Some(&1));
+    assert_eq!(
+        calls.lock().unwrap()["first"],
+        1,
+        "a completed Episode must not be extracted after later-stage recovery"
+    );
+    assert_eq!(
+        instance
+            .native_import_status(owner, &request.import_id)
+            .unwrap()
+            .unwrap()
+            .state,
+        NativeImportState::Completed
     );
 }

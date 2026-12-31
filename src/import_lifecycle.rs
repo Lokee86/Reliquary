@@ -88,6 +88,7 @@ struct Journal {
 
 pub struct ImportLifecycle {
     profile: PathBuf,
+    managed_wait: Duration,
 }
 
 struct Lease(PathBuf);
@@ -132,7 +133,19 @@ impl ImportLifecycle {
                 return Err(invalid("import lifecycle profile must be private"));
             }
         }
-        Ok(Self { profile })
+        Ok(Self {
+            profile,
+            managed_wait: Duration::from_secs(86400),
+        })
+    }
+
+    /// Bound how long a single managed invocation may wait without claiming success.
+    pub fn with_managed_wait(mut self, wait: Duration) -> Result<Self, ProductError> {
+        if !(Duration::from_secs(1)..=Duration::from_secs(86400)).contains(&wait) {
+            return Err(invalid("managed lifecycle wait must be 1..86400 seconds"));
+        }
+        self.managed_wait = wait;
+        Ok(self)
     }
 
     fn path(&self, request: &ImportLifecycleRequest) -> PathBuf {
@@ -326,6 +339,15 @@ impl ImportLifecycle {
             Option<&ManagedAuditStatus>,
         ),
     ) -> Result<ImportLifecycleStatus, ProductError> {
+        if request.plan.perception || request.plan.ego {
+            gateway.require_dedicated_import_gateway(
+                instance,
+                request.owner,
+                request
+                    .destination
+                    .ok_or_else(|| invalid("managed lifecycle requires PHY"))?,
+            )?;
+        }
         let (mut journal, is_new) = self.prepare(instance, request, request.resume_paused)?;
         let path = self.path(request);
         let active = ACTIVE.get_or_init(|| Mutex::new(BTreeSet::new()));
@@ -345,8 +367,11 @@ impl ImportLifecycle {
         }
         if request.resume_paused
             && (journal.status.disposition == ImportLifecycleDisposition::Paused
-                || (journal.status.disposition == ImportLifecycleDisposition::Held
-                    && journal.status.diagnostic_code.as_deref() != Some("stage_retry_exhausted")))
+                || (matches!(
+                    journal.status.disposition,
+                    ImportLifecycleDisposition::Held | ImportLifecycleDisposition::Failed
+                ) && journal.status.diagnostic_code.as_deref()
+                    != Some("stage_retry_exhausted")))
         {
             journal.status.disposition = ImportLifecycleDisposition::Running;
             self.persist(request, &journal)?;
@@ -421,6 +446,7 @@ impl ImportLifecycle {
                     &self.profile,
                     journal.status.phase,
                     stop,
+                    self.managed_wait,
                     |status| observe(&journal.status, None, Some(status)),
                 ),
                 ImportLifecyclePhase::Complete => Ok(Attempt::Complete),

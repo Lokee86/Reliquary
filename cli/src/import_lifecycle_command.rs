@@ -43,6 +43,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             ("--ego", false),
             ("--resume-paused", false),
             ("--lifecycle-status", false),
+            ("--wait-seconds", false),
         ],
     )?;
     let id = required_option(args, "--import")?;
@@ -84,6 +85,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
         plan,
         &path,
         args.iter().any(|arg| arg == "--resume-paused"),
+        number_option::<u64>(args, "--wait-seconds")?,
     )
 }
 
@@ -94,8 +96,10 @@ pub(crate) fn run_staged(
     plan: ImportLifecyclePlan,
     path: &Path,
     resume_paused: bool,
+    wait_seconds: Option<u64>,
 ) -> Result<Value, ProductError> {
-    let lifecycle = ImportLifecycle::new(path)?;
+    let lifecycle = ImportLifecycle::new(path)?
+        .with_managed_wait(Duration::from_secs(wait_seconds.unwrap_or(86400)))?;
     let request = ImportLifecycleRequest {
         owner: host.rel,
         import_id: id.into(),

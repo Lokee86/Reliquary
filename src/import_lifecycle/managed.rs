@@ -41,6 +41,7 @@ pub(super) fn run(
     profile: &Path,
     phase: ImportLifecyclePhase,
     stop: &AtomicBool,
+    wait: Duration,
     mut observe: impl FnMut(&ManagedAuditStatus),
 ) -> Result<Attempt, ProductError> {
     let phy = request
@@ -100,38 +101,54 @@ pub(super) fn run(
                     item.workflow == LiveWorkflow::Ego
                 }
             };
-            let diagnostics = rel
-                .items
-                .iter()
-                .chain(private.items.iter())
-                .filter(|item| relevant(item));
             let mut retry = None;
-            for item in diagnostics {
-                if let Some(detail) = item.diagnostic {
-                    if matches!(item.state, LiveState::Held | LiveState::Failed)
-                        && detail.code() != DiagnosticCode::AuditCadence
-                    {
-                        if item.state == LiveState::Held
-                            || detail.blocks_provider()
-                            || !detail.is_processing_retry()
+            let mut isolated = [None, None];
+            for (index, snapshot) in [&rel, &private].into_iter().enumerate() {
+                for item in snapshot.items.iter().filter(|item| relevant(item)) {
+                    if let Some(detail) = item.diagnostic {
+                        if matches!(item.state, LiveState::Held | LiveState::Failed)
+                            && detail.code() != DiagnosticCode::AuditCadence
                         {
-                            return Ok(Attempt::Held(detail.code().as_str()));
+                            if detail.blocks_provider() {
+                                return Ok(Attempt::Held(detail.code().as_str()));
+                            }
+                            if item.state == LiveState::Held || !detail.is_processing_retry() {
+                                isolated[index] = Some(detail.code().as_str());
+                            }
                         }
-                    }
-                    if matches!(item.state, LiveState::Retrying | LiveState::Failed)
-                        && detail.is_processing_retry()
-                    {
-                        let delay = item
-                            .retry_in_ms
-                            .map(Duration::from_millis)
-                            .unwrap_or_default()
-                            .max(detail.retry_delay().unwrap_or_default());
-                        if retry.is_none_or(|(_, previous)| delay > previous) {
-                            retry = Some((detail, delay));
+                        if matches!(item.state, LiveState::Retrying | LiveState::Failed)
+                            && detail.is_processing_retry()
+                        {
+                            let delay = item
+                                .retry_in_ms
+                                .map(Duration::from_millis)
+                                .unwrap_or_default()
+                                .max(detail.retry_delay().unwrap_or_default());
+                            if retry.is_none_or(|(_, previous)| delay > previous) {
+                                retry = Some((detail, delay));
+                            }
                         }
+                    } else if matches!(item.state, LiveState::Held | LiveState::Failed) {
+                        isolated[index] = Some("managed_stage_held");
                     }
-                } else if matches!(item.state, LiveState::Held | LiveState::Failed) {
-                    return Ok(Attempt::Held("managed_stage_held"));
+                }
+            }
+            if isolated.iter().any(Option::is_some) {
+                let ordinary_idle = |snapshot: &LiveStatusSnapshot, shared| {
+                    if perception {
+                        workflow_idle(snapshot, LiveWorkflow::Perception, false)
+                            && workflow_idle(snapshot, LiveWorkflow::Audit, false)
+                    } else {
+                        workflow_idle(snapshot, LiveWorkflow::Ego, shared)
+                    }
+                };
+                if (isolated[0].is_some() || ordinary_idle(&rel, false))
+                    && (isolated[1].is_some()
+                        || ordinary_idle(&private, durable.phy_ego_shared_idle))
+                {
+                    return Ok(Attempt::Held(
+                        isolated.into_iter().flatten().next().expect("checked hold"),
+                    ));
                 }
             }
             if let Some((detail, delay)) = retry {
@@ -160,7 +177,7 @@ pub(super) fn run(
             } else {
                 idle_since = None;
             }
-            if started.elapsed() >= Duration::from_secs(86400) {
+            if started.elapsed() >= wait {
                 return Ok(Attempt::Held("managed_work_wait_elapsed"));
             }
             std::thread::sleep(Duration::from_millis(250));

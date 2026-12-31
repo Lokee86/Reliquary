@@ -171,6 +171,33 @@ impl Gateway {
         self.bind_perception_routes(runtime).map(|_| ())
     }
 
+    /// A managed import must not activate routes for unrelated mounted owners.
+    pub(crate) fn require_dedicated_import_gateway(
+        &self,
+        instance: &Instance,
+        rel: OwnerId,
+        phy: OwnerId,
+    ) -> Result<(), ProductError> {
+        if !Arc::ptr_eq(&self.perception, &instance.gateway.perception) {
+            return Err(ProductError::invalid(
+                "managed lifecycle Instance belongs to another Gateway",
+            ));
+        }
+        let mounts = self.mounted.lock().map_err(|_| {
+            ProductError::new(
+                ProductErrorKind::Unavailable,
+                "managed lifecycle mount registry unavailable",
+            )
+        })?;
+        if mounts.keys().any(|owner| *owner != rel && *owner != phy) {
+            return Err(ProductError::new(
+                ProductErrorKind::Conflict,
+                "managed lifecycle requires a dedicated REL and PHY Gateway",
+            ));
+        }
+        Ok(())
+    }
+
     /// Bind only Perception in a dedicated managed-stage host. Dream and Identity
     /// routes are not started by this command.
     pub fn set_perception_only_runtime(

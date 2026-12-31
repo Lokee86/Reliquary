@@ -18,6 +18,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             ("--managed", false),
             ("--perception", false),
             ("--ego", false),
+            ("--wait-seconds", false),
             ("--dry-run", false),
         ],
     )?;
@@ -49,6 +50,14 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
     }
     if (lifecycle_plan.perception || lifecycle_plan.ego) && option(args, "--phy").is_none() {
         return Err(invalid("managed import requires --phy"));
+    }
+    let managed_wait = number_option::<u64>(args, "--wait-seconds")?;
+    if managed_wait.is_some_and(|wait| !(1..=86400).contains(&wait))
+        || (managed_wait.is_some() && !process)
+    {
+        return Err(invalid(
+            "--wait-seconds requires --process and a value from 1 to 86400",
+        ));
     }
     let configured = if process {
         Some(operational::runtime(operational::config_path(args))?)
@@ -90,6 +99,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, ProductError> {
             lifecycle_plan,
             &crate::import_lifecycle_command::profile_path(args),
             false,
+            managed_wait,
         ) {
             Ok(result) => result,
             Err(error) => json!({"ok":false,"error":error_json(&error)}),
