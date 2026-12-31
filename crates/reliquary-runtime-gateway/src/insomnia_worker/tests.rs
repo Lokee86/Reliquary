@@ -1550,7 +1550,7 @@ fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() 
     let import_id = staged.import_id.as_str();
 
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let run = |gateway: &Gateway, actor: Arc<Instance>, owner, foreground| {
+    let run = |gateway: &Gateway, actor: Arc<Instance>, owner, foreground: bool| {
         gateway
             .start_processing_with_mode(
                 actor,
