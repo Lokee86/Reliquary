@@ -472,9 +472,7 @@ impl RelWriter {
             || stored.attempt_count == 0
             || !matches_active_work(stored, &claim.work)
             || stored.lease_token.is_none()
-            || stored
-                .lease_expires_ns
-                .is_none_or(|expires| expires <= now_ns)
+            || stored.lease_expires_ns.is_none()
             || now_ns < stored.updated_at_ns
             || now_ns < claim.started_at_ns
             || claim.episode.id.0 != stored.episode_id.0
@@ -489,6 +487,12 @@ impl RelWriter {
             return Err(OwnerSessionError::Insomnia(
                 InsomniaError::UnacceptedEpisode,
             ));
+        }
+        if stored
+            .lease_expires_ns
+            .is_some_and(|expires| expires <= now_ns)
+        {
+            return Err(InsomniaError::LeaseExpired.into());
         }
         Ok(())
     }

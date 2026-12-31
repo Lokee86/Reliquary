@@ -54,6 +54,9 @@ fn parse_answer(response: &Value, candidates: &[EntityCandidate]) -> Option<Reso
     }
     let choice = answer.get("choice")?.as_str()?;
     let index = choice.strip_prefix("candidate_")?.parse::<usize>().ok()?;
+    if choice != format!("candidate_{index}") {
+        return None;
+    }
     let candidate = candidates.get(index)?;
     if !candidate.exact_surface && !candidate.normalized_surface {
         return None;

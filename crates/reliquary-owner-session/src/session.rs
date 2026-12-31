@@ -90,6 +90,9 @@ pub enum OwnerFailureKind {
 }
 
 impl OwnerSessionError {
+    pub fn is_insomnia_lease_expired(&self) -> bool {
+        matches!(self, Self::Insomnia(InsomniaError::LeaseExpired))
+    }
     pub fn is_processing_race(&self) -> bool {
         matches!(
             self,

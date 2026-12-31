@@ -344,7 +344,7 @@ impl GovernedService {
         }
         let mut instance = self.instance_with_principal(principal, grants)?;
         Arc::make_mut(&mut instance.inner).bind_processing_publication(fence);
-        let job = instance.start_processing(
+        let job = instance.start_import_processing_unattended(
             owner,
             runtime,
             ProcessOptions {
@@ -352,6 +352,7 @@ impl GovernedService {
                 destination: accepted.destination,
                 ..ProcessOptions::default()
             },
+            false,
         )?;
         let result = serde_json::json!({"import_id": accepted.id, "state": "running"});
         jobs.insert(

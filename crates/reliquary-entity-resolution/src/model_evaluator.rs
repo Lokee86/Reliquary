@@ -649,6 +649,9 @@ mod tests {
             Some(response(0.94, 0.01)),
             Some(response(0.96, 0.83)),
             Some(json!({"invalid":true})),
+            Some(
+                json!({"answers":{"resolution":{"type":"choice","choice":"candidate_00","probabilities":{"candidate_00":0.99,"unresolved":0.01}}}}),
+            ),
             None,
         ] {
             let evaluator = EntityModelEvaluator::new(Stub(Mutex::new(vec![fallback.clone()])))

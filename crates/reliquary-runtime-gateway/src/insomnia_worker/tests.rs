@@ -1121,3 +1121,489 @@ fn processing_retains_provider_stop_after_parallel_success() {
         std::fs::remove_file(path).unwrap();
     }
 }
+
+#[test]
+fn targeted_saved_import_reconciliation_leaves_earlier_retry_and_reopens_idempotently() {
+    use crate::{InsomniaRunOptions, ProcessingState};
+    use reliquary_application::native_import_source::{NativeImportFormat, NativeImportPlan};
+    use reliquary_owner_session::model::{EpisodeId, InsomniaEpisodeId};
+    use reliquary_switchboard::ProcessingRouteIdentity;
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".test-tmp")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).unwrap();
+    let rel_path = root.join("owner.rel");
+    let input = root.join("fixture.json");
+    let rel_id = [89; 16];
+    let admission = GraphAdmission::for_replay(rel_id, [], [], [], [], []);
+    drop(RelWriter::create_path(&rel_path, ReliquaryScope::Project, rel_id).unwrap());
+    std::fs::write(&input, json!({
+        "schema":"reliquary-native-live-2day-v1",
+        "window_start":"1970-01-01T00:00:01Z","window_end_exclusive":"1970-01-01T00:00:06Z",
+        "omitted_missing_timestamps":0,
+        "conversations":[{"id":"a","title":"First"},{"id":"b","title":"Second"},{"id":"c","title":"Held"},{"id":"d","title":"Expired"}],
+        "turns":[
+            {"conversation_id":"a","id":"a1","role":"user","timestamp_ns":1000000001i64,"content":"The first task is pending.","branch_id":"main","canonical":true},
+            {"conversation_id":"b","id":"b1","role":"user","timestamp_ns":2000000000i64,"content":"The project uses an amber checklist.","branch_id":"main","canonical":true},
+            {"conversation_id":"c","id":"c1","role":"user","timestamp_ns":3000000000i64,"content":"The project uses a green checklist.","branch_id":"main","canonical":true},
+            {"conversation_id":"d","id":"d1","role":"user","timestamp_ns":4000000000i64,"content":"The project uses a blue checklist.","branch_id":"main","canonical":true}
+        ],
+        "branches":[
+            {"conversation_id":"a","id":"main","leaf_node_id":"a1","canonical":true},
+            {"conversation_id":"b","id":"main","leaf_node_id":"b1","canonical":true},
+            {"conversation_id":"c","id":"main","leaf_node_id":"c1","canonical":true},
+            {"conversation_id":"d","id":"main","leaf_node_id":"d1","canonical":true}
+        ],
+        "episodes":[
+            {"conversation_id":"a","start_node_id":"a1","end_node_id":"a1","turn_count":1},
+            {"conversation_id":"b","start_node_id":"b1","end_node_id":"b1","turn_count":1},
+            {"conversation_id":"c","start_node_id":"c1","end_node_id":"c1","turn_count":1},
+            {"conversation_id":"d","start_node_id":"d1","end_node_id":"d1","turn_count":1}
+        ]
+    }).to_string()).unwrap();
+    let gateway = Gateway::new();
+    let owner = gateway
+        .mount_writable_reliquary(&rel_path, &admission, [], [])
+        .unwrap();
+    let actor = gateway.instance("alice", [owner], []).unwrap();
+    let staged = actor
+        .stage_native_import(
+            owner,
+            NativeImportPlan::from_path(&input, NativeImportFormat::Normalized, None).unwrap(),
+        )
+        .unwrap();
+    let import_id = staged.import_id.as_str();
+    let mut ids: Vec<_> = staged.episode_ids.iter().copied().map(EpisodeId).collect();
+    assert_eq!(ids.len(), 4);
+    actor
+        .with_writable_reliquary(owner, |rel| {
+            ids.sort_by_key(|id| rel.episode(*id).unwrap().source_through_ns)
+        })
+        .unwrap();
+    let first = ids[0];
+    let second = ids[1];
+    let invalid = ids[2];
+    let expired = ids[3];
+    let snapshot = actor
+        .with_rel_writer(owner, |writer| {
+            let claim = writer.claim_native_import_episode(
+                import_id,
+                first,
+                "first",
+                3_000_000_001,
+                100,
+            )?;
+            writer.defer_insomnia_claim(
+                Some(import_id),
+                &claim,
+                3_000_000_002,
+                3_000_000_003,
+                "synthetic transient failure".into(),
+                None,
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let claim = actor
+        .with_rel_writer(owner, |writer| {
+            writer.claim_native_import_episode(import_id, second, "second", 3_000_000_005, 100)
+        })
+        .unwrap()
+        .unwrap();
+    let saved_payload = |claim: &crate::RelInsomniaClaimInput, valid: bool| {
+        let turn = &claim.turns[0];
+        json!({
+            "version":1,"owner":rel_id,"episode":claim.episode.id.0,"model":"fixture","destination":null,
+            "extraction":{"candidates":[{
+                "authority_kind":"direct","category":"fact","memory_type":"project","temporal_status":"current",
+                "ownership":"Project","title":turn.content,"content":turn.content,
+                "source_node_id":turn.node_id,"source_quote":if valid {turn.content.as_str()} else {"Not in the source at all."},
+                "authority_source":null,"grounding_source":null,"routing_mentions":[]
+            }],"rejected":[]},"evidence":[]
+        }).to_string().into_bytes()
+    };
+    let payload = saved_payload(&claim, true);
+    let held = actor
+        .with_rel_writer(owner, |writer| {
+            writer.hold_native_import_claim(
+                import_id,
+                &claim,
+                3_000_000_006,
+                "fixture hold".into(),
+                Some(payload),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let invalid_hold = actor
+        .with_rel_writer(owner, |writer| {
+            let claim = writer.claim_native_import_episode(
+                import_id,
+                invalid,
+                "bad",
+                4_000_000_002,
+                100,
+            )?;
+            writer.hold_native_import_claim(
+                import_id,
+                &claim,
+                4_000_000_003,
+                "fixture review".into(),
+                Some(saved_payload(&claim, false)),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let expired_hold = actor
+        .with_rel_writer(owner, |writer| {
+            let claim = writer.claim_native_import_episode(
+                import_id,
+                expired,
+                "expired",
+                5_000_000_001,
+                1,
+            )?;
+            writer.hold_native_import_claim(
+                import_id,
+                &claim,
+                5_000_000_003,
+                reliquary_owner_session::INSOMNIA_EXPIRED_PUBLICATION.into(),
+                Some(saved_payload(&claim, true)),
+            )
+        })
+        .unwrap()
+        .unwrap();
+    let reconcile = |target, model| {
+        gateway.reconcile_saved_import_episode(
+            &actor,
+            owner,
+            None,
+            import_id,
+            target,
+            model,
+            120_000_000_000,
+        )
+    };
+    assert!(reconcile(first, "fixture").is_err());
+    assert!(reconcile(EpisodeId([255; 32]), "fixture").is_err());
+    assert!(reconcile(second, "wrong-model").is_err());
+    assert!(reconcile(invalid, "fixture").is_err());
+    actor
+        .with_reliquary(owner, |rel| {
+            assert_eq!(
+                rel.insomnia_work(InsomniaEpisodeId(first.0)),
+                Some(&snapshot)
+            );
+            assert_eq!(rel.insomnia_work(InsomniaEpisodeId(second.0)), Some(&held));
+        })
+        .unwrap();
+    assert!(reconcile(second, "fixture").unwrap());
+    let settled = actor.insomnia_progress(owner, Some(import_id)).unwrap();
+    assert_eq!(
+        (
+            settled.complete,
+            settled.retrying,
+            settled.held,
+            settled.rel_memories
+        ),
+        (1, 1, 2, 1)
+    );
+    actor
+        .with_reliquary(owner, |rel| {
+            assert_eq!(
+                rel.insomnia_work(InsomniaEpisodeId(first.0)),
+                Some(&snapshot)
+            );
+        })
+        .unwrap();
+    drop(actor);
+    drop(gateway);
+    let before_replay = std::fs::metadata(&rel_path).unwrap().len();
+    let gateway = Gateway::new();
+    let owner = gateway
+        .mount_writable_reliquary(&rel_path, &admission, [], [])
+        .unwrap();
+    let actor = gateway.instance("alice", [owner], []).unwrap();
+    assert!(
+        gateway
+            .reconcile_saved_import_episode(
+                &actor,
+                owner,
+                None,
+                import_id,
+                second,
+                "fixture",
+                120_000_000_000
+            )
+            .unwrap()
+    );
+    actor
+        .with_reliquary(owner, |rel| {
+            assert_eq!(
+                rel.insomnia_work(InsomniaEpisodeId(first.0)),
+                Some(&snapshot)
+            );
+            let work = rel.insomnia_work(InsomniaEpisodeId(second.0)).unwrap();
+            assert_eq!(work.attempt_count, held.attempt_count + 1);
+            let receipt = rel
+                .insomnia_receipt(InsomniaEpisodeId(second.0), work.attempt_count)
+                .unwrap();
+            assert_eq!(receipt.memory_ids.len(), 1);
+        })
+        .unwrap();
+    drop(actor);
+    drop(gateway);
+    assert_eq!(std::fs::metadata(&rel_path).unwrap().len(), before_replay);
+
+    // Reopen a second time and run through bounded retry deferrals without
+    // relying on any newly completed Episode as the retry eligibility test.
+    let gateway = Gateway::new();
+    let owner = gateway
+        .mount_writable_reliquary(&rel_path, &admission, [], [])
+        .unwrap();
+    let actor = Arc::new(gateway.instance("alice", [owner], []).unwrap());
+    struct RetryEndpoint {
+        actor: Arc<Instance>,
+        owner: OwnerId,
+        id: EpisodeId,
+        attempts: Arc<Mutex<std::collections::BTreeSet<u32>>>,
+    }
+    impl GeneralEndpoint for RetryEndpoint {
+        fn model(&self) -> &str {
+            "fixture"
+        }
+        fn complete_json(
+            &self,
+            _: &str,
+            input: &str,
+            _: &str,
+            _: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            assert!(
+                input.contains("The first task is pending."),
+                "no other Episode should call inference"
+            );
+            let (attempt, node) = self
+                .actor
+                .with_reliquary(self.owner, |rel| {
+                    (
+                        rel.insomnia_work(InsomniaEpisodeId(self.id.0))
+                            .unwrap()
+                            .attempt_count,
+                        rel.episode(self.id).unwrap().start_node_id.clone(),
+                    )
+                })
+                .unwrap();
+            self.attempts.lock().unwrap().insert(attempt);
+            if attempt < 4 {
+                // HTTP success with invalid extraction shape, not a provider-wide pause.
+                return Ok(json!({}));
+            }
+            Ok(
+                json!({"turns":{(node):[{"disposition":"omit","authority_kind":"none","category":"none",
+                "type":"none","lifecycle":"none","proposition":"","authority_source_node_id":"",
+                "grounding_source_node_id":"","reason":"ordinary temporary task"}]}, "evidence_requests":[]}),
+            )
+        }
+    }
+    let attempts = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+    let report = gateway
+        .start_processing_with_retry(
+            actor.clone(),
+            owner,
+            Some(Arc::new(RetryEndpoint {
+                actor: actor.clone(),
+                owner,
+                id: first,
+                attempts: attempts.clone(),
+            })),
+            None,
+            None,
+            None,
+            None,
+            None,
+            ProcessingRouteIdentity {
+                entity_identity: [0; 32],
+                import: [0; 32],
+                live_dream: [0; 32],
+                perception: [0; 32],
+                perception_embedding: [0; 32],
+            },
+            None,
+            InsomniaRunOptions {
+                import_id: Some(import_id.to_owned()),
+                destination: None,
+                max_episodes: 1,
+                lease_duration_ns: 120_000_000_000,
+                live_selection: Default::default(),
+                import_target:
+                    reliquary_application::processing_plan::ImportProcessingTarget::Ready,
+            },
+            None,
+            false,
+            Default::default(),
+            true,
+        )
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(report.state, ProcessingState::Held, "{report:?}");
+    assert_eq!(
+        (
+            report.insomnia.complete,
+            report.insomnia.held,
+            report.insomnia.due,
+            report.insomnia.rel_memories
+        ),
+        (3, 1, 0, 2)
+    );
+    assert_eq!(
+        *attempts.lock().unwrap(),
+        std::collections::BTreeSet::from([2, 3, 4])
+    );
+    actor
+        .with_reliquary(owner, |rel| {
+            assert_eq!(
+                rel.insomnia_work(InsomniaEpisodeId(invalid.0)),
+                Some(&invalid_hold)
+            );
+            let work = rel.insomnia_work(InsomniaEpisodeId(expired.0)).unwrap();
+            assert_eq!(work.attempt_count, expired_hold.attempt_count + 1);
+            assert_eq!(
+                rel.insomnia_receipt(InsomniaEpisodeId(expired.0), work.attempt_count)
+                    .unwrap()
+                    .memory_ids
+                    .len(),
+                1
+            );
+        })
+        .unwrap();
+}
+
+#[test]
+fn native_provider_block_survives_host_reopen_without_retrying_other_episodes() {
+    use crate::{InsomniaRunOptions, ProcessingState};
+    use reliquary_application::native_import_source::{NativeImportFormat, NativeImportPlan};
+    use reliquary_switchboard::ProcessingRouteIdentity;
+    struct Rejected(Arc<std::sync::atomic::AtomicUsize>);
+    impl GeneralEndpoint for Rejected {
+        fn model(&self) -> &str {
+            "fixture"
+        }
+        fn complete_json(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &Value,
+        ) -> Result<Value, GeneralEndpointError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(GeneralEndpointError::HttpStatus(403))
+        }
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".test-tmp")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&root).unwrap();
+    let rel_path = root.join("owner.rel");
+    let input = root.join("fixture.json");
+    let rel_id = [91; 16];
+    let admission = GraphAdmission::for_replay(rel_id, [], [], [], [], []);
+    drop(RelWriter::create_path(&rel_path, ReliquaryScope::Project, rel_id).unwrap());
+    std::fs::write(&input, json!({
+        "schema":"reliquary-native-live-2day-v1",
+        "window_start":"1970-01-01T00:00:01Z","window_end_exclusive":"1970-01-01T00:00:06Z",
+        "omitted_missing_timestamps":0,
+        "conversations":[{"id":"a","title":"First"},{"id":"b","title":"Second"},{"id":"c","title":"Held"},{"id":"d","title":"Expired"}],
+        "turns":[
+            {"conversation_id":"a","id":"a1","role":"user","timestamp_ns":1000000001i64,"content":"The first task is pending.","branch_id":"main","canonical":true},
+            {"conversation_id":"b","id":"b1","role":"user","timestamp_ns":2000000000i64,"content":"The project uses an amber checklist.","branch_id":"main","canonical":true},
+            {"conversation_id":"c","id":"c1","role":"user","timestamp_ns":3000000000i64,"content":"The project uses a green checklist.","branch_id":"main","canonical":true},
+            {"conversation_id":"d","id":"d1","role":"user","timestamp_ns":4000000000i64,"content":"The project uses a blue checklist.","branch_id":"main","canonical":true}
+        ],
+        "branches":[
+            {"conversation_id":"a","id":"main","leaf_node_id":"a1","canonical":true},
+            {"conversation_id":"b","id":"main","leaf_node_id":"b1","canonical":true},
+            {"conversation_id":"c","id":"main","leaf_node_id":"c1","canonical":true},
+            {"conversation_id":"d","id":"main","leaf_node_id":"d1","canonical":true}
+        ],
+        "episodes":[
+            {"conversation_id":"a","start_node_id":"a1","end_node_id":"a1","turn_count":1},
+            {"conversation_id":"b","start_node_id":"b1","end_node_id":"b1","turn_count":1},
+            {"conversation_id":"c","start_node_id":"c1","end_node_id":"c1","turn_count":1},
+            {"conversation_id":"d","start_node_id":"d1","end_node_id":"d1","turn_count":1}
+        ]
+    }).to_string()).unwrap();
+    let gateway = Gateway::new();
+    let owner = gateway
+        .mount_writable_reliquary(&rel_path, &admission, [], [])
+        .unwrap();
+    let actor = gateway.instance("alice", [owner], []).unwrap();
+    let staged = actor
+        .stage_native_import(
+            owner,
+            NativeImportPlan::from_path(&input, NativeImportFormat::Normalized, None).unwrap(),
+        )
+        .unwrap();
+    let import_id = staged.import_id.as_str();
+
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let run = |gateway: &Gateway, actor: Arc<Instance>, owner| {
+        gateway
+            .start_processing_with_retry(
+                actor,
+                owner,
+                Some(Arc::new(Rejected(calls.clone()))),
+                None,
+                None,
+                None,
+                None,
+                None,
+                ProcessingRouteIdentity {
+                    entity_identity: [0; 32],
+                    import: [0; 32],
+                    live_dream: [0; 32],
+                    perception: [0; 32],
+                    perception_embedding: [0; 32],
+                },
+                None,
+                InsomniaRunOptions {
+                    import_id: Some(import_id.to_owned()),
+                    destination: None,
+                    max_episodes: 4,
+                    lease_duration_ns: 120_000_000_000,
+                    live_selection: Default::default(),
+                    import_target:
+                        reliquary_application::processing_plan::ImportProcessingTarget::Ready,
+                },
+                None,
+                false,
+                Default::default(),
+                true,
+            )
+            .unwrap()
+            .join()
+            .unwrap()
+    };
+    let report = run(&gateway, Arc::new(actor), owner);
+    assert_eq!(report.state, ProcessingState::Held);
+    assert_eq!((report.insomnia.pending, report.insomnia.held), (3, 1));
+    assert_eq!(
+        report.insomnia.provider_block.unwrap().provider_status,
+        Some(403)
+    );
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    drop(gateway);
+    let gateway = Gateway::new();
+    let owner = gateway
+        .mount_writable_reliquary(&rel_path, &admission, [], [])
+        .unwrap();
+    let actor = Arc::new(gateway.instance("alice", [owner], []).unwrap());
+    let reopened = run(&gateway, actor, owner);
+    assert_eq!(reopened.state, ProcessingState::Held);
+    assert_eq!((reopened.insomnia.pending, reopened.insomnia.held), (3, 1));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    drop(gateway);
+    std::fs::remove_file(rel_path).unwrap();
+}

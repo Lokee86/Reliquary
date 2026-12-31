@@ -164,6 +164,16 @@ pub fn coordinate_import_stages<E>(
 pub struct InsomniaProgress {
     pub pending: usize,
     pub processing: usize,
+    /// Exact number of source Episodes currently eligible to claim.
+    pub due: usize,
+    /// Held after consuming the durable native automatic retry budget.
+    pub retry_exhausted: usize,
+    /// A confirmed, durable route-wide refusal requires explicit review or retry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_block: Option<InsomniaProviderBlock>,
+    /// Bounded content-free inspection of outstanding Episodes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outstanding: Vec<InsomniaOutstandingEpisode>,
     #[serde(skip_serializing_if = "is_zero")]
     pub retrying: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -181,6 +191,28 @@ pub struct InsomniaProgress {
     pub personal_attribution_held: bool,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct InsomniaProviderBlock {
+    pub diagnostic_code: &'static str,
+    pub provider_status: Option<u16>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct InsomniaOutstandingEpisode {
+    pub episode_id: String,
+    pub state: InsomniaWorkState,
+    pub attempt_count: u32,
+    pub remaining_automatic_attempts: Option<u32>,
+    pub due: bool,
+    pub next_retry_ms: Option<u64>,
+    pub saved_checkpoint: bool,
+    pub retry_exhausted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diagnostic_code: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider_status: Option<u16>,
+}
+
 pub const PERSONAL_ATTRIBUTION_REQUIRED: &str =
     "Insomnia personal Memory lacks verified source user attribution";
 
@@ -192,6 +224,52 @@ impl InsomniaProgress {
 
 fn is_zero(value: &usize) -> bool {
     *value == 0
+}
+
+/// Only reconstruct known machine-written failure reasons. Never display arbitrary
+/// error strings from an older archive or provider response.
+fn safe_insomnia_diagnostic(reason: Option<&str>) -> (Option<&'static str>, Option<u16>) {
+    let Some(reason) = reason else {
+        return (None, None);
+    };
+    let reason = reason
+        .strip_prefix(reliquary_owner_session::INSOMNIA_RETRY_EXHAUSTED)
+        .and_then(|rest| rest.strip_prefix(": "))
+        .unwrap_or(reason);
+    let Some((code, status)) = reason
+        .strip_prefix("insomnia_diagnostic:")
+        .and_then(|reason| reason.split_once(':'))
+    else {
+        return (None, None);
+    };
+    let Some(code) = [
+        "route_unconfigured",
+        "provider_rejected",
+        "local_inference_capacity_timeout",
+        "inference_transport",
+        "inference_connect",
+        "inference_send_timeout",
+        "inference_send",
+        "inference_read",
+        "inference_invalid_response",
+        "inference_invalid_envelope",
+        "insomnia_extraction_schema",
+        "insomnia_evidence_validation",
+        "insomnia_extraction_unclassified",
+        "inference_backpressure",
+        "processing_retry",
+        "stale_cut",
+        "writer_unavailable",
+    ]
+    .into_iter()
+    .find(|known| *known == code) else {
+        return (None, None);
+    };
+    match status.parse::<u16>() {
+        Ok(0) => (Some(code), None),
+        Ok(status) if (100..=599).contains(&status) => (Some(code), Some(status)),
+        _ => (None, None),
+    }
 }
 
 pub fn inspect_insomnia_work(
@@ -244,16 +322,83 @@ pub fn inspect_insomnia_work(
         progress.rel_memories += episode.rel_memories;
         progress.phy_memories += episode.phy_memories;
         progress.rejected += u64::from(episode.rejected);
+        let retry_exhausted = episode.last_error.as_deref().is_some_and(|reason| {
+            reason.starts_with(reliquary_owner_session::INSOMNIA_RETRY_EXHAUSTED)
+        });
+        if retry_exhausted && episode.state == InsomniaWorkState::Held {
+            progress.retry_exhausted += 1;
+        }
+        let (diagnostic_code, provider_status) =
+            safe_insomnia_diagnostic(episode.last_error.as_deref());
+        if import_id.is_some()
+            && episode.state == InsomniaWorkState::Held
+            && let Some(diagnostic_code) = diagnostic_code
+            && (diagnostic_code == "route_unconfigured"
+                || matches!(provider_status, Some(401 | 403 | 404 | 405)))
+            && progress.provider_block.is_none()
+        {
+            progress.provider_block = Some(InsomniaProviderBlock {
+                diagnostic_code,
+                provider_status,
+            });
+        }
         if episode.state != InsomniaWorkState::Complete
             && progress.incomplete_ids.len() < MAX_STATUS_IDS
         {
-            progress
-                .incomplete_ids
-                .push(episode.id.0.iter().map(|b| format!("{b:02x}")).collect());
+            let episode_id: String = episode.id.0.iter().map(|b| format!("{b:02x}")).collect();
+            progress.incomplete_ids.push(episode_id.clone());
+            progress.outstanding.push(InsomniaOutstandingEpisode {
+                episode_id,
+                state: episode.state,
+                attempt_count: episode.attempt_count,
+                remaining_automatic_attempts: import_id.map(|_| {
+                    reliquary_owner_session::MAX_NATIVE_INSOMNIA_ATTEMPTS
+                        .saturating_sub(episode.attempt_count)
+                }),
+                due: episode.due,
+                next_retry_ms: episode
+                    .retry_after_ns
+                    .map(|at| (at.saturating_sub(now_ns).max(0) as u64).div_ceil(1_000_000)),
+                saved_checkpoint: episode.has_saved_checkpoint,
+                retry_exhausted,
+                diagnostic_code,
+                provider_status,
+            });
         }
-        if episode.due && due.len() < max_due {
-            due.push(episode.id);
+        if episode.due {
+            progress.due += 1;
+            if due.len() < max_due {
+                due.push(episode.id);
+            }
         }
     })?;
     Ok((progress, due))
+}
+
+#[cfg(test)]
+mod durable_insomnia_diagnostic_tests {
+    use super::*;
+    #[test]
+    fn only_known_codes_and_http_statuses_are_reconstructed() {
+        assert_eq!(
+            safe_insomnia_diagnostic(Some("insomnia_diagnostic:inference_read:200")),
+            (Some("inference_read"), Some(200))
+        );
+        assert_eq!(
+            safe_insomnia_diagnostic(Some("insomnia_diagnostic:insomnia_evidence_validation:0")),
+            (Some("insomnia_evidence_validation"), None)
+        );
+        assert_eq!(
+            safe_insomnia_diagnostic(Some("insomnia_diagnostic:provider_rejected:403")),
+            (Some("provider_rejected"), Some(403))
+        );
+        for reason in [
+            "private legacy error",
+            "insomnia_diagnostic:private:200",
+            "insomnia_diagnostic:provider_rejected:private",
+            "insomnia_diagnostic:inference_read:999",
+        ] {
+            assert_eq!(safe_insomnia_diagnostic(Some(reason)), (None, None));
+        }
+    }
 }

@@ -54,7 +54,7 @@ REL COMMANDS:
     <insomnia|dream|entity-resolution|freshness> <status|run> <PATH> ...
     <perception|ego|managed> status <PATH> --phy <PHY>
     <perception|ego|managed> run <PATH> --phy <PHY> [--config <FILE>]
-        [--profile-dir <PRIVATE_DIR>] [--wait-seconds <N>] [--retry-held-ego] [--import-drain]
+        [--profile-dir <PRIVATE_DIR>] [--wait-seconds <N>] [--retry-held-ego] [--import-drain] [--live-status]
     search <PATH> --query <TEXT> --mode <lexical|hybrid|semantic> [--scope <memory|archive>] [--config <FILE>] [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]
     query <PATH> --query <TEXT> --config <FILE> [--time-basis <source|mentioned> --from <RFC3339> --before <RFC3339>]
     interact <PATH> [--config <FILE>] [--commands <JSONL>]

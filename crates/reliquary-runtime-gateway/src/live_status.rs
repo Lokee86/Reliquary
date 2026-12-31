@@ -112,6 +112,8 @@ pub struct LiveStatusItem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub counts: Option<LiveCounts>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub work_unit: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostic: Option<DiagnosticDetail>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_dream: Option<crate::NativeDreamCounts>,
@@ -179,6 +181,18 @@ impl Entry {
         self.retry_at = None;
         self.item.state = state;
         self.item.stage = stage;
+        self.item.work_unit = if self.item.workflow == LiveWorkflow::Processing {
+            match stage {
+                Some(LiveStage::Insomnia) => Some("episodes"),
+                Some(LiveStage::EntityExtraction | LiveStage::Dream) => Some("memories"),
+                Some(LiveStage::EntityResolution) => Some("mentions"),
+                Some(LiveStage::Vectors) => Some("memory_vectors"),
+                Some(LiveStage::Publication) => Some("publication_receipts"),
+                _ => None,
+            }
+        } else {
+            None
+        };
         self.item.route = None;
         self.item.waiting_on = None;
         self.item.diagnostic = None;
@@ -231,6 +245,7 @@ impl LiveOwner {
                     stage_elapsed_ms: None,
                     last_progress_at_ms: None,
                     counts: None,
+                    work_unit: None,
                     native_dream: None,
                     diagnostic: None,
                     retry_in_ms: None,
@@ -243,6 +258,16 @@ impl LiveOwner {
     }
 
     fn observe(&self, owner: OwnerId, rel: bool, only: Option<Uuid>) -> LiveStatusSnapshot {
+        self.observe_retained(owner, rel, only, false)
+    }
+
+    fn observe_retained(
+        &self,
+        owner: OwnerId,
+        rel: bool,
+        only: Option<Uuid>,
+        retained: bool,
+    ) -> LiveStatusSnapshot {
         // Binding checks can inspect scheduler state. They run after releasing the projection lock.
         let (entries, mut truncated) = {
             let rows = lock(&self.0);
@@ -278,7 +303,7 @@ impl LiveOwner {
         let mut items = Vec::new();
         for entry in entries.into_iter().filter(|entry| (entry.binding)()) {
             workflows.insert(entry.item.workflow);
-            if entry.observed {
+            if entry.observed || (retained && only.is_some() && entry.item.stage.is_some()) {
                 if items.len() == MAX_ITEMS {
                     truncated = true;
                 } else {
@@ -374,6 +399,7 @@ impl LiveWork {
         instance: &Instance,
         owner: OwnerId,
         rel: bool,
+        retained: bool,
     ) -> Result<LiveStatusSnapshot, GatewayError> {
         let mounted = instance.live_owner(owner, rel)?;
         let (tracked, id) = self
@@ -383,7 +409,7 @@ impl LiveWork {
         if !tracked.ptr_eq(&Arc::downgrade(&mounted)) {
             return Err(GatewayError::StaleRelContext);
         }
-        let snapshot = mounted.observe(owner, rel, Some(*id));
+        let snapshot = mounted.observe_retained(owner, rel, Some(*id), retained);
         if !tracked.ptr_eq(&Arc::downgrade(&instance.live_owner(owner, rel)?)) {
             return Err(GatewayError::StaleRelContext);
         }
@@ -397,6 +423,24 @@ impl LiveWork {
         {
             f(entry);
         }
+    }
+
+    /// Preserve the last destination cut for this job alone, without
+    /// publishing a stale active item in the owner-wide registry.
+    pub(crate) fn hide_destination(&self, complete: bool) {
+        self.update(|entry| {
+            if complete && entry.item.stage.is_some() {
+                entry.transition(LiveState::Complete, entry.item.stage);
+            } else if matches!(
+                entry.item.state,
+                LiveState::Queued | LiveState::Running | LiveState::Waiting
+            ) {
+                // This exact job exited; retain the last known stage/counts
+                // without claiming there are still active workers.
+                entry.transition(LiveState::Idle, entry.item.stage);
+            }
+            entry.observed = false;
+        });
     }
 
     pub(crate) fn unobserved(&self) {
@@ -484,10 +528,14 @@ impl LiveWork {
         };
         self.update(|entry| {
             if entry.item.workflow == LiveWorkflow::Processing && entry.item.stage == Some(stage) {
-                entry.provider_failure = result
-                    .as_ref()
-                    .err()
-                    .map(|error| DiagnosticDetail::inference(RuntimeEndpointFailure::from(error)));
+                entry.provider_failure = result.as_ref().err().map(|error| {
+                    DiagnosticDetail::inference_at(
+                        RuntimeEndpointFailure::from(error),
+                        stage,
+                        route,
+                        None,
+                    )
+                });
             }
         });
         result
@@ -576,6 +624,26 @@ impl LiveWork {
                 rows.recent.insert(outcome.item.workflow, outcome);
             }
         }
+    }
+
+    /// Read the last count for this exact registered work, including a
+    /// terminal/unobserved owner substage. Never consult unrelated workflows.
+    pub(crate) fn counts_for_stage(&self, stage: LiveStage) -> Option<LiveCounts> {
+        let (mount, id) = self.registration.as_ref()?;
+        let mount = mount.upgrade()?;
+        let entry = lock(&mount.0).active.get(id)?.clone();
+        (entry.item.stage == Some(stage) && (entry.binding)())
+            .then_some(entry.item.counts)
+            .flatten()
+    }
+
+    /// Stage entry/reopen count projection must not claim a new commit.
+    pub(crate) fn set_counts(&self, stage: LiveStage, counts: LiveCounts) {
+        self.update(|entry| {
+            if entry.item.stage == Some(stage) {
+                entry.item.counts = Some(counts);
+            }
+        });
     }
 
     /// Project the durable native Dream ledger from the owning session. Do
@@ -945,9 +1013,16 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
         GatewayError::StaleRelContext | GatewayError::StaleRetrieval => DiagnosticCode::StaleCut,
         GatewayError::OwnerSession(error) if error.is_processing_race() => DiagnosticCode::StaleCut,
         GatewayError::WriterUnavailable => DiagnosticCode::WriterUnavailable,
-        GatewayError::PerceptionInference { failure, .. }
-        | GatewayError::EntityInference { failure } => {
+        GatewayError::PerceptionInference { failure, .. } => {
             return DiagnosticDetail::inference(*failure);
+        }
+        GatewayError::EntityInference {
+            failure,
+            stage,
+            route,
+            counts,
+        } => {
+            return DiagnosticDetail::inference_at(*failure, *stage, *route, *counts);
         }
         _ => DiagnosticCode::HostUnavailable,
     })
@@ -956,6 +1031,50 @@ pub(crate) fn work_failure(error: &GatewayError) -> DiagnosticDetail {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stage_counts_distinguish_entry_from_committed_work_and_report_unit() {
+        let scope = Arc::new(LiveOwner::default());
+        let owner = OwnerId::from_bytes([4; 16]);
+        let work = scope.track(LiveWorkflow::Processing, Arc::new(|| true));
+        work.running(LiveStage::EntityResolution);
+        work.set_counts(
+            LiveStage::EntityResolution,
+            LiveCounts {
+                completed: 10,
+                pending: Some(4),
+                partial: false,
+            },
+        );
+        let first = scope.observe(owner, true, None);
+        assert_eq!(first.items[0].work_unit, Some("mentions"));
+        assert_eq!(first.items[0].counts.unwrap().completed, 10);
+        assert!(first.items[0].last_progress_at_ms.is_none());
+        work.committed(
+            LiveStage::EntityResolution,
+            Some(LiveCounts {
+                completed: 11,
+                pending: Some(3),
+                partial: false,
+            }),
+        );
+        let settled = work.registration.as_ref().unwrap().1;
+        let current = scope.observe(owner, true, Some(settled));
+        assert_eq!(current.items[0].counts.unwrap().completed, 11);
+        assert!(current.items[0].last_progress_at_ms.is_some());
+        work.running(LiveStage::EntityExtraction);
+        work.set_counts(
+            LiveStage::EntityExtraction,
+            LiveCounts {
+                completed: 2,
+                pending: Some(6),
+                partial: false,
+            },
+        );
+        let current = scope.observe(owner, true, Some(settled));
+        assert_eq!(current.items[0].work_unit, Some("memories"));
+        assert_eq!(current.items[0].counts.unwrap().completed, 2);
+    }
 
     #[test]
     fn native_dream_counts_survive_waits_and_do_not_leak_into_later_stages() {

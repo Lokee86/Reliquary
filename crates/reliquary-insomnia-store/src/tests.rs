@@ -356,3 +356,104 @@ fn queue_rejects_same_owner_id_in_a_different_container_kind() {
     ));
     assert!(phy.read_frames().unwrap().is_empty());
 }
+
+#[test]
+fn bounded_native_retry_retains_saved_proposal_and_does_not_claim_exhausted_work() {
+    let path = Temp::new();
+    let id = EpisodeId([41; 32]);
+    let checkpoint = br#"{"candidates":[]}"#.to_vec();
+    {
+        let mut c = container(&path.0, 1);
+        let mut store = InsomniaStore::open(&c, [order(id)]).unwrap();
+        store
+            .queue(&mut c, order(id), InsomniaPriority::Import, 10)
+            .unwrap();
+        for attempt in 1..=MAX_NATIVE_INSOMNIA_ATTEMPTS {
+            let now = 10 + i64::from(attempt) * 10;
+            let claim = store.claim_episode(&mut c, id, "fixture", now, 2).unwrap();
+            assert_eq!(claim.attempt_count, attempt);
+            let work = store
+                .defer_unreconciled_attempt(
+                    &mut c,
+                    id,
+                    claim.lease_token.unwrap(),
+                    now + 3,
+                    now + 5,
+                    "synthetic rejection".into(),
+                    Some(checkpoint.clone()),
+                )
+                .unwrap();
+            assert_eq!(work.held_payload.as_ref(), Some(&checkpoint));
+            assert_eq!(
+                work.state,
+                if attempt == MAX_NATIVE_INSOMNIA_ATTEMPTS {
+                    InsomniaWorkState::Held
+                } else {
+                    InsomniaWorkState::Failed
+                }
+            );
+            if attempt < MAX_NATIVE_INSOMNIA_ATTEMPTS {
+                assert!(
+                    store
+                        .claim_next(&mut c, "early", now + 4, 2)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+    let mut c = Container::open_writer(&path.0).unwrap();
+    let mut store = InsomniaStore::open(&c, [order(id)]).unwrap();
+    let work = store.work(id).unwrap();
+    assert_eq!(work.attempt_count, MAX_NATIVE_INSOMNIA_ATTEMPTS);
+    assert!(
+        work.last_error
+            .as_deref()
+            .unwrap()
+            .starts_with(INSOMNIA_RETRY_EXHAUSTED)
+    );
+    assert_eq!(work.held_payload.as_ref(), Some(&checkpoint));
+    assert!(
+        store
+            .claim_next(&mut c, "reopened", 5_000, 10)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn recover_only_exact_expired_publication_hold_without_resetting_attempts() {
+    let path = Temp::new();
+    let id = EpisodeId([42; 32]);
+    let checkpoint = br#"{"candidates":[]}"#.to_vec();
+    let mut c = container(&path.0, 1);
+    let mut store = InsomniaStore::open(&c, [order(id)]).unwrap();
+    store
+        .queue(&mut c, order(id), InsomniaPriority::Import, 10)
+        .unwrap();
+    let claim = store.claim_episode(&mut c, id, "fixture", 10, 2).unwrap();
+    let held = store
+        .hold_unreconciled_attempt(
+            &mut c,
+            id,
+            claim.lease_token.unwrap(),
+            13,
+            INSOMNIA_EXPIRED_PUBLICATION.into(),
+            Some(checkpoint.clone()),
+        )
+        .unwrap();
+    assert!(
+        store
+            .defer_expired_publication_hold(&mut c, id, held.revision - 1, 14, 16)
+            .is_err()
+    );
+    let deferred = store
+        .defer_expired_publication_hold(&mut c, id, held.revision, 14, 16)
+        .unwrap();
+    assert_eq!(deferred.attempt_count, 1);
+    assert_eq!(deferred.held_payload.as_ref(), Some(&checkpoint));
+    assert!(store.claim_next(&mut c, "early", 15, 2).unwrap().is_none());
+    let retry = store.claim_next(&mut c, "on-time", 16, 5).unwrap().unwrap();
+    assert_eq!(retry.attempt_count, 2);
+    assert_eq!(retry.held_payload.as_ref(), Some(&checkpoint));
+}

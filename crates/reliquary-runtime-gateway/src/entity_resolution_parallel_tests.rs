@@ -426,7 +426,7 @@ fn entity_resolution_wave_preserves_provider_failure_over_local_timeout() {
             .resolve(&targets, Some(&route), None, 16, 2)
             .unwrap_err();
         assert!(
-            matches!(error, GatewayError::EntityInference { failure: RuntimeEndpointFailure::HttpStatus(actual) } if actual == status)
+            matches!(error, GatewayError::EntityInference { failure: RuntimeEndpointFailure::HttpStatus(actual), .. } if actual == status)
         );
         actor
             .with_writable_reliquary(owner, |rel| {
@@ -468,7 +468,7 @@ fn entity_resolution_parallel_keeps_settled_prefix_after_429() {
         if interrupt {
             assert!(
                 matches!(initial.unwrap_err(), GatewayError::EntityInference {
-                failure: RuntimeEndpointFailure::Backpressure { retry_after: Some(delay) }
+                failure: RuntimeEndpointFailure::Backpressure { retry_after: Some(delay) }, ..
             } if delay == Duration::from_secs(42))
             );
             actor
@@ -521,4 +521,93 @@ fn entity_resolution_parallel_keeps_settled_prefix_after_429() {
             .unwrap()
     }
     assert_eq!(run(true), run(false));
+}
+
+#[test]
+fn entity_decision_refusal_is_held_with_exact_route_and_durable_prefix() {
+    struct RejectDecision {
+        reject: AtomicBool,
+        calls: AtomicUsize,
+        healthy: DecisionMock,
+    }
+    impl DecisionEndpoint for RejectDecision {
+        fn model(&self) -> &str {
+            "fixture-decision-refusal"
+        }
+        fn supports_choice_probabilities(&self) -> bool {
+            true
+        }
+        fn evaluate(
+            &self,
+            input: &Value,
+            questions: &Value,
+        ) -> Result<Value, DecisionEndpointError> {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if self.reject.load(Ordering::Relaxed) {
+                return Err(DecisionEndpointError::ProviderRejected(
+                    reliquary_switchboard::ProviderRejection {
+                        status: 403,
+                        category: reliquary_switchboard::ProviderRejectionCategory::Unclassified,
+                        request_correlation: None,
+                    },
+                ));
+            }
+            self.healthy.evaluate(input, questions)
+        }
+    }
+    let fixture = Fixture::new(&[
+        ("Atlas is a repository.", &["Atlas"]),
+        ("Atlas is the same repository.", &["Atlas"]),
+    ]);
+    let (gateway, owner, actor, targets) = fixture.open();
+    let general = Arc::new(Mock::default());
+    let general_route = general.clone() as Arc<dyn GeneralEndpoint>;
+    let decision = Arc::new(RejectDecision {
+        reject: AtomicBool::new(true),
+        calls: AtomicUsize::new(0),
+        healthy: DecisionMock::default(),
+    });
+    let route = decision.clone() as Arc<dyn DecisionEndpoint>;
+    let stop = AtomicBool::new(false);
+    let live = independent_live();
+    let error = stages(&actor, owner, &stop, &live)
+        .resolve(&targets, Some(&general_route), Some(&route), 16, 1)
+        .unwrap_err();
+    let mut report = ProcessingReport {
+        state: ProcessingState::Running,
+        import_id: Some("fixture".into()),
+        insomnia: InsomniaProgress::default(),
+        stages: import_stages(ImportProcessingTarget::Ready),
+        live_stages: Vec::new(),
+        retry: None,
+        provider_retry_ms: None,
+        blocked: None,
+    };
+    let held = live.finish_failure(&mut report, error).unwrap();
+    assert_eq!(held.state, ProcessingState::Held);
+    assert!(held.retry.is_none());
+    let blocked = serde_json::to_value(held.blocked.unwrap()).unwrap();
+    assert_eq!(blocked["stage"], "entity_resolution");
+    assert_eq!(blocked["route"], "decision");
+    assert_eq!(blocked["provider_status"], 403);
+    assert_eq!(blocked["provider_category"], "unclassified");
+    assert_eq!(blocked["retryable"], false);
+    assert_eq!(blocked["stage_counts"]["completed"], 1);
+    assert_eq!(blocked["stage_counts"]["pending"], 1);
+    assert_eq!(decision.calls.load(Ordering::Relaxed), 1);
+    let before = general.calls.load(Ordering::Relaxed);
+    decision.reject.store(false, Ordering::Relaxed);
+    drop(actor);
+    drop(gateway);
+    let (_gateway, owner, actor, targets) = fixture.open();
+    let (progress, _) = stages(&actor, owner, &stop, &live)
+        .resolve(&targets, Some(&general_route), Some(&route), 16, 1)
+        .unwrap();
+    assert_eq!((progress.completed, progress.pending), (2, 0));
+    assert_eq!(
+        general.calls.load(Ordering::Relaxed),
+        before,
+        "settled first mention must not be replayed"
+    );
+    assert_eq!(decision.calls.load(Ordering::Relaxed), 2);
 }

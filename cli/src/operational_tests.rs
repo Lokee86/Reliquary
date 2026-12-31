@@ -32,7 +32,9 @@ enum ProcessingFault {
     None,
     RecoverableReplies,
     Backpressure,
+    EntityBlocked,
     SlowInsomnia,
+    ProbeUnavailable,
 }
 
 struct Provider {
@@ -136,7 +138,19 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
     let request: Value = serde_json::from_slice(&body).unwrap();
     let schema = request["response_format"]["json_schema"]["name"]
         .as_str()
-        .unwrap_or("embedding_or_decision");
+        .unwrap_or_else(|| {
+            if request["input"].as_array().is_some_and(|inputs| {
+                inputs.iter().any(|input| {
+                    input
+                        .as_str()
+                        .is_some_and(|text| text.contains(PROJECT) || text.contains(PRIVATE))
+                })
+            }) {
+                "embedding_imported_memory"
+            } else {
+                "embedding_or_decision"
+            }
+        });
     let first = {
         let mut calls = calls.lock().unwrap();
         let first = !calls.iter().any(|call| call == schema);
@@ -150,22 +164,26 @@ fn serve(mut stream: TcpStream, calls: &Mutex<Vec<String>>, fault: ProcessingFau
         thread::sleep(Duration::from_millis(2200));
     }
     let response = match (fault, schema, first) {
+        (ProcessingFault::ProbeUnavailable, "readiness_probe", _) => "404 Not Found",
         (ProcessingFault::RecoverableReplies, "insomnia_memory_entity_mentions", true) => {
             "503 Service Unavailable"
         }
         (ProcessingFault::Backpressure, "insomnia_authority_disposition_ledger", true) => {
             "429 Too Many Requests"
         }
+        (ProcessingFault::EntityBlocked, "entity_resolution", true) => "403 Forbidden",
         _ => "200 OK",
     };
     let body = if response == "200 OK" {
         provider_reply(&request, fault).to_string()
+    } else if response == "403 Forbidden" {
+        json!({"error":{"code":"UNTRUSTED_FIXTURE_SENTINEL","message":"UNTRUSTED_FIXTURE_SENTINEL"}}).to_string()
     } else {
         "{}".to_owned()
     };
     write!(
         stream,
-        "HTTP/1.1 {response}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {response}\r\nContent-Type: application/json\r\nx-request-id: req_UNTRUSTED_FIXTURE_SENTINEL\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     ).unwrap();
 }
@@ -649,6 +667,102 @@ fn only(items: &Value) -> &Value {
 }
 
 #[test]
+fn native_import_provider_refusal_emits_blocked_receipt_and_resumes_without_reembedding() {
+    let provider = Provider::with_fault(ProcessingFault::EntityBlocked);
+    let cli = Cli::new(provider.addr.port());
+    let (rel, phy, config, input) = ("block.rel", "block.phy", "block.cfg", "block.json");
+    let base = format!("http://{}", provider.addr);
+    cli.add_key(config);
+    for (route, model) in [
+        ("general", "fixture"),
+        ("entity-extraction", "extraction-fixture"),
+        ("entity-resolution", "fixture"),
+    ] {
+        cli.set_route(config, route, model, &base, &["--provider", "openai-ready"]);
+    }
+    cli.set_route(config, "general-decision", "decision-fixture", &base, &[]);
+    cli.set_route(
+        config,
+        "embedding",
+        "embed-fixture",
+        &base,
+        &["--dimensions", "2"],
+    );
+    cli.json(&["rel", "create", rel]);
+    cli.json(&["phy", "create", phy]);
+    fs::write(
+        input,
+        json!([{
+            "id":"chat","current_node":"accepted","mapping":{
+                "accepted":{"id":"accepted","parent":null,"children":[],"message":{
+                    "id":"accepted","author":{"role":"user"},"create_time":1000,
+                    "content":{"content_type":"text","parts":[format!("{PROJECT} {PRIVATE}")]}
+                }}
+            }
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let imported = cli.json(&[
+        "rel", "import", rel, "--source", input, "--format", "chatgpt",
+    ]);
+    let process = [
+        "rel",
+        "process",
+        rel,
+        "--config",
+        config,
+        "--until",
+        "ready",
+        "--import",
+        imported["import_id"].as_str().unwrap(),
+        "--phy",
+        phy,
+        "--max-episodes",
+        "1",
+    ];
+    let (ok, output) = cli.execute(&process, b"").unwrap();
+    assert!(!ok);
+    assert!(!output.contains("UNTRUSTED_FIXTURE_SENTINEL"));
+    let held: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(held["report"]["state"], "held");
+    let blocked = &held["report"]["blocked"];
+    assert_eq!(blocked["provider_status"], 403);
+    assert_eq!(blocked["stage"], "entity_resolution");
+    assert_eq!(blocked["route"], "general");
+    assert_eq!(blocked["retryable"], false);
+    assert!(
+        blocked["provider_request_correlation"]
+            .as_str()
+            .is_some_and(|id| id.len() == 32)
+    );
+    assert!(held["report"]["retry"].is_null());
+    assert_eq!(held["report"]["stages"][1]["state"], "complete");
+    assert_eq!(held["report"]["stages"][3]["state"], "held");
+    let count = |schema: &str| {
+        provider
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|call| call.as_str() == schema)
+            .count()
+    };
+    assert_eq!(
+        count("entity_resolution"),
+        1,
+        "no automatic provider refusal retry"
+    );
+    let vectors = count("embedding_imported_memory");
+    assert!(vectors > 0);
+    let extraction = count("insomnia_memory_entity_mentions");
+    // An explicit operator retry uses the same accepted owners and vectors.
+    assert_eq!(cli.json(&process)["report"]["state"], "ready");
+    assert_eq!(count("embedding_imported_memory"), vectors);
+    assert_eq!(count("insomnia_memory_entity_mentions"), extraction);
+}
+
+#[test]
 fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     let provider = Provider::with_fault(ProcessingFault::SlowInsomnia);
     let cli = Cli::new(provider.addr.port());
@@ -809,6 +923,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
             None,
             None,
             true,
+            false,
             &mut output,
         );
         done.store(true, Ordering::Release);
@@ -825,6 +940,21 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
         .collect();
     assert_eq!(events.first().unwrap()["event"], "start");
     assert_eq!(events.last().unwrap()["event"], "terminal");
+    assert!(
+        events.last().unwrap()["destination_status"]["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "terminal job lost its routed owner cut"
+    );
+    for owner in ["status", "destination_status"] {
+        let items = events.last().unwrap()[owner]["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        assert!(
+            items.iter().all(|item| item["state"] == "complete"),
+            "selected Entity target is complete, even while import remains open"
+        );
+    }
+
     assert_eq!(entity["ok"], true);
     assert_eq!(entity["report"]["state"], "incomplete");
     assert_eq!(entity["report"]["insomnia"]["complete"], 1);
@@ -839,6 +969,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     );
     assert!(stages.iter().all(|stage| stage["state"] == "complete"));
     assert_eq!(stages[0]["completed"], 2);
+    assert_eq!(stages[1]["completed"], 2);
     assert_eq!(stages[2]["completed"], 2);
     assert_eq!(stages[3]["completed"], 1);
     let after_dream = status();
@@ -895,6 +1026,7 @@ fn configured_cli_import_processes_routes_and_reopens_grounded_memories() {
     let sealed_entity = cli.json(&through_entity);
     assert_eq!(sealed_entity["ok"], true);
     assert_eq!(sealed_entity["report"]["insomnia"]["import_complete"], true);
+    assert_eq!(sealed_entity["report"]["stages"][1]["completed"], 2);
     assert_eq!(sealed_entity["report"]["stages"][2]["completed"], 2);
     assert_eq!(sealed_entity["report"]["stages"][3]["state"], "complete");
     assert_eq!(tracked_calls(), sealed_requests);
@@ -1032,6 +1164,36 @@ fn live_stage_status_and_run_use_the_root_coordinator() {
             "complete"
         );
     }
+}
+
+#[test]
+fn online_model_probe_failure_reports_preserved_model_selection() {
+    let provider = Provider::with_fault(ProcessingFault::ProbeUnavailable);
+    let cli = Cli::new(provider.addr.port());
+    let path = "unavailable-model.cfg";
+    cli.add_key(path);
+    cli.set_route(
+        path,
+        "general",
+        "unavailable-fixture-model",
+        &format!("http://{}", provider.addr),
+        &["--provider", "openai-ready"],
+    );
+    let before = fs::read(cli.root.join(path)).unwrap();
+    let error = cli
+        .execute(
+            &[
+                "config", "verify", "--online", "--route", "general", "--config", path,
+            ],
+            b"",
+        )
+        .unwrap_err();
+    let message = error.message();
+    assert!(message.contains("unavailable-fixture-model"));
+    assert!(message.contains("general provider probe failed"));
+    assert!(message.contains("config model set-general"));
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(fs::read(cli.root.join(path)).unwrap(), before);
 }
 
 #[test]
@@ -1232,6 +1394,31 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         &base,
         &["--provider", "openai-ready"],
     );
+    let (ok, output) = cli
+        .execute(
+            &[
+                "rel",
+                "managed",
+                "run",
+                rel,
+                "--phy",
+                phy,
+                "--profile-dir",
+                profile,
+                "--config",
+                config,
+                "--import-drain",
+                "--json",
+            ],
+            b"",
+        )
+        .unwrap();
+    assert!(!ok);
+    let blocked: Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(blocked["stages"]["rel_perception"], "blocked_configuration");
+    assert_eq!(blocked["stages"]["rel_ego"], "blocked_configuration");
+    assert_eq!(blocked["stages"]["phy_ego"], "pending");
+    assert_eq!(provider.requests.load(Ordering::Relaxed), 0);
     cli.set_route(config, "general-decision", "decision-fixture", &base, &[]);
     cli.set_route(
         config,
@@ -1240,20 +1427,64 @@ fn managed_cli_reuses_native_workers_and_durable_owner_status() {
         &base,
         &["--dimensions", "2"],
     );
-    let result = cli.json(&[
-        "rel",
-        "managed",
-        "run",
-        rel,
-        "--phy",
-        phy,
-        "--profile-dir",
-        profile,
-        "--config",
-        config,
-        "--wait-seconds",
-        "30",
-    ]);
+    let progress_file = cli.root.join("managed-progress.jsonl");
+    let mut output = std::io::BufWriter::new(fs::File::create(&progress_file).unwrap());
+    let done = AtomicBool::new(false);
+    let result = thread::scope(|scope| {
+        let observed = scope.spawn(|| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(15);
+            while std::time::Instant::now() < deadline && !done.load(Ordering::Acquire) {
+                let records = fs::read_to_string(&progress_file).unwrap_or_default();
+                if records
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+                    .any(|record| {
+                        record["operation"] == "managed_progress"
+                            && matches!(
+                                record["event"].as_str(),
+                                Some("heartbeat" | "stage_transition")
+                            )
+                            && record["rel"]["owner_kind"] == "rel"
+                            && record["phy"]["owner_kind"] == "phylactery"
+                    })
+                {
+                    return true;
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            false
+        });
+        let args = [
+            "run",
+            rel,
+            "--phy",
+            phy,
+            "--profile-dir",
+            profile,
+            "--config",
+            config,
+            "--wait-seconds",
+            "30",
+            "--live-status",
+        ]
+        .map(str::to_owned);
+        let result = super::managed_stage::run_with_progress("managed", &args, &mut output);
+        done.store(true, Ordering::Release);
+        assert!(
+            observed.join().unwrap(),
+            "managed progress was not visible before completion"
+        );
+        result.unwrap()
+    });
+    let events: Vec<Value> = fs::read_to_string(&progress_file)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(events.first().unwrap()["event"], "start");
+    assert_eq!(events.last().unwrap()["event"], "terminal");
+    assert_eq!(events.last().unwrap()["durable"], result["durable"]);
+    assert!(!serde_json::to_string(&events).unwrap().contains(KEY));
     assert_eq!(result["status"], "quiescent");
     assert_eq!(
         result["durable"]["rel_perception"]["bootstrap_complete"],

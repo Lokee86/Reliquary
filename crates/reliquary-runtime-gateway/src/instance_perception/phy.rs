@@ -23,6 +23,8 @@ pub(super) fn progress_status(
         super::PerceptionProgressStatus {
             bootstrap_complete: progress.bootstrap_complete(),
             active_work: progress.has_active_work(),
+            observation_version: cut.observation,
+            settlement_version: cut.audit.settlements,
         },
         progress.shared_ego_idle(cut, completion),
     ))

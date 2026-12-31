@@ -81,6 +81,14 @@ fn profile_repair_keeps_exact_covered_set_and_fences_stale_plans() {
     }
     alternative.id = reliquary_vector_store::profile::compatibility_profile_id(&alternative);
     let retired = writer.publish_compatibility_profile(alternative).unwrap();
+    assert_eq!(
+        writer
+            .management_read()
+            .unwrap()
+            .memory_vector_mapping_counts(kept, &[memory.id])
+            .unwrap(),
+        (1, 0)
+    );
     writer
         .publish_memory_vectors(
             kept,
@@ -92,6 +100,22 @@ fn profile_repair_keeps_exact_covered_set_and_fences_stale_plans() {
             }],
         )
         .unwrap();
+    assert_eq!(
+        writer
+            .management_read()
+            .unwrap()
+            .memory_vector_mapping_counts(kept, &[memory.id])
+            .unwrap(),
+        (1, 1)
+    );
+    assert_eq!(
+        writer
+            .management_read()
+            .unwrap()
+            .memory_vector_mapping_counts(retired, &[memory.id])
+            .unwrap(),
+        (1, 0)
+    );
     drop(writer);
 
     assert_eq!(
@@ -117,6 +141,19 @@ fn profile_repair_keeps_exact_covered_set_and_fences_stale_plans() {
     assert!(after.starts_with(&before));
     assert_eq!(fs::read(&source).unwrap(), before);
     let reopened = PhySession::open_path(&destination, &grant, []).unwrap();
+    assert_eq!(
+        reopened
+            .management_read()
+            .memory_vector_mapping_counts(kept, &[memory.id])
+            .unwrap(),
+        (1, 1)
+    );
+    assert!(
+        reopened
+            .management_read()
+            .memory_vector_mapping_counts(retired, &[memory.id])
+            .is_err()
+    );
     assert!(reopened.active_compatibility_profile(retired).is_none());
     assert!(reopened.compatibility_profile(retired).is_some());
     assert_eq!(reopened.current_memory(memory.id).unwrap().record, memory);

@@ -598,6 +598,62 @@ pub use instance::{ConversationQueue, Instance};
 pub use runtime::{ManagedAuditStatus, PerceptionProgressStatus, PhyPerceptionWorker};
 
 impl Instance {
+    /// Check the selected managed stages before starting workers or inference.
+    /// Returned dispositions are owner-scoped and contain no route secrets.
+    pub fn managed_stage_availability(
+        &self,
+        rel: OwnerId,
+        phy: OwnerId,
+        runtime: &crate::ConfiguredRuntime,
+        perception: bool,
+        ego: bool,
+    ) -> Result<[&'static str; 4], ProductError> {
+        use reliquary_switchboard::DecisionConsumer;
+        self.require(OwnerGrant::OperatePhylactery(phy))?;
+        if perception {
+            self.require(OwnerGrant::ManageRel(rel))?;
+        } else {
+            self.require_rel_read(rel)?;
+        }
+        let check = |owner: OwnerId, selected: bool, system: &'static str| {
+            if !selected {
+                return "not_requested";
+            }
+            let scoped = runtime.scoped(owner);
+            if !scoped.permits(system) {
+                return "disabled";
+            }
+            let ready = match system {
+                "perception" => {
+                    scoped.worker_endpoint("perception").is_some()
+                        && scoped
+                            .decision_endpoint_for(DecisionConsumer::ObservationContribution)
+                            .is_some()
+                        && scoped
+                            .decision_endpoint_for(DecisionConsumer::ObservationVerification)
+                            .is_some()
+                        && scoped.embedding_endpoint().is_some()
+                }
+                "ego" => {
+                    scoped.system_endpoint("ego").is_some()
+                        && (owner == phy || scoped.embedding_endpoint().is_some())
+                }
+                _ => false,
+            };
+            if ready {
+                "available"
+            } else {
+                "blocked_configuration"
+            }
+        };
+        Ok([
+            check(rel, perception, "perception"),
+            check(phy, perception, "perception"),
+            check(rel, ego, "ego"),
+            check(phy, ego, "ego"),
+        ])
+    }
+
     /// Validate stage policy against both independently enrolled owners.
     pub fn validate_managed_stage_policy(
         &self,

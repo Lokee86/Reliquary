@@ -80,6 +80,7 @@ pub enum EmbeddingEndpointError {
     InvalidResponse(&'static str),
     Failure(String),
     HttpStatus(u16),
+    ProviderRejected(ProviderRejection),
 }
 
 impl fmt::Display for EmbeddingEndpointError {
@@ -103,6 +104,14 @@ pub trait EmbeddingEndpoint: Send + Sync {
     fn input_privacy_policy(&self) -> u32 {
         0
     }
+    /// Privacy identity of Memory/derived-text embedding inputs only.
+    fn memory_input_privacy_policy(&self) -> u32 {
+        self.input_privacy_policy()
+    }
+    fn for_owner(&self, _owner: [u8; 16]) -> Option<Arc<dyn EmbeddingEndpoint>> {
+        None
+    }
+
     /// Actual first-hop provider hostname; absent metadata must be treated as unknown.
     fn recipient_host(&self) -> Option<&str> {
         None
@@ -444,13 +453,29 @@ pub fn resolve_decision_endpoint(
     }
 }
 
+/// Content-free transport attribution. A response read follows a successful
+/// HTTP header status; a send/connection failure has no known response status.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GeneralTransportStage {
+    Connect,
+    SendTimeout,
+    Send,
+    Read,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct GeneralTransportFailure {
+    pub stage: GeneralTransportStage,
+    pub response_status: Option<u16>,
+}
 #[derive(Debug)]
 pub enum GeneralEndpointError {
     /// Local inference admission elapsed before any provider attempt.
     LocalCapacityTimeout,
     InvalidConfiguration(&'static str),
     Failure(String),
+    Transport(GeneralTransportFailure),
     HttpStatus(u16),
+    ProviderRejected(ProviderRejection),
     Backpressure {
         message: String,
         retry_after: Option<Duration>,
@@ -562,6 +587,11 @@ pub trait GeneralEndpoint: Send + Sync {
     fn contract_digest(&self, _operation: &str) -> Option<[u8; 32]> {
         None
     }
+    /// Identity for rejection budgets only; unlike accepted contract identity,
+    /// includes limits and concrete endpoint identity when known by the adapter.
+    fn rejection_digest(&self, operation: &str) -> Option<[u8; 32]> {
+        self.contract_digest(operation)
+    }
     fn operation_model(&self, _operation: &str) -> &str {
         self.model()
     }
@@ -670,6 +700,7 @@ pub enum DecisionEndpointError {
     InvalidConfiguration(&'static str),
     Failure(String),
     HttpStatus(u16),
+    ProviderRejected(ProviderRejection),
     Backpressure {
         message: String,
         retry_after: Option<Duration>,
@@ -737,7 +768,11 @@ mod device_auth;
 mod hosted_config;
 mod model_config;
 mod protected_config;
+mod provider_rejection;
 mod runtime_probe;
+pub use provider_rejection::{
+    ProviderRejection, ProviderRejectionCategory, ProviderRequestCorrelation,
+};
 mod transport;
 pub use config_document::ConfigObject;
 pub use configured::{
@@ -1016,7 +1051,13 @@ fn map_general_error(error: GeneralEndpointError) -> DecisionEndpointError {
         }
         GeneralEndpointError::LocalCapacityTimeout => DecisionEndpointError::LocalCapacityTimeout,
         GeneralEndpointError::Failure(message) => DecisionEndpointError::Failure(message),
+        GeneralEndpointError::Transport(_) => {
+            DecisionEndpointError::Failure("general provider transport failed".into())
+        }
         GeneralEndpointError::HttpStatus(status) => DecisionEndpointError::HttpStatus(status),
+        GeneralEndpointError::ProviderRejected(rejection) => {
+            DecisionEndpointError::ProviderRejected(rejection)
+        }
     }
 }
 
@@ -1026,3 +1067,50 @@ fn invalid(message: &'static str) -> DecisionEndpointError {
 
 #[cfg(test)]
 mod tests;
+
+/// A scoped wave can drain already-admitted requests while preventing siblings
+/// from entering the provider after a hard refusal. Context is thread-local to
+/// the actual worker so unrelated owners and stages never share cancellation.
+#[derive(Clone, Default)]
+pub struct ProviderWave(Arc<std::sync::atomic::AtomicBool>);
+thread_local! {
+    static PROVIDER_WAVE: std::cell::RefCell<Option<ProviderWave>> = const { std::cell::RefCell::new(None) };
+}
+impl ProviderWave {
+    pub fn enter<T>(&self, work: impl FnOnce() -> T) -> T {
+        struct Restore(Option<ProviderWave>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                PROVIDER_WAVE.with(|slot| slot.replace(self.0.take()));
+            }
+        }
+        let previous = PROVIDER_WAVE.with(|slot| slot.replace(Some(self.clone())));
+        let _restore = Restore(previous);
+        work()
+    }
+    pub fn stopped() -> bool {
+        PROVIDER_WAVE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|wave| wave.0.load(std::sync::atomic::Ordering::Acquire))
+        })
+    }
+    /// Mark before releasing the permit, so waiting siblings cannot race into
+    /// the provider after the refused request has completed.
+    pub fn observe(failure: RuntimeEndpointFailure) {
+        let hard = match failure {
+            RuntimeEndpointFailure::HttpStatus(status) => matches!(status, 401 | 403 | 404 | 405),
+            RuntimeEndpointFailure::ProviderRejected(rejection) => {
+                matches!(rejection.status, 401 | 403 | 404 | 405)
+            }
+            _ => false,
+        };
+        if hard {
+            PROVIDER_WAVE.with(|slot| {
+                if let Some(wave) = slot.borrow().as_ref() {
+                    wave.0.store(true, std::sync::atomic::Ordering::Release);
+                }
+            });
+        }
+    }
+}

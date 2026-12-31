@@ -18,6 +18,8 @@ The [Ellis storage benchmark](../acceptance/storage-footprint-2026-12-13.md) mea
 
 ## Responsibilities and state owners
 
+- **Insomnia recovery** retains the original source-scoped attempt and saved checkpoint bytes in its existing durable work journal. A native Episode held after its 12th automatic claim is not reset by restart. Its exact held revision can be explicitly reclaimed; successful reconciliation is idempotent through the accepted completion receipt. No change to the owner disk format is required.
+
 - **Archive** owns accepted conversation turns, episode boundaries, attachment/source references, and echo records. Its stable episode and turn identities ground later processing. Copied Hermes and supported ChatGPT file imports write typed, source-keyed Echo before publishing the Archive receipt. Exact legacy ChatGPT text receipts can recover missing Echo without modifying Archive or Memory. Reopening replays accepted Echo sequence keys and an identical retry reuses each accepted event.
 - **Memory core** owns memory records, payload state, and memory identity. Leased replay retains verified ranges for standalone and grouped bodies. Historical projection reads the selected body from its owner file. Detached snapshots retain their payloads in memory.
 - **Graph** owns relation and Community state and their history. Graph derives its current active duplicate membership from relation state and rebuilds it on reopen or checkpoint restore. A separate replay-local index follows relation versions at each recorded settlement cut. Neither index adds a persisted format or changes the bounds on grouped Dream records.

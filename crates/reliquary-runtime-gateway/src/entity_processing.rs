@@ -1,7 +1,7 @@
 //! Shared Entity stages over the accepted Memory outputs of a processing job.
 mod extraction;
 use crate::{
-    GatewayError, Instance, LiveStage, OwnerId, OwnerSessionError,
+    GatewayError, Instance, LiveCounts, LiveStage, OwnerId, OwnerSessionError,
     insomnia_worker::{SharedEndpoint, now_ns},
     instance_processing::ProcessingLive,
 };
@@ -20,6 +20,7 @@ use reliquary_owner_session::{
     },
 };
 use reliquary_switchboard::{DecisionEndpoint, GeneralEndpoint};
+use std::collections::BTreeMap;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -44,9 +45,16 @@ impl EntityStages<'_> {
         limit: usize,
         workers: usize,
     ) -> Result<(LiveStageProgress, Vec<MemoryEntityMentionKey>), GatewayError> {
-        let (mut progress, work, mut local_mentions) =
-            self.instance
-                .entity_resolution_work(self.source, targets, limit)?;
+        let (mut progress, work, mut local_mentions, mut owner_counts) = self
+            .instance
+            .entity_resolution_work(self.source, targets, limit)?;
+        // Already committed mentions remain visible after a resume, while
+        // absent extraction metadata means the mention denominator is unknown.
+        for (owner, counts) in &owner_counts {
+            self.live
+                .owner(*owner == self.source, LiveStage::EntityResolution)
+                .set_counts(LiveStage::EntityResolution, *counts);
+        }
         if work.is_empty() || self.stopped() {
             return Ok((progress, local_mentions));
         }
@@ -64,6 +72,8 @@ impl EntityStages<'_> {
             let local = owner == self.source;
             let stage = LiveStage::EntityResolution;
             let status = self.live.owner(local, stage);
+            let counts = owner_counts.get_mut(&owner).expect("owner work has counts");
+            status.set_counts(stage, *counts);
             let endpoint = SharedEndpoint(ProcessingLive::general(
                 status,
                 stage,
@@ -123,7 +133,9 @@ impl EntityStages<'_> {
                     };
                     match result {
                         Ok(true) => {
-                            status.committed(stage, None);
+                            counts.completed += 1;
+                            counts.pending = counts.pending.map(|pending| pending - 1);
+                            status.committed(stage, Some(*counts));
                             if local {
                                 local_mentions.push(*key);
                             }
@@ -141,7 +153,7 @@ impl EntityStages<'_> {
                     }
                 }
                 if let Some(failure) = failure {
-                    return Err(failure);
+                    return Err(with_entity_counts(failure, &progress));
                 }
                 if !prefix_open {
                     progress.finish_status();
@@ -378,9 +390,29 @@ fn commit_fresh<T>(
     }
 }
 
+fn with_entity_counts(mut error: GatewayError, progress: &LiveStageProgress) -> GatewayError {
+    if let GatewayError::EntityInference { counts, .. } = &mut error {
+        *counts = Some(crate::LiveCounts {
+            completed: progress.completed,
+            pending: Some(progress.pending),
+            partial: false,
+        });
+    }
+    error
+}
+
 fn entity_inference_error(error: EntityWorkflowError) -> GatewayError {
     match error {
-        EntityWorkflowError::Endpoint(failure) => GatewayError::EntityInference { failure },
+        EntityWorkflowError::Endpoint { failure, decision } => GatewayError::EntityInference {
+            failure,
+            stage: LiveStage::EntityResolution,
+            route: if decision {
+                crate::LiveRoute::Decision
+            } else {
+                crate::LiveRoute::General
+            },
+            counts: None,
+        },
         EntityWorkflowError::InvalidMention(_)
         | EntityWorkflowError::MemoryUnavailable
         | EntityWorkflowError::MemoryTombstoned
@@ -396,10 +428,21 @@ fn retain_entity_failure(saved: &mut Option<GatewayError>, error: GatewayError) 
         | GatewayError::UnauthorizedPhy { .. }
         | GatewayError::InvalidCredential
         | GatewayError::NativeImportConflict
-        | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => (7, None),
-        GatewayError::EntityInference { failure } => {
+        | GatewayError::OwnerSession(OwnerSessionError::ManagementConflict) => (8, None),
+        GatewayError::EntityInference { failure, .. } => {
             let detail = crate::diagnostics::DiagnosticDetail::inference(*failure);
-            let rank = if detail.blocks_provider() {
+            let hard_provider_status = match failure {
+                reliquary_switchboard::RuntimeEndpointFailure::HttpStatus(status) => {
+                    matches!(status, 401 | 403 | 404 | 405)
+                }
+                reliquary_switchboard::RuntimeEndpointFailure::ProviderRejected(rejection) => {
+                    matches!(rejection.status, 401 | 403 | 404 | 405)
+                }
+                _ => false,
+            };
+            let rank = if hard_provider_status {
+                7
+            } else if detail.blocks_provider() {
                 6
             } else if !detail.is_processing_retry() {
                 5
@@ -431,12 +474,16 @@ fn evaluate_ordered(
     inputs: Vec<Option<(PreparedEntityMention, EvidenceCut)>>,
     evaluate: &(impl Fn(PreparedEntityMention) -> Result<EntityResolutionProposal, GatewayError> + Sync),
 ) -> Vec<EvaluatedMention> {
+    let admission = reliquary_switchboard::ProviderWave::default();
     std::thread::scope(|scope| {
         inputs
             .into_iter()
             .map(|input| {
                 input.map(|(input, cut)| {
-                    scope.spawn(move || evaluate(input).map(|proposal| Some((proposal, cut))))
+                    let admission = admission.clone();
+                    scope.spawn(move || {
+                        admission.enter(|| evaluate(input).map(|proposal| Some((proposal, cut))))
+                    })
                 })
             })
             .collect::<Vec<_>>()
@@ -466,13 +513,20 @@ impl Instance {
             LiveStageProgress,
             Vec<MentionWork>,
             Vec<MemoryEntityMentionKey>,
+            BTreeMap<OwnerId, LiveCounts>,
         ),
         GatewayError,
     > {
         let mut progress = LiveStageProgress::new(ImportStage::Entity);
         let mut work = Vec::new();
         let mut local_mentions = Vec::new();
+        let mut owner_counts = BTreeMap::new();
         for (owner, ids) in targets {
+            let mut counts = LiveCounts {
+                completed: 0,
+                pending: Some(0),
+                partial: false,
+            };
             self.with_management_read(*owner, owner != &source, |read| {
                 for &id in ids {
                     let record = match read.memory_record(id, None) {
@@ -485,6 +539,8 @@ impl Instance {
                     }
                     let Some(route) = read.memory_routing_metadata(id) else {
                         progress.pending_work(crate::hex(&id.0));
+                        counts.pending = None;
+                        counts.partial = true;
                         continue;
                     };
                     for span in &route.mentions {
@@ -502,12 +558,14 @@ impl Instance {
                         };
                         if read.mention(key).is_some() {
                             progress.completed += 1;
+                            counts.completed += 1;
                             if *owner == source {
                                 local_mentions.push(key);
                             }
                             continue;
                         }
                         progress.pending_work(mention_id(*owner, key));
+                        counts.pending = counts.pending.map(|pending| pending + 1);
                         if work.len() < limit {
                             work.push((
                                 *owner,
@@ -526,9 +584,10 @@ impl Instance {
                 }
                 Ok::<_, OwnerSessionError>(())
             })??;
+            owner_counts.insert(*owner, counts);
         }
         progress.finish_status();
-        Ok((progress, work, local_mentions))
+        Ok((progress, work, local_mentions, owner_counts))
     }
 }
 
@@ -541,4 +600,26 @@ fn mention_id(owner: OwnerId, key: MemoryEntityMentionKey) -> String {
         key.start_byte,
         key.end_byte
     )
+}
+
+#[test]
+fn actual_provider_refusal_outranks_local_request_budget_failure() {
+    use reliquary_switchboard::RuntimeEndpointFailure;
+    let err = |failure| GatewayError::EntityInference {
+        failure,
+        stage: LiveStage::EntityResolution,
+        route: crate::LiveRoute::Decision,
+        counts: None,
+    };
+    let mut saved = Some(err(RuntimeEndpointFailure::InvalidConfiguration));
+    retain_entity_failure(&mut saved, err(RuntimeEndpointFailure::HttpStatus(403)));
+    assert!(matches!(
+        saved,
+        Some(GatewayError::EntityInference {
+            failure: RuntimeEndpointFailure::HttpStatus(403),
+            ..
+        })
+    ));
+    retain_entity_failure(&mut saved, GatewayError::InvalidCredential);
+    assert!(matches!(saved, Some(GatewayError::InvalidCredential)));
 }

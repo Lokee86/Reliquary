@@ -38,6 +38,9 @@ The governance service shares Switchboard's native platform credential backend. 
 
 ## Failure and recovery
 
+For HTTP 403, the transport returns a typed provider rejection rather than arbitrary provider strings. It recognizes only fixed error-code fields in an existing deadline-bounded response (at most 16 KiB); an unbounded transport does not add an unbounded diagnostics read and reports body_unavailable. Only recognized opaque request identifiers contribute a SHA-256-derived correlation reference. Never emit raw response bodies, identifiers, or infer a policy cause from HTTP status alone.
+
+
 Invalid/reserved keys, missing route adapters, failed authentication/device flow, endpoint status failures, invalid responses, and backpressure are explicit errors. Failure to resolve the configured adapter does not silently substitute an unrelated provider. Configuration reopening reconstructs typed route and credential state; a missing protected key or invalid credential state must be surfaced as an error rather than repaired by an endpoint consumer.
 
 The configured General route supports one named local tool in a bounded structured continuation. It validates the tool name and unique call ID, refuses parallel calls, checks the request limit on each turn and returns the terminal structured response. Application supplies the tokenizer callback and result limit for PHY compression. [General transport](../../crates/reliquary-switchboard/src/transport.rs) · [Loopback tests](../../crates/reliquary-switchboard/src/tests.rs)

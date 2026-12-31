@@ -9,7 +9,8 @@ use reliquary_application::{
     DreamClassifier, DreamOwnerWriter, DreamVerificationPolicy, DreamVerifier, DreamWorkflowError,
     dream_fixed_pool::{
         DreamBindings, FIXED_DREAM_WORKERS, FixedDreamNext, FixedDreamRun,
-        prepare_bound_fixed_dream, publish_fixed_dream, save_fixed_dream, settle_fixed_dream,
+        prepare_bound_fixed_dream, publish_fixed_dream_touched, save_fixed_dream,
+        settle_fixed_dream,
     },
     native_import_workflow::NativeImportDreamCandidates,
 };
@@ -116,7 +117,7 @@ impl Instance {
         stopped: impl Fn() -> bool + Sync,
         guard: impl Fn() -> Result<G, GatewayError>,
         clock: impl Fn() -> i64,
-        progress: impl Fn() -> Result<(), GatewayError>,
+        progress: impl Fn(&[MemoryId]) -> Result<(), GatewayError>,
     ) -> Result<bool, GatewayError> {
         let mut excluded = self.fixed_dream_withdrawn(access.phy(), sources)?;
         let classifier = DreamClassifier::new(endpoint.clone());
@@ -138,7 +139,7 @@ impl Instance {
                     )
                 })?
             };
-            progress()?;
+            progress(sources)?;
             let endpoints = match &step {
                 FixedDreamNext::Complete => return Ok(true),
                 FixedDreamNext::Legacy(source) => {
@@ -186,7 +187,7 @@ impl Instance {
                             return Err(GatewayError::HostStatusUnknown);
                         }
                     };
-                    progress()?;
+                    progress(&[*source])?;
                     if !complete {
                         return Ok(false);
                     }
@@ -212,21 +213,23 @@ impl Instance {
                             self.with_dream_writer(access, |writer| {
                                 save_fixed_dream(writer, id, rows)
                             })?;
-                            progress()
+                            progress(&[])
                         },
                     )?
                     .map_err(dream_error)?;
                 }
-                FixedDreamNext::Publish { capture, .. } => {
+                FixedDreamNext::Publish { capture, endpoints } => {
                     let _route = guard()?;
-                    let published = self.with_dream_writer(access, |writer| {
-                        if !publish_fixed_dream(writer, capture, &excluded, clock())? {
-                            return Ok(false);
+                    let (published, mut touched) = self.with_dream_writer(access, |writer| {
+                        let (published, touched) =
+                            publish_fixed_dream_touched(writer, capture, &excluded, clock())?;
+                        if published {
+                            settle_fixed_dream(writer, capture, clock())?;
                         }
-                        settle_fixed_dream(writer, capture, clock())?;
-                        Ok(true)
+                        Ok((published, touched))
                     })?;
-                    progress()?;
+                    touched.extend(endpoints);
+                    progress(&touched)?;
                     if published && matches!(access, DreamAccess::Maintenance { .. }) {
                         return Ok(true);
                     }

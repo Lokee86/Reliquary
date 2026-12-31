@@ -123,3 +123,5 @@ Add pure or bounded interpretation to the semantic owner for that domain. Add pe
 ## Notes
 
 Model outcomes are inputs to product workflows; this page does not promise any model's accuracy or availability.
+
+Decision fast-path candidate identifiers must match the canonical submitted key exactly; alternate spellings and invalid structured answers fall back to the configured General route rather than changing entity identity. Bounded vector-response failures and confirmed provider refusals retain distinct typed diagnostics, and a refusal is not a successful semantic stage or an automatic route change.

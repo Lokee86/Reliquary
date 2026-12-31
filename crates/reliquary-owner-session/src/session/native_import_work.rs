@@ -10,6 +10,8 @@ pub struct InsomniaEpisodeStatus {
     pub id: reliquary_archive::EpisodeId,
     pub state: reliquary_insomnia_store::InsomniaWorkState,
     pub due: bool,
+    pub attempt_count: u32,
+    pub has_saved_checkpoint: bool,
     pub retry_after_ns: Option<i64>,
     pub rel_memories: usize,
     pub phy_memories: usize,
@@ -379,6 +381,8 @@ impl RelSession {
                 id: episode.id,
                 state,
                 due,
+                attempt_count: work.map_or(0, |work| work.attempt_count),
+                has_saved_checkpoint: work.is_some_and(|work| work.held_payload.is_some()),
                 retry_after_ns: work.and_then(|work| {
                     if state == State::Processing {
                         work.lease_expires_ns
@@ -397,6 +401,86 @@ impl RelSession {
 }
 
 impl RelWriter {
+    /// Normalize only eligible, source-mapped recovery records, under the
+    /// owner writer. Legacy expired-publication holds must first pass the
+    /// caller's exact safe checkpoint check; arbitrary held work stays held.
+    pub fn normalize_native_insomnia_recovery(
+        &mut self,
+        import_id: &str,
+        now: i64,
+        mut checkpoint_matches: impl FnMut(&RelInsomniaClaimInput) -> bool,
+    ) -> Result<(), OwnerSessionError> {
+        use reliquary_insomnia_store::{
+            INSOMNIA_EXPIRED_PUBLICATION, InsomniaWorkState as State, MAX_NATIVE_INSOMNIA_ATTEMPTS,
+        };
+        self.ensure_import_scope(import_id)?;
+        let mut targets = Vec::new();
+        self.session
+            .scoped_insomnia_status(Some(import_id), now, |status| {
+                if (status.due
+                    && matches!(status.state, State::Failed | State::Processing)
+                    && status.attempt_count >= MAX_NATIVE_INSOMNIA_ATTEMPTS)
+                    || (status.state == State::Held
+                        && status.last_error.as_deref() == Some(INSOMNIA_EXPIRED_PUBLICATION)
+                        && status.has_saved_checkpoint)
+                {
+                    targets.push(status.id);
+                }
+            })?;
+        for episode_id in targets {
+            self.validate_import_episode_identity(import_id, episode_id)?;
+            let work_id = WorkEpisodeId(episode_id.0);
+            let work = self
+                .session
+                .insomnia
+                .work(work_id)
+                .cloned()
+                .ok_or(InsomniaError::MissingWork)?;
+            if work.state != State::Held {
+                let result = self.session.insomnia.hold_exhausted_due_attempt(
+                    &mut self.container,
+                    work_id,
+                    work.revision,
+                    now,
+                );
+                self.finish_insomnia_write(result)?;
+                continue;
+            }
+            let episode = self
+                .session
+                .archive
+                .episode(episode_id)
+                .cloned()
+                .ok_or(InsomniaError::UnacceptedEpisode)?;
+            let turns = self
+                .session
+                .archive_evidence_episode(episode_id)?
+                .ok_or(InsomniaError::UnacceptedEpisode)?;
+            let snapshot = RelInsomniaClaimInput {
+                owner_id: self.session.owner_id,
+                work,
+                episode,
+                turns,
+                started_at_ns: now,
+            };
+            if !checkpoint_matches(&snapshot) {
+                continue;
+            }
+            let delay =
+                (1i64 << snapshot.work.attempt_count.saturating_sub(1).min(6)) * 1_000_000_000;
+            let retry = now.saturating_add(delay);
+            let result = self.session.insomnia.defer_expired_publication_hold(
+                &mut self.container,
+                work_id,
+                snapshot.work.revision,
+                now,
+                retry,
+            );
+            self.finish_insomnia_write(result)?;
+        }
+        Ok(())
+    }
+
     /// Claim a specific source-mapped import Episode while ordinary work
     /// remains fenced. Inference runs after the owner writer lock is released.
     pub fn claim_native_import_episode(
@@ -431,6 +515,78 @@ impl RelWriter {
             turns,
             started_at_ns: now_ns,
         })
+    }
+
+    /// Claim only the operator-selected Episode. A completed receipt is idempotent;
+    /// the callback validates saved evidence before any held-state mutation.
+    pub fn claim_targeted_native_import_episode(
+        &mut self,
+        import_id: &str,
+        episode_id: reliquary_archive::EpisodeId,
+        worker: &str,
+        now_ns: i64,
+        lease_duration_ns: i64,
+        validate: impl FnOnce(&RelSession, &RelInsomniaClaimInput) -> Result<(), OwnerSessionError>,
+    ) -> Result<Option<RelInsomniaClaimInput>, OwnerSessionError> {
+        use reliquary_insomnia_store::InsomniaWorkState as State;
+        let mut scoped = None;
+        self.session
+            .scoped_insomnia_status(Some(import_id), now_ns, |status| {
+                if status.id == episode_id {
+                    scoped = Some(status.state);
+                }
+            })?;
+        let state = scoped.ok_or(InsomniaError::UnacceptedEpisode)?;
+        let work_id = WorkEpisodeId(episode_id.0);
+        let work = self
+            .session
+            .insomnia
+            .work(work_id)
+            .cloned()
+            .ok_or(InsomniaError::MissingWork)?;
+        if state == State::Complete {
+            if self
+                .session
+                .insomnia
+                .receipt(work_id, work.attempt_count)
+                .is_none()
+            {
+                return Err(InsomniaError::ReceiptConflict.into());
+            }
+            return Ok(None);
+        }
+        self.ensure_import_scope(import_id)?;
+        self.validate_import_episode_identity(import_id, episode_id)?;
+        if state != State::Held {
+            return Err(InsomniaError::InvalidTransition.into());
+        }
+        let episode = self
+            .session
+            .archive
+            .episode(episode_id)
+            .cloned()
+            .ok_or(InsomniaError::UnacceptedEpisode)?;
+        let turns = self
+            .session
+            .archive_evidence_episode(episode_id)?
+            .ok_or(InsomniaError::UnacceptedEpisode)?;
+        let snapshot = RelInsomniaClaimInput {
+            owner_id: self.session.owner_id,
+            work,
+            episode,
+            turns,
+            started_at_ns: now_ns,
+        };
+        validate(&self.session, &snapshot)?;
+        let result = self.session.insomnia.claim_held_episode(
+            &mut self.container,
+            work_id,
+            worker,
+            now_ns,
+            lease_duration_ns,
+        );
+        let work = self.finish_insomnia_write(result)?;
+        Ok(Some(RelInsomniaClaimInput { work, ..snapshot }))
     }
 
     pub fn commit_native_import_completion_with_routed_receipts(

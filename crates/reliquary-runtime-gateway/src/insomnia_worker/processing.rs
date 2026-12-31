@@ -60,6 +60,7 @@ pub(crate) fn process_claim(
     ownership: Option<&SharedEndpoint>,
 ) -> Result<ClaimOutcome, GatewayError> {
     let started = Instant::now();
+    let reused_saved_checkpoint = claim.work.held_payload.is_some();
     let operation = if claim.work.retention.is_some() {
         "create_memory"
     } else {
@@ -104,16 +105,30 @@ pub(crate) fn process_claim(
         let delay = Duration::from_secs(seconds).max(detail.retry_delay().unwrap_or_default());
         let now = now_ns();
         let retry = now.saturating_add(i64::try_from(delay.as_nanos()).unwrap_or(i64::MAX));
-        instance.with_rel_writer(owner, |writer| {
+        let work = instance.with_rel_writer(owner, |writer| {
             writer.defer_insomnia_claim(
                 import_id,
                 claim,
                 now,
                 retry,
-                detail.summary().into(),
+                detail.durable_insomnia_reason(),
                 payload,
             )
         })??;
+        if work.state == reliquary_owner_session::InsomniaWorkState::Held {
+            diagnostics::report_deferred(
+                operation,
+                "processing",
+                &DiagnosticDetail::new(DiagnosticCode::ProcessingHeld),
+                started.elapsed(),
+                None,
+            );
+            return Ok(if detail.pauses_provider() {
+                ClaimOutcome::ProviderPaused(retry, detail)
+            } else {
+                ClaimOutcome::Held
+            });
+        }
         diagnostics::report_deferred(
             operation,
             "processing",
@@ -190,10 +205,15 @@ pub(crate) fn process_claim(
                 .ok()
                 .and_then(|failure| *failure)
                 .map_or_else(
-                    || DiagnosticDetail::new(DiagnosticCode::InferenceInvalidResponse),
+                    || DiagnosticDetail::new(extraction_diagnostic(validation_reason(&error))),
                     DiagnosticDetail::inference,
                 );
-            if detail.code() == DiagnosticCode::InferenceInvalidResponse {
+            if matches!(
+                detail.code(),
+                DiagnosticCode::InsomniaExtractionSchema
+                    | DiagnosticCode::InsomniaEvidenceValidation
+                    | DiagnosticCode::InsomniaExtractionUnclassified
+            ) {
                 diagnostics::report_insomnia_validation(
                     operation,
                     "extraction",
@@ -206,7 +226,7 @@ pub(crate) fn process_claim(
                 return defer(&claim, detail, None);
             }
             if detail.blocks_provider() {
-                hold(&claim, detail.summary(), None)?;
+                hold(&claim, &detail.durable_insomnia_reason(), None)?;
                 return Ok(ClaimOutcome::ProviderBlocked(detail));
             }
             return hold(&claim, detail.summary(), None);
@@ -246,9 +266,16 @@ pub(crate) fn process_claim(
             );
         }
 
+        if claim.work.held_payload.is_some() {
+            return hold(
+                &claim,
+                "Insomnia saved extraction failed evidence validation",
+                claim.work.held_payload.clone(),
+            );
+        }
         return defer(
             &claim,
-            DiagnosticDetail::new(DiagnosticCode::InferenceInvalidResponse),
+            DiagnosticDetail::new(DiagnosticCode::InsomniaEvidenceValidation),
             None,
         );
     }
@@ -281,6 +308,15 @@ pub(crate) fn process_claim(
     claim.work = match checkpoint {
         Ok(work) => work,
         Err(error) => {
+            if import_id.is_some()
+                && matches!(&error, GatewayError::OwnerSession(error) if error.is_insomnia_lease_expired())
+            {
+                return defer(
+                    &claim,
+                    DiagnosticDetail::new(DiagnosticCode::StaleCut),
+                    Some(payload),
+                );
+            }
             if crate::live_status::work_failure(&error).is_processing_retry() {
                 return defer(
                     &claim,
@@ -312,6 +348,15 @@ pub(crate) fn process_claim(
     if let Err(error) = published {
         // Retrying a transient publication must reuse the exact saved proposal.
         let detail = crate::live_status::work_failure(&error);
+        if import_id.is_some()
+            && matches!(&error, GatewayError::OwnerSession(error) if error.is_insomnia_lease_expired())
+        {
+            return defer(
+                &claim,
+                DiagnosticDetail::new(DiagnosticCode::StaleCut),
+                claim.work.held_payload.clone(),
+            );
+        }
         if detail.is_processing_retry() {
             return defer(&claim, detail, claim.work.held_payload.clone());
         }
@@ -325,6 +370,9 @@ pub(crate) fn process_claim(
             return Ok(ClaimOutcome::Held);
         }
         return Err(error);
+    }
+    if reused_saved_checkpoint {
+        diagnostics::report_completed(operation, "saved_checkpoint_reuse", started.elapsed());
     }
     diagnostics::report_completed(operation, "settlement", started.elapsed());
     Ok(ClaimOutcome::Settled)
@@ -373,9 +421,49 @@ fn publish(
     Ok(())
 }
 
+fn extraction_diagnostic(reason: &str) -> DiagnosticCode {
+    match reason {
+        "wording_schema" | "ledger_schema" | "ownership_membership" | "model_output_bound" => {
+            DiagnosticCode::InsomniaExtractionSchema
+        }
+        "wording_ledger_mismatch"
+        | "ledger_attribution"
+        | "source_quote"
+        | "attribution_quote"
+        | "attribution_incomplete"
+        | "attribution_temporal"
+        | "attribution_role"
+        | "authority_unexpected_provenance"
+        | "authority_missing_provenance"
+        | "vague_authority"
+        | "interrogative_authority"
+        | "execution_receipt_framing"
+        | "routing_mention_limit"
+        | "routing_span_bounds"
+        | "routing_span_utf8"
+        | "routing_span_text" => DiagnosticCode::InsomniaEvidenceValidation,
+        _ => DiagnosticCode::InsomniaExtractionUnclassified,
+    }
+}
+
 fn validation_reason(error: &str) -> &'static str {
     match error {
         "wording response does not match candidate schema" => "wording_schema",
+        "ledger requires turns object"
+        | "missing ledger turns object"
+        | "ledger must account for every user turn and no other turn"
+        | "ledger turn clauses must be an array"
+        | "ledger clause count out of range"
+        | "ledger clause-field repair remained incomplete"
+        | "ledger has too many incomplete clauses to repair"
+        | "missing base ledger turns"
+        | "turn repair is missing turns object"
+        | "clause-field repair is missing repairs object"
+        | "clause-field repair count mismatch"
+        | "ledger omitted evidence_requests" => "ledger_schema",
+        "ledger authority kind and assistant provenance conflict" => {
+            "authority_unexpected_provenance"
+        }
         "wording response differs from retained ledger clauses" => "wording_ledger_mismatch",
         "ledger attribution is outside the user turn's eligible evidence" => "ledger_attribution",
         "model input exceeds bounded JSON limit" | "ownership input exceeds bounded JSON limit" => {
@@ -419,6 +507,20 @@ mod validation_tests {
 
     #[test]
     fn validation_details_only_emit_allowlisted_codes() {
+        assert_eq!(
+            extraction_diagnostic(validation_reason("ledger requires turns object")),
+            DiagnosticCode::InsomniaExtractionSchema
+        );
+        assert_eq!(
+            extraction_diagnostic(validation_reason(
+                "source quote is not verbatim from authority turn"
+            )),
+            DiagnosticCode::InsomniaEvidenceValidation
+        );
+        assert_eq!(
+            extraction_diagnostic(validation_reason("unknown private text")),
+            DiagnosticCode::InsomniaExtractionUnclassified
+        );
         assert_eq!(
             validation_reason("wording response differs from retained ledger clauses"),
             "wording_ledger_mismatch"

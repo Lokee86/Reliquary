@@ -128,6 +128,9 @@ pub enum GatewayError {
     /// failed call's disposition even when a sibling later succeeds.
     EntityInference {
         failure: reliquary_switchboard::RuntimeEndpointFailure,
+        stage: LiveStage,
+        route: LiveRoute,
+        counts: Option<LiveCounts>,
     },
     IncompleteHostContract(RuntimeCapability),
     UnsupportedHostCapability(RuntimeCapability),

@@ -105,10 +105,18 @@ pub enum DiagnosticCode {
     TemporalQueryRequired,
     RouteUnconfigured,
     InferenceTransport,
+    InferenceConnect,
+    InferenceSendTimeout,
+    InferenceSend,
+    InferenceRead,
+    InferenceInvalidEnvelope,
     ProviderRejected,
     InferenceBackpressure,
     LocalInferenceCapacityTimeout,
     InferenceInvalidResponse,
+    InsomniaExtractionSchema,
+    InsomniaEvidenceValidation,
+    InsomniaExtractionUnclassified,
     DeliveryUnconfirmed,
     ProcessingHeld,
     ProcessingRetry,
@@ -220,6 +228,31 @@ impl DiagnosticCode {
                 "The inference request could not reach completion.",
                 None,
             ),
+            Self::InferenceConnect => (
+                "inference_connect",
+                "The provider connection could not be established.",
+                Wait,
+            ),
+            Self::InferenceSendTimeout => (
+                "inference_send_timeout",
+                "The request timed out before an HTTP response was available.",
+                Wait,
+            ),
+            Self::InferenceSend => (
+                "inference_send",
+                "The provider request failed before an HTTP response was available.",
+                Wait,
+            ),
+            Self::InferenceRead => (
+                "inference_read",
+                "The provider response body could not be read.",
+                Wait,
+            ),
+            Self::InferenceInvalidEnvelope => (
+                "inference_invalid_envelope",
+                "The provider response envelope or event stream was invalid.",
+                None,
+            ),
             Self::ProviderRejected => (
                 "provider_rejected",
                 "The configured provider rejected the request.",
@@ -239,6 +272,21 @@ impl DiagnosticCode {
                 "inference_invalid_response",
                 "The inference response failed validation.",
                 None,
+            ),
+            Self::InsomniaExtractionSchema => (
+                "insomnia_extraction_schema",
+                "The Insomnia extraction failed its required response schema.",
+                Wait,
+            ),
+            Self::InsomniaEvidenceValidation => (
+                "insomnia_evidence_validation",
+                "Insomnia rejected proposed memories or evidence locally.",
+                Wait,
+            ),
+            Self::InsomniaExtractionUnclassified => (
+                "insomnia_extraction_unclassified",
+                "Insomnia extraction failed without a classified provider or validator error.",
+                Wait,
             ),
             Self::DeliveryUnconfirmed => (
                 "delivery_unconfirmed",
@@ -317,6 +365,18 @@ pub struct DiagnosticDetail {
     provider_status: Option<u16>,
     #[serde(skip_serializing_if = "Option::is_none")]
     verification_attempts: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_category: Option<reliquary_switchboard::ProviderRejectionCategory>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    provider_request_correlation: Option<reliquary_switchboard::ProviderRequestCorrelation>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage: Option<crate::LiveStage>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    route: Option<crate::LiveRoute>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stage_counts: Option<crate::LiveCounts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    retryable: Option<bool>,
 }
 
 impl DiagnosticDetail {
@@ -330,6 +390,12 @@ impl DiagnosticDetail {
             retry_after_ms: None,
             provider_status: None,
             verification_attempts: None,
+            provider_category: None,
+            provider_request_correlation: None,
+            stage: None,
+            route: None,
+            stage_counts: None,
+            retryable: None,
         }
     }
 
@@ -339,6 +405,20 @@ impl DiagnosticDetail {
             LocalCapacityTimeout => Self::new(DiagnosticCode::LocalInferenceCapacityTimeout),
             InvalidConfiguration => Self::new(DiagnosticCode::RouteUnconfigured),
             RequestFailed => Self::new(DiagnosticCode::InferenceTransport),
+            GeneralTransport(failure) => {
+                use reliquary_switchboard::GeneralTransportStage;
+                let code = match failure.stage {
+                    GeneralTransportStage::Connect => DiagnosticCode::InferenceConnect,
+                    GeneralTransportStage::SendTimeout => DiagnosticCode::InferenceSendTimeout,
+                    GeneralTransportStage::Send => DiagnosticCode::InferenceSend,
+                    GeneralTransportStage::Read => DiagnosticCode::InferenceRead,
+                };
+                Self {
+                    provider_status: failure.response_status,
+                    ..Self::new(code)
+                }
+            }
+            InvalidProviderEnvelope => Self::new(DiagnosticCode::InferenceInvalidEnvelope),
             InvalidResponse => Self::new(DiagnosticCode::InferenceInvalidResponse),
             HttpStatus(status) => {
                 let code = if status == 429 {
@@ -348,11 +428,20 @@ impl DiagnosticDetail {
                 };
                 Self {
                     provider_status: Some(status),
+                    retryable: Some(status == 429 || transient_status(status)),
                     ..Self::new(code)
                 }
             }
+            ProviderRejected(rejection) => Self {
+                provider_status: Some(rejection.status),
+                provider_category: Some(rejection.category),
+                provider_request_correlation: rejection.request_correlation,
+                retryable: Some(transient_status(rejection.status)),
+                ..Self::new(DiagnosticCode::ProviderRejected)
+            },
             Backpressure { retry_after } => Self {
                 retry_after_ms: retry_after.map(milliseconds),
+                retryable: Some(true),
                 ..Self::new(DiagnosticCode::InferenceBackpressure)
             },
         }
@@ -361,6 +450,27 @@ impl DiagnosticDetail {
     pub(crate) fn verification_attempts(mut self, attempts: u32) -> Self {
         self.verification_attempts = Some(attempts);
         self
+    }
+
+    pub fn inference_at(
+        failure: RuntimeEndpointFailure,
+        stage: crate::LiveStage,
+        route: crate::LiveRoute,
+        counts: Option<crate::LiveCounts>,
+    ) -> Self {
+        let mut detail = Self::inference(failure);
+        detail.stage = Some(stage);
+        detail.route = Some(route);
+        detail.stage_counts = counts;
+        detail.retryable = Some(detail.is_processing_retry());
+        detail
+    }
+
+    pub(crate) fn stage(&self) -> Option<crate::LiveStage> {
+        self.stage
+    }
+    pub(crate) fn stage_counts(&self) -> Option<crate::LiveCounts> {
+        self.stage_counts
     }
 
     pub fn code(&self) -> DiagnosticCode {
@@ -376,6 +486,26 @@ impl DiagnosticDetail {
         self
     }
 
+    /// Only the stable diagnostic code and numeric response status enter the durable receipt.
+    pub(crate) fn restored_insomnia_block(
+        block: reliquary_application::processing_plan::InsomniaProviderBlock,
+    ) -> Option<Self> {
+        let diagnostic = if block.diagnostic_code == "route_unconfigured" {
+            Self::new(DiagnosticCode::RouteUnconfigured)
+        } else {
+            Self::inference(RuntimeEndpointFailure::HttpStatus(block.provider_status?))
+        };
+        diagnostic.blocks_provider().then_some(diagnostic)
+    }
+
+    pub(crate) fn durable_insomnia_reason(self) -> String {
+        format!(
+            "insomnia_diagnostic:{}:{}",
+            self.code.as_str(),
+            self.provider_status.unwrap_or(0)
+        )
+    }
+
     pub(crate) fn retry_delay(self) -> Option<Duration> {
         self.retry_after_ms.map(Duration::from_millis)
     }
@@ -383,7 +513,15 @@ impl DiagnosticDetail {
     pub(crate) fn is_processing_retry(self) -> bool {
         match self.code {
             DiagnosticCode::InferenceTransport
+            | DiagnosticCode::InferenceConnect
+            | DiagnosticCode::InferenceSendTimeout
+            | DiagnosticCode::InferenceSend
+            | DiagnosticCode::InferenceRead
+            | DiagnosticCode::InferenceInvalidEnvelope
             | DiagnosticCode::InferenceInvalidResponse
+            | DiagnosticCode::InsomniaExtractionSchema
+            | DiagnosticCode::InsomniaEvidenceValidation
+            | DiagnosticCode::InsomniaExtractionUnclassified
             | DiagnosticCode::InferenceBackpressure
             | DiagnosticCode::LocalInferenceCapacityTimeout
             | DiagnosticCode::StaleCut
@@ -401,6 +539,10 @@ impl DiagnosticDetail {
                 DiagnosticCode::InferenceBackpressure
                     | DiagnosticCode::ProviderRejected
                     | DiagnosticCode::InferenceTransport
+                    | DiagnosticCode::InferenceConnect
+                    | DiagnosticCode::InferenceSendTimeout
+                    | DiagnosticCode::InferenceSend
+                    | DiagnosticCode::InferenceRead
             )
     }
 
@@ -421,7 +563,10 @@ pub(crate) fn transient_status(status: u16) -> bool {
 pub(crate) fn retry_provider_call(failure: RuntimeEndpointFailure) -> bool {
     matches!(
         failure,
-        RuntimeEndpointFailure::RequestFailed | RuntimeEndpointFailure::InvalidResponse
+        RuntimeEndpointFailure::RequestFailed
+            | RuntimeEndpointFailure::GeneralTransport(_)
+            | RuntimeEndpointFailure::InvalidProviderEnvelope
+            | RuntimeEndpointFailure::InvalidResponse
     ) || matches!(failure, RuntimeEndpointFailure::HttpStatus(status) if transient_status(status))
 }
 
@@ -486,6 +631,20 @@ fn report_problem(
 ) {
     if tracing::enabled!(target: TARGET, Level::WARN) {
         let reference = detail.operation_ref.to_string();
+        let correlation = detail.provider_request_correlation.map(|id| id.hex());
+        let stage = detail.stage.and_then(|stage| match stage {
+            crate::LiveStage::EntityExtraction => Some("entity_extraction"),
+            crate::LiveStage::EntityResolution => Some("entity_resolution"),
+            crate::LiveStage::Vectors => Some("vectors"),
+            crate::LiveStage::Dream => Some("dream"),
+            _ => None,
+        });
+        let route = detail.route.map(|route| match route {
+            crate::LiveRoute::General => "general",
+            crate::LiveRoute::Decision => "decision",
+            crate::LiveRoute::Embedding => "embedding",
+            crate::LiveRoute::MemoryContext => "memory_context",
+        });
         tracing::warn!(
             target: TARGET,
             operation, phase, outcome, operation_ref = reference.as_str(),
@@ -493,6 +652,11 @@ fn report_problem(
             action = detail.action.as_str(), retry_after_ms = detail.retry_after_ms,
             provider_status = detail.provider_status.map(u64::from),
             verification_attempts = detail.verification_attempts.map(u64::from),
+            provider_category = detail.provider_category.map(|category| category.as_str()),
+            provider_request_correlation = correlation.as_deref(),
+            stage, route, retryable = detail.retryable,
+            completed = detail.stage_counts.map(|counts| counts.completed as u64),
+            pending = detail.stage_counts.and_then(|counts| counts.pending.map(|value| value as u64)),
             scheduled_delay_ms = delay.map(milliseconds),
         );
     }

@@ -155,6 +155,10 @@ impl Scope {
             .lock()
             .map_err(|_| AdmissionFailure::Unavailable("inference coordinator unavailable"))?;
         loop {
+            if reliquary_switchboard::ProviderWave::stopped() {
+                state.rejected += 1;
+                return Err(AdmissionFailure::CapacityTimeout);
+            }
             if state.generation != self.authority.generation {
                 state.rejected += 1;
                 return Err(AdmissionFailure::Unavailable("policy superseded"));
@@ -697,7 +701,11 @@ impl Completion {
         let schema = privacy
             .value(schema)
             .map_err(Failure::InvalidConfiguration)?;
-        let answer = run(target.as_ref(), &prompt, &input, &schema, &mut privacy)?;
+        if reliquary_switchboard::ProviderWave::stopped() {
+            return Err(Failure::LocalCapacityTimeout);
+        }
+        let answer = run(target.as_ref(), &prompt, &input, &schema, &mut privacy)
+            .inspect_err(|error| reliquary_switchboard::ProviderWave::observe(error.into()))?;
         let answer = privacy.restore(answer).map_err(Failure::InvalidResponse)?;
         self.scope
             .current()
@@ -748,6 +756,26 @@ impl GeneralEndpoint for Completion {
     fn contract_digest(&self, op: &str) -> Option<[u8; 32]> {
         self.scope.binding().hashes.get(op).copied()
     }
+    fn rejection_digest(&self, op: &str) -> Option<[u8; 32]> {
+        let binding = self.scope.binding();
+        let target = binding.routes.get(op).unwrap_or(&self.inner);
+        // Operational bounds affect rejected responses, not accepted answers.
+        let bytes = serde_json::to_vec(&(
+            op,
+            target.model(),
+            target.rejection_digest(op),
+            binding.effective.operations.get(op),
+            binding.hashes.get(op),
+            binding
+                .effective
+                .redaction(self.system)
+                .and_then(|policy| policy.effective(target.recipient_host()))
+                .map(|policy| (policy.credentials, policy.pii)),
+        ))
+        .ok()?;
+        Some(*blake3::hash(&bytes).as_bytes())
+    }
+
     fn for_owner(&self, id: [u8; 16]) -> Option<Route> {
         Some(Arc::new(Self {
             inner: self.inner.clone(),
@@ -1137,11 +1165,15 @@ impl DecisionEndpoint for Decision {
                 "privacy transformation changed Decision recipient",
             ));
         }
+        if reliquary_switchboard::ProviderWave::stopped() {
+            return Err(DecisionEndpointError::LocalCapacityTimeout);
+        }
         let answer = if max == usize::MAX {
             self.inner.evaluate(&s, &q)
         } else {
             self.inner.evaluate_bounded(&s, &q, max)
-        }?;
+        }
+        .inspect_err(|error| reliquary_switchboard::ProviderWave::observe(error.into()))?;
         let answer = privacy
             .restore(answer)
             .map_err(DecisionEndpointError::InvalidResponse)?;
@@ -1225,6 +1257,16 @@ impl EmbeddingEndpoint for Embeddings {
     fn input_privacy_policy(&self) -> u32 {
         self.privacy_flags("vectors", 0) | ((self.privacy_flags("archive", 3) ^ 3) << 2)
     }
+    fn memory_input_privacy_policy(&self) -> u32 {
+        self.privacy_flags("vectors", 0)
+    }
+    fn for_owner(&self, owner: [u8; 16]) -> Option<Arc<dyn EmbeddingEndpoint>> {
+        Some(Arc::new(Self {
+            inner: self.inner.clone(),
+            scope: self.scope.at(owner),
+        }))
+    }
+
     fn model(&self) -> Option<&str> {
         self.inner.model()
     }

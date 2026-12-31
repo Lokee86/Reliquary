@@ -12,6 +12,7 @@ const PROCESS_OPTIONS: &[(&str, bool)] = &[
     ("--manual-system", false),
     ("--phy", false),
     ("--config", false),
+    ("--wait", false),
 ];
 
 pub(crate) const DEFAULT_CONFIG: &str = "reliquary.cfg";
@@ -99,7 +100,11 @@ pub(crate) fn work(args: &[String]) -> Result<Value, ProductError> {
         Some("resume") => {
             let options = [
                 PROCESS_OPTIONS,
-                &[("--episode", false), ("--live-status", false)],
+                &[
+                    ("--episode", false),
+                    ("--live-status", false),
+                    ("--saved-only", false),
+                ],
             ]
             .concat();
             validate_options(args, 2, &options)?;
@@ -235,6 +240,19 @@ fn process_from_args(
     let episode = option(args, "--episode")
         .map(|value| parse_hex(value, "Episode ID").map(reliquary_memory::EpisodeId))
         .transpose()?;
+    let unattended = args.iter().any(|arg| arg == "--wait");
+    let saved_only = args.iter().any(|arg| arg == "--saved-only");
+    if saved_only && (import_id.is_none() || episode.is_none() || option(args, "--until").is_some())
+    {
+        return Err(invalid(
+            "--saved-only requires --import and --episode, without a later-stage target",
+        ));
+    }
+    if unattended && (import_id.is_none() || episode.is_some() || selection.is_some()) {
+        return Err(invalid(
+            "--wait requires a native import without a named Episode or live stage",
+        ));
+    }
     let max_episodes = number_option(args, "--max-episodes")?.unwrap_or(128);
     if !(1..=reliquary_memory::MAX_PROCESS_EPISODES).contains(&max_episodes) {
         return Err(invalid("--max-episodes is outside the supported bounds"));
@@ -255,6 +273,21 @@ fn process_from_args(
         configured = configured.for_manual_run(system).map_err(config_error)?;
     }
     let host = LocalHost::open(path, option(args, "--phy"), RelAccess::Operate)?;
+    if saved_only {
+        let import_id = import_id.ok_or_else(|| invalid("--saved-only requires --import"))?;
+        let episode = episode.ok_or_else(|| invalid("--saved-only requires --episode"))?;
+        let complete = host.instance.resume_saved_import_episode(
+            host.rel,
+            &configured,
+            import_id,
+            host.phy,
+            episode,
+        )?;
+        let insomnia = host.instance.processing_status(host.rel, Some(import_id))?;
+        return Ok(
+            json!({"operation":"resume_saved_episode","import_id":import_id,"ok":complete,"insomnia":insomnia}),
+        );
+    }
     run_selected_processing(
         &host,
         &configured,
@@ -264,6 +297,7 @@ fn process_from_args(
         selection,
         episode,
         args.iter().any(|arg| arg == "--live-status"),
+        unattended,
     )
 }
 
@@ -283,6 +317,7 @@ pub(crate) fn run_processing(
         None,
         None,
         false,
+        import_id.is_some(),
     )
 }
 
@@ -295,6 +330,7 @@ fn run_selected_processing(
     selection: Option<LiveProcessingSelection>,
     retry_episode: Option<reliquary_memory::EpisodeId>,
     live_status: bool,
+    unattended: bool,
 ) -> Result<Value, ProductError> {
     run_selected_processing_with_progress(
         host,
@@ -305,6 +341,7 @@ fn run_selected_processing(
         selection,
         retry_episode,
         live_status,
+        unattended,
         &mut std::io::stderr(),
     )
 }
@@ -318,6 +355,7 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
     selection: Option<LiveProcessingSelection>,
     retry_episode: Option<reliquary_memory::EpisodeId>,
     live_status: bool,
+    unattended: bool,
     progress_output: &mut W,
 ) -> Result<Value, ProductError> {
     use std::time::{Duration, Instant};
@@ -328,6 +366,12 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
         max_episodes,
     };
     let job = match (selection, retry_episode) {
+        (None, None) if unattended => host.instance.start_import_processing_unattended(
+            host.rel,
+            configured,
+            options,
+            target == "entity-resolution",
+        )?,
         (None, episode) if target == "entity-resolution" => host
             .instance
             .start_import_entity_resolution(host.rel, configured, options, episode)?,
@@ -350,10 +394,33 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
             ));
         }
     };
-    let emit_live_status = |event, output: &mut W| -> Result<(), ProductError> {
+    let mut last_stages = None;
+    let mut emit_live_status = |event, output: &mut W| -> Result<(), ProductError> {
         if live_status {
             let status = job.live_status()?;
             let destination_status = job.live_destination_status()?;
+            let stages = (
+                status
+                    .items
+                    .iter()
+                    .map(|item| item.stage)
+                    .collect::<Vec<_>>(),
+                destination_status.as_ref().map(|status| {
+                    status
+                        .items
+                        .iter()
+                        .map(|item| item.stage)
+                        .collect::<Vec<_>>()
+                }),
+            );
+            let event = if event == "heartbeat"
+                && last_stages.as_ref().is_some_and(|last| *last != stages)
+            {
+                "stage_transition"
+            } else {
+                event
+            };
+            last_stages = Some(stages);
             write_progress_line(
                 output,
                 &json!({
@@ -381,6 +448,12 @@ pub(crate) fn run_selected_processing_with_progress<W: std::io::Write>(
             next_report = Instant::now() + Duration::from_secs(1);
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+    if live_status {
+        write_progress_line(
+            progress_output,
+            &json!({"operation":"processing_progress","event":"terminal","report":job.poll()?}),
+        )?;
     }
     emit_live_status("terminal", progress_output)?;
     let report = job.join()?;

@@ -96,6 +96,14 @@ impl ConfiguredEmbeddingEndpoint {
             .send().map_err(|_| EmbeddingEndpointError::Failure("provider request failed".into()))?;
         let status = response.status();
         if !status.is_success() {
+            if status.as_u16() == 403 {
+                return Err(EmbeddingEndpointError::ProviderRejected(
+                    ProviderRejection::from_response(
+                        response,
+                        self.completion_limited || timeout.is_some(),
+                    ),
+                ));
+            }
             return Err(EmbeddingEndpointError::HttpStatus(status.as_u16()));
         }
         let cap = u64::try_from(limit)
@@ -673,10 +681,18 @@ impl ConfiguredGeneralEndpoint {
         if responses_lite {
             request = request.header("x-openai-internal-codex-responses-lite", "true");
         }
-        let response = request
-            .body(payload)
-            .send()
-            .map_err(|_error| GeneralEndpointError::Failure("provider request failed".into()))?;
+        let response = request.body(payload).send().map_err(|error| {
+            GeneralEndpointError::Transport(GeneralTransportFailure {
+                stage: if error.is_timeout() {
+                    GeneralTransportStage::SendTimeout
+                } else if error.is_connect() {
+                    GeneralTransportStage::Connect
+                } else {
+                    GeneralTransportStage::Send
+                },
+                response_status: None,
+            })
+        })?;
         let status = response.status();
         let retry_after = retry_after(response.headers());
         if status.as_u16() == 429 {
@@ -686,18 +702,40 @@ impl ConfiguredGeneralEndpoint {
             });
         }
         if !status.is_success() {
+            if status.as_u16() == 403 {
+                return Err(GeneralEndpointError::ProviderRejected(
+                    ProviderRejection::from_response(
+                        response,
+                        self.completion_limited || self.options.timeout_ms.is_some(),
+                    ),
+                ));
+            }
             return Err(GeneralEndpointError::HttpStatus(status.as_u16()));
         }
         // Codex SSE wire frames include reasoning, deltas and repeated snapshots.
         // Bound the full stream independently of ordinary JSON responses.
+        let read_failure = |reason: String| {
+            if reason == "provider response read failed" {
+                GeneralEndpointError::Transport(GeneralTransportFailure {
+                    stage: GeneralTransportStage::Read,
+                    response_status: Some(status.as_u16()),
+                })
+            } else if reason == "provider response exceeded the 1 MiB limit" {
+                GeneralEndpointError::InvalidResponse(
+                    "provider response exceeded the bounded wire limit",
+                )
+            } else {
+                GeneralEndpointError::Failure(reason)
+            }
+        };
         if self.completion_limited && !codex {
-            response_bytes(response).map_err(GeneralEndpointError::Failure)
+            response_bytes(response).map_err(read_failure)
         } else {
             let bytes = read_response_bytes(response, MAX_UNLIMITED_RESPONSE_BYTES)
-                .map_err(GeneralEndpointError::Failure)?;
+                .map_err(read_failure)?;
             if bytes.len() > MAX_UNLIMITED_RESPONSE_BYTES {
-                return Err(GeneralEndpointError::Failure(
-                    "provider response exceeded the 64 MiB safety ceiling".into(),
+                return Err(GeneralEndpointError::InvalidResponse(
+                    "provider response exceeded the bounded wire limit",
                 ));
             }
             Ok(bytes)
@@ -706,6 +744,26 @@ impl ConfiguredGeneralEndpoint {
 }
 
 impl GeneralEndpoint for ConfiguredGeneralEndpoint {
+    fn rejection_digest(&self, _operation: &str) -> Option<[u8; 32]> {
+        // This is opaque checkpoint identity, never diagnostics. No secrets.
+        let bytes = serde_json::to_vec(&(
+            self.url.as_str(),
+            self.model.as_str(),
+            format!("{:?}", self.provider),
+            self.reasoning_effort,
+            self.completion_limited,
+            self.options.temperature,
+            self.options.timeout_ms,
+            self.options.max_output_tokens,
+        ))
+        .ok()?;
+        Some(
+            ring::digest::digest(&ring::digest::SHA256, &bytes)
+                .as_ref()
+                .try_into()
+                .ok()?,
+        )
+    }
     fn recipient_host(&self) -> Option<&str> {
         self.url.host_str()
     }
@@ -901,6 +959,7 @@ impl ConfiguredGeneralEndpoint {
                 .and_then(|bytes| response_token_counts(bytes, codex));
             let http_error_status = match &response {
                 Err(GeneralEndpointError::HttpStatus(status)) => Some(*status),
+                Err(GeneralEndpointError::ProviderRejected(rejection)) => Some(rejection.status),
                 Err(GeneralEndpointError::Backpressure { .. }) => Some(429),
                 _ => None,
             };
@@ -1144,6 +1203,7 @@ fn parse_tool_call(
 /// Configured direct decision route using an API-key JSON endpoint.
 #[derive(Clone)]
 pub struct ConfiguredDecisionEndpoint {
+    completion_limited: bool,
     client: reqwest::blocking::Client,
     url: reqwest::Url,
     model: String,
@@ -1207,6 +1267,7 @@ impl ConfiguredDecisionEndpoint {
             .build()
             .map_err(|_| DecisionEndpointError::Failure("provider client setup failed".into()))?;
         Ok(Self {
+            completion_limited,
             client,
             url,
             model,
@@ -1252,6 +1313,11 @@ impl DecisionEndpoint for ConfiguredDecisionEndpoint {
             });
         }
         if !status.is_success() {
+            if status.as_u16() == 403 {
+                return Err(DecisionEndpointError::ProviderRejected(
+                    ProviderRejection::from_response(response, self.completion_limited),
+                ));
+            }
             return Err(DecisionEndpointError::HttpStatus(status.as_u16()));
         }
         let bytes = if max_response_bytes < MAX_RESPONSE_BYTES {

@@ -819,3 +819,159 @@ fn redaction_rejects_oversized_original_embedding_before_admission() {
     assert!(target.seen.lock().unwrap().is_empty());
     assert_eq!(r.inference_status()["usage"]["requests"], 0);
 }
+
+#[test]
+fn ego_rejection_digest_changes_with_byte_limit_without_changing_accepted_contract() {
+    let bind = |limit| {
+        runtime(parse(json!({
+            "format_version":1,
+            "owners":{(OWNER):{"operations":{"ego.rel_verify":{"max_output_bytes":limit}}}}
+        })))
+        .worker_endpoint("ego")
+        .unwrap()
+        .for_owner([1; 16])
+        .unwrap()
+    };
+    let first = bind(4096);
+    let corrected = bind(8192);
+    assert_eq!(
+        first.contract_digest("ego.rel_verify"),
+        corrected.contract_digest("ego.rel_verify")
+    );
+    assert_ne!(
+        first.rejection_digest("ego.rel_verify"),
+        corrected.rejection_digest("ego.rel_verify")
+    );
+}
+
+#[test]
+fn hard_entity_refusal_stops_waiting_sibling_before_provider_call() {
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
+    struct Refuse {
+        calls: AtomicUsize,
+        entered: Barrier,
+        release: Barrier,
+    }
+    impl GeneralEndpoint for Refuse {
+        fn model(&self) -> &str {
+            "script"
+        }
+        fn complete_json(&self, _: &str, _: &str, _: &str, _: &Value) -> Result<Value, Failure> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.entered.wait();
+            self.release.wait();
+            Err(Failure::HttpStatus(403))
+        }
+    }
+    let endpoint = Arc::new(Refuse {
+        calls: AtomicUsize::new(0),
+        entered: Barrier::new(2),
+        release: Barrier::new(2),
+    });
+    let id = HostedInferenceIdentity::new(
+        "host",
+        "script",
+        "host",
+        "embed",
+        2,
+        HostedEmbeddingInputSemantics::Shared,
+        EmbeddingNormalization::L2,
+    )
+    .unwrap();
+    let r = ConfiguredRuntime::hosted(endpoint.clone(), Arc::new(Provider), id)
+        .unwrap()
+        .with_policy(parse(
+            json!({"format_version":1, "limits":{"inference_in_flight":1}}),
+        ))
+        .unwrap();
+    let route = r.worker_endpoint("entity_resolution").unwrap();
+    let wave = reliquary_switchboard::ProviderWave::default();
+    std::thread::scope(|scope| {
+        let first =
+            scope.spawn(|| wave.enter(|| route.complete_json("p", "i", "synthetic", &Value::Null)));
+        endpoint.entered.wait();
+        let second =
+            scope.spawn(|| wave.enter(|| route.complete_json("p", "i", "synthetic", &Value::Null)));
+        endpoint.release.wait();
+        assert!(matches!(
+            first.join().unwrap(),
+            Err(Failure::HttpStatus(403))
+        ));
+        assert!(matches!(
+            second.join().unwrap(),
+            Err(Failure::LocalCapacityTimeout)
+        ));
+    });
+    assert_eq!(endpoint.calls.load(Ordering::SeqCst), 1);
+    assert!(!reliquary_switchboard::ProviderWave::stopped());
+}
+
+#[test]
+fn ego_embedding_memory_privacy_is_profile_scoped_and_ignores_archive_flags() {
+    // Owner binding must not weaken the configured profile/system redaction.
+    let bind = |archive_pii| {
+        runtime(parse(json!({"format_version":1,
+            "systems": {
+                "vectors":{"redaction":{"pii":true}},
+                "archive":{"redaction":{"credentials":false,"pii":archive_pii}}
+            }
+        })))
+    };
+    let r = bind(false);
+    let endpoint = r.embedding_endpoint().unwrap();
+    assert_eq!(endpoint.memory_input_privacy_policy(), 2);
+    assert_eq!(
+        endpoint
+            .for_owner([1; 16])
+            .unwrap()
+            .memory_input_privacy_policy(),
+        2
+    );
+    assert_eq!(
+        endpoint
+            .for_owner([2; 16])
+            .unwrap()
+            .memory_input_privacy_policy(),
+        2
+    );
+    let changed_archive = bind(true).embedding_endpoint().unwrap();
+    assert_eq!(
+        endpoint.memory_input_privacy_policy(),
+        changed_archive.memory_input_privacy_policy()
+    );
+    assert_ne!(
+        endpoint.input_privacy_policy(),
+        changed_archive.input_privacy_policy()
+    );
+    let invalid = json!({"format_version":1,
+        "systems":{"vectors":{"redaction":{"pii":true}}},
+        "owners":{(OWNER):{"systems":{"vectors":{"redaction":{"pii":false}}}}}
+    });
+    assert!(RuntimePolicy::parse(&serde_json::to_vec(&invalid).unwrap()).is_err());
+}
+
+#[test]
+fn ego_rejection_digest_changes_with_effective_redaction() {
+    let bind = |pii| {
+        runtime(parse(json!({"format_version":1,
+            "systems":{"ego":{"redaction":{"pii":pii}}}
+        })))
+        .worker_endpoint("ego")
+        .unwrap()
+        .for_owner([1; 16])
+        .unwrap()
+    };
+    let clear = bind(false);
+    let corrected = bind(true);
+    assert_eq!(
+        clear.contract_digest("ego.rel_verify"),
+        corrected.contract_digest("ego.rel_verify")
+    );
+    assert_ne!(
+        clear.rejection_digest("ego.rel_verify"),
+        corrected.rejection_digest("ego.rel_verify")
+    );
+}

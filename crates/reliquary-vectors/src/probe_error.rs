@@ -134,6 +134,12 @@ impl From<reliquary_switchboard::EmbeddingEndpointError> for EmbeddingEndpointEr
             reliquary_switchboard::EmbeddingEndpointError::HttpStatus(status) => {
                 Self::Failure(format!("embedding provider returned HTTP {status}"))
             }
+            reliquary_switchboard::EmbeddingEndpointError::ProviderRejected(rejection) => {
+                Self::Failure(format!(
+                    "embedding provider returned HTTP {}",
+                    rejection.status
+                ))
+            }
         }
     }
 }

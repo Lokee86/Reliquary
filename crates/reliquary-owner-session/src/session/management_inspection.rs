@@ -256,6 +256,40 @@ impl<'a> ManagementRead<'a> {
         self.common.memories.revision_record(id, revision)
     }
 
+    /// Projection of active accepted Memory vector mapping coverage, without
+    /// fetching vector bytes or generating an embedding.
+    pub fn memory_vector_mapping_counts(
+        &self,
+        profile: CompatibilityProfileId,
+        ids: &[MemoryId],
+    ) -> Result<(usize, usize), OwnerSessionError> {
+        if self.common.profiles.get_active(profile).is_none() {
+            return Err(OwnerSessionError::Record(
+                "embedding profile is unavailable".into(),
+            ));
+        }
+        let mut eligible = 0;
+        let mut covered = 0;
+        for &id in ids {
+            let record = self.common.memories.revision_record(id, None)?;
+            if !record.archived {
+                eligible += 1;
+                if self
+                    .common
+                    .memory_vectors
+                    .location(
+                        profile,
+                        reliquary_vector_store::MemoryBodyId(record.body_id.0),
+                    )
+                    .is_some()
+                {
+                    covered += 1;
+                }
+            }
+        }
+        Ok((eligible, covered))
+    }
+
     pub fn memory_routing_metadata(
         &self,
         id: MemoryId,

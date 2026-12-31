@@ -43,7 +43,10 @@ pub enum RuntimeEndpointFailure {
     LocalCapacityTimeout,
     InvalidConfiguration,
     RequestFailed,
+    GeneralTransport(crate::GeneralTransportFailure),
     HttpStatus(u16),
+    ProviderRejected(crate::ProviderRejection),
+    InvalidProviderEnvelope,
     InvalidResponse,
     Backpressure { retry_after: Option<Duration> },
 }
@@ -54,7 +57,15 @@ impl From<&GeneralEndpointError> for RuntimeEndpointFailure {
             GeneralEndpointError::LocalCapacityTimeout => Self::LocalCapacityTimeout,
             GeneralEndpointError::InvalidConfiguration(_) => Self::InvalidConfiguration,
             GeneralEndpointError::Failure(_) => Self::RequestFailed,
+            GeneralEndpointError::Transport(failure) => Self::GeneralTransport(*failure),
             GeneralEndpointError::HttpStatus(status) => Self::HttpStatus(*status),
+            GeneralEndpointError::ProviderRejected(rejection) => Self::ProviderRejected(*rejection),
+            GeneralEndpointError::InvalidResponse(
+                "provider response is not JSON"
+                | "provider response is missing structured content"
+                | "provider stream event is invalid"
+                | "provider stream ended before completion",
+            ) => Self::InvalidProviderEnvelope,
             GeneralEndpointError::InvalidResponse(_) => Self::InvalidResponse,
             GeneralEndpointError::Backpressure { retry_after, .. } => Self::Backpressure {
                 retry_after: *retry_after,
@@ -70,6 +81,9 @@ impl From<&DecisionEndpointError> for RuntimeEndpointFailure {
             DecisionEndpointError::InvalidConfiguration(_) => Self::InvalidConfiguration,
             DecisionEndpointError::Failure(_) => Self::RequestFailed,
             DecisionEndpointError::HttpStatus(status) => Self::HttpStatus(*status),
+            DecisionEndpointError::ProviderRejected(rejection) => {
+                Self::ProviderRejected(*rejection)
+            }
             DecisionEndpointError::InvalidResponse(_) => Self::InvalidResponse,
             DecisionEndpointError::Backpressure { retry_after, .. } => Self::Backpressure {
                 retry_after: *retry_after,
@@ -85,6 +99,9 @@ impl From<&EmbeddingEndpointError> for RuntimeEndpointFailure {
             EmbeddingEndpointError::InvalidConfiguration(_) => Self::InvalidConfiguration,
             EmbeddingEndpointError::Failure(_) => Self::RequestFailed,
             EmbeddingEndpointError::HttpStatus(status) => Self::HttpStatus(*status),
+            EmbeddingEndpointError::ProviderRejected(rejection) => {
+                Self::ProviderRejected(*rejection)
+            }
             EmbeddingEndpointError::InvalidResponse(_) => Self::InvalidResponse,
         }
     }

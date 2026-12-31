@@ -169,7 +169,10 @@ pub enum EntityWorkflowError {
     CandidateLimit,
     OwnerRead(String),
     Evaluator(String),
-    Endpoint(RuntimeEndpointFailure),
+    Endpoint {
+        failure: RuntimeEndpointFailure,
+        decision: bool,
+    },
 }
 
 impl fmt::Display for EntityWorkflowError {
@@ -183,7 +186,7 @@ impl fmt::Display for EntityWorkflowError {
             Self::CandidateLimit => f.write_str("too many same-owner Entity candidates"),
             Self::OwnerRead(reason) => write!(f, "owner read failed: {reason}"),
             Self::Evaluator(reason) => write!(f, "Entity evaluator failed: {reason}"),
-            Self::Endpoint(_) => f.write_str("Entity inference provider failed"),
+            Self::Endpoint { .. } => f.write_str("Entity inference provider failed"),
         }
     }
 }
@@ -434,12 +437,14 @@ impl PreparedEntityMention {
 
 fn workflow_evaluator_error(error: EntityResolverError) -> EntityWorkflowError {
     match error {
-        EntityResolverError::Endpoint(error) => {
-            EntityWorkflowError::Endpoint(RuntimeEndpointFailure::from(&error))
-        }
-        EntityResolverError::DecisionEndpoint(error) => {
-            EntityWorkflowError::Endpoint(RuntimeEndpointFailure::from(&error))
-        }
+        EntityResolverError::Endpoint(error) => EntityWorkflowError::Endpoint {
+            failure: RuntimeEndpointFailure::from(&error),
+            decision: false,
+        },
+        EntityResolverError::DecisionEndpoint(error) => EntityWorkflowError::Endpoint {
+            failure: RuntimeEndpointFailure::from(&error),
+            decision: true,
+        },
         error => EntityWorkflowError::Evaluator(error.to_string()),
     }
 }
