@@ -962,11 +962,25 @@ impl ImportLifecycle {
         journal.status.diagnostic_code = None;
         if journal.status.phase == ImportLifecyclePhase::Complete {
             let mut stages = journal.native_stages.clone();
-            stages.push(managed_stage_receipt(
-                "perception",
-                &journal.perception_outcomes,
-            ));
-            stages.push(managed_stage_receipt("ego", &journal.ego_outcomes));
+            let (deferred_source, held_source) = stages
+                .iter()
+                .find(|stage| stage.stage == "insomnia")
+                .map_or((0, 0), |stage| (stage.deferred, stage.held));
+            for (stage, outcomes, requested) in [
+                (
+                    "perception",
+                    &journal.perception_outcomes,
+                    request.plan.perception,
+                ),
+                ("ego", &journal.ego_outcomes, request.plan.ego),
+            ] {
+                let mut receipt = managed_stage_receipt(stage, outcomes);
+                if requested {
+                    receipt.deferred_source_episodes = deferred_source;
+                    receipt.held_source_episodes = held_source;
+                }
+                stages.push(receipt);
+            }
             let outstanding = stages.iter().any(|stage| {
                 stage.held != 0
                     || stage.deferred != 0
@@ -1698,7 +1712,12 @@ fn native_stage_receipts(
         let held = receipt
             .exceptions
             .iter()
-            .filter(|e| matches!(e.state, InsomniaWorkState::Held | InsomniaWorkState::Failed))
+            .filter(|e| {
+                matches!(
+                    e.state,
+                    InsomniaWorkState::Held | InsomniaWorkState::Terminal
+                ) || (e.state == InsomniaWorkState::Failed && e.retry_after_ns.is_none())
+            })
             .count();
         (
             receipt.insomnia_completed,
