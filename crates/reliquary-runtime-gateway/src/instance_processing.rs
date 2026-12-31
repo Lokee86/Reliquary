@@ -301,11 +301,20 @@ impl ProcessingLive {
                 stage.completed = counts.completed;
             }
         }
-        if let Some(stage) = report.live_stages.iter_mut().find(|stage| {
-            failing_stage.map_or(stage.state == StageState::Failed, |name| {
-                stage.stage == name
-            })
-        }) {
+        // LIVE Dream may fail in the embedding substep. The coordinator
+        // already identified the actual failed top-level row; retain its state
+        // while preserving the precise substep in the safe diagnostic.
+        let live_failed = report
+            .live_stages
+            .iter()
+            .position(|stage| stage.state == StageState::Failed)
+            .or_else(|| {
+                report
+                    .live_stages
+                    .iter()
+                    .position(|stage| failing_stage == Some(stage.stage))
+            });
+        if let Some(stage) = live_failed.and_then(|index| report.live_stages.get_mut(index)) {
             stage.state = state;
             if let Some(counts) = detail.stage_counts() {
                 stage.completed = counts.completed;

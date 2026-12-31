@@ -720,6 +720,10 @@ impl ConfiguredGeneralEndpoint {
                     stage: GeneralTransportStage::Read,
                     response_status: Some(status.as_u16()),
                 })
+            } else if reason == "provider response exceeded the 1 MiB limit" {
+                GeneralEndpointError::InvalidResponse(
+                    "provider response exceeded the bounded wire limit",
+                )
             } else {
                 GeneralEndpointError::Failure(reason)
             }
@@ -730,8 +734,8 @@ impl ConfiguredGeneralEndpoint {
             let bytes = read_response_bytes(response, MAX_UNLIMITED_RESPONSE_BYTES)
                 .map_err(read_failure)?;
             if bytes.len() > MAX_UNLIMITED_RESPONSE_BYTES {
-                return Err(GeneralEndpointError::Failure(
-                    "provider response exceeded the 64 MiB safety ceiling".into(),
+                return Err(GeneralEndpointError::InvalidResponse(
+                    "provider response exceeded the bounded wire limit",
                 ));
             }
             Ok(bytes)

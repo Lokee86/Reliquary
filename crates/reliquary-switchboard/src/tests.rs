@@ -1435,4 +1435,25 @@ fn general_transport_classifies_send_timeout_read_failure_and_invalid_envelope()
         RuntimeEndpointFailure::InvalidProviderEnvelope
     );
     server.join().unwrap();
+    let body = "x".repeat(transport::MAX_RESPONSE_BYTES + 1);
+    let (url, server) = mock_server("200 OK", "Content-Type: application/json\r\n", &body);
+    let route = GeneralModelEndpoint {
+        provider: ModelProvider::OpenAiReady,
+        model: "fixture".into(),
+        url,
+        credential_id: CredentialId::new("general").unwrap(),
+    };
+    let endpoint = ConfiguredGeneralEndpoint::from_route(
+        &route,
+        &credential_store("general", "fixture-secret"),
+    )
+    .unwrap();
+    let error = endpoint
+        .complete_json("system", "fixture", "answer", &json!({"type":"object"}))
+        .unwrap_err();
+    assert_eq!(
+        RuntimeEndpointFailure::from(&error),
+        RuntimeEndpointFailure::InvalidResponse
+    );
+    server.join().unwrap();
 }
