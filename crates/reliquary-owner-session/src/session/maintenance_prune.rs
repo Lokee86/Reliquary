@@ -153,7 +153,7 @@ impl RelWriter {
         self.session
             .ensure_write_certain()
             .map_err(|error| error.to_string())?;
-        if self.session.imports.has_parked() {
+        if self.session.imports.has_parked() || self.session.imports.has_background_imports() {
             return Err("owner has an archive-closed import".into());
         }
         if self.container.protected_owner() != protection.map(|(owner, _)| owner) {

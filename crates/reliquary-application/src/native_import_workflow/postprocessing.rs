@@ -40,66 +40,27 @@ pub fn finish_native_import_postprocessing(
         if completed_at_ns < start.started_at_ns {
             return Err(incomplete("completion time precedes import start"));
         }
-        let cohort: std::collections::BTreeSet<_> = writer
-            .native_import_memory_ids(import_id)?
-            .into_iter()
-            .collect();
-        for &id in &cohort {
-            let (pass, _) = dream_pass(import_id, id);
-            if !writer.initial_dream_settled(&pass) {
-                return Err(incomplete(
-                    "an imported Memory has no settled first-cycle Dream",
-                ));
-            }
+        validate_native_import_postprocessing_plan(writer, import_id, plan)?;
+        if writer
+            .read_session()
+            .native_import_foreground_finished(import_id)
+        {
+            // Late survivors already carry durable current-cut Freshness from Dream.
+            // Do not rewrite an earlier import snapshot or another settled epoch.
+            writer.settle_native_import(import_id)?;
+        } else {
+            settle_native_import(writer, import_id)?;
         }
-
-        let read = writer.read_session();
-        for &key in &plan.entity_mentions {
-            if !cohort.contains(&MemoryId(key.memory_id)) || read.mention(key).is_none() {
-                return Err(incomplete(
-                    "a required import Entity mention has no accepted resolution",
-                ));
-            }
-        }
-        let owner = read
-            .owner_id()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
-        for &(id, revision) in &plan.relationships {
-            if read.relationship_tombstone(id).is_some()
-                || !read
-                    .relationship_revision(id, revision)
-                    .is_some_and(|relationship| {
-                        relationship.evidence.iter().any(|evidence| {
-                            evidence.owner_id == owner
-                                && cohort.contains(&MemoryId(evidence.memory_id))
-                        })
-                    })
-            {
-                return Err(incomplete(
-                    "a required import relationship has no accepted revision",
-                ));
-            }
-        }
-        for &profile in &plan.memory_vector_profiles {
-            if !writer
-                .native_import_missing_memory_vectors(import_id, profile)?
-                .is_empty()
-            {
-                return Err(incomplete(
-                    "a required import profile has missing Memory vectors",
-                ));
-            }
-        }
-        settle_native_import(writer, import_id)?;
     } else if !matches!(status, Some(ImportEpochStatus::Completed { .. })) {
         return Err(incomplete("unknown native import epoch"));
     }
 
     if !writer
         .read_session()
-        .has_native_import_historical_freshness(import_id)
+        .native_import_foreground_finished(import_id)
+        && !writer
+            .read_session()
+            .has_native_import_historical_freshness(import_id)
     {
         return Err(incomplete(
             "import has no durable historical Freshness snapshot",
@@ -116,6 +77,67 @@ pub fn finish_native_import_postprocessing(
         completion,
         did_complete,
     })
+}
+
+/// Validate all accepted eligible local outputs; partial foreground does not
+/// publish a full historical Freshness settlement by calling this check.
+pub fn validate_native_import_postprocessing_plan(
+    writer: &RelWriter,
+    import_id: &str,
+    plan: &NativeImportPostprocessingPlan,
+) -> Result<(), OwnerSessionError> {
+    let cohort: std::collections::BTreeSet<_> = writer
+        .native_import_memory_ids(import_id)?
+        .into_iter()
+        .collect();
+    for &id in &cohort {
+        let (pass, _) = dream_pass(import_id, id);
+        if !writer.initial_dream_settled(&pass) {
+            return Err(incomplete(
+                "an imported Memory has no settled first-cycle Dream",
+            ));
+        }
+    }
+
+    let read = writer.read_session();
+    for &key in &plan.entity_mentions {
+        if !cohort.contains(&MemoryId(key.memory_id)) || read.mention(key).is_none() {
+            return Err(incomplete(
+                "a required import Entity mention has no accepted resolution",
+            ));
+        }
+    }
+    let owner = read
+        .owner_id()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    for &(id, revision) in &plan.relationships {
+        if read.relationship_tombstone(id).is_some()
+            || !read
+                .relationship_revision(id, revision)
+                .is_some_and(|relationship| {
+                    relationship.evidence.iter().any(|evidence| {
+                        evidence.owner_id == owner && cohort.contains(&MemoryId(evidence.memory_id))
+                    })
+                })
+        {
+            return Err(incomplete(
+                "a required import relationship has no accepted revision",
+            ));
+        }
+    }
+    for &profile in &plan.memory_vector_profiles {
+        if !writer
+            .native_import_missing_memory_vectors(import_id, profile)?
+            .is_empty()
+        {
+            return Err(incomplete(
+                "a required import profile has missing Memory vectors",
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn prepare_native_import_entity_mention(

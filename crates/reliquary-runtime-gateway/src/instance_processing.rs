@@ -65,6 +65,8 @@ pub enum ProcessingState {
     Failed,
     Idle,
     Ready,
+    ForegroundReady,
+    BackgroundReady,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -344,20 +346,27 @@ impl ProcessingLive {
             let mut result = run();
             let provider_diagnostic = self.provider_diagnostic();
             let requested_complete = result.as_ref().is_ok_and(|report| {
-                matches!(report.state, ProcessingState::Ready | ProcessingState::Idle)
-                    || (report.state == ProcessingState::Incomplete
-                        && !report.stages.is_empty()
-                        && report.insomnia.unfinished() == 0
-                        && report
-                            .stages
-                            .iter()
-                            .filter(|stage| stage.required)
-                            .all(|stage| stage.state == StageState::Complete))
+                matches!(
+                    report.state,
+                    ProcessingState::Ready
+                        | ProcessingState::ForegroundReady
+                        | ProcessingState::BackgroundReady
+                        | ProcessingState::Idle
+                ) || (report.state == ProcessingState::Incomplete
+                    && !report.stages.is_empty()
+                    && report.insomnia.unfinished() == 0
+                    && report
+                        .stages
+                        .iter()
+                        .filter(|stage| stage.required)
+                        .all(|stage| stage.state == StageState::Complete))
             });
             self.phy.hide_destination(requested_complete);
             match &mut result {
                 Ok(report) => match report.state {
-                    ProcessingState::Ready => self.rel.complete(),
+                    ProcessingState::Ready
+                    | ProcessingState::ForegroundReady
+                    | ProcessingState::BackgroundReady => self.rel.complete(),
                     ProcessingState::Idle => {
                         if report.insomnia.complete > previously_completed {
                             self.rel.complete();
@@ -657,7 +666,46 @@ impl Gateway {
         entity_options: EntityProcessingOptions,
         unattended: bool,
     ) -> Result<ProcessingJob, GatewayError> {
-        if unattended && (options.import_id.is_none() || retry_episode.is_some()) {
+        self.start_processing_with_mode(
+            instance,
+            owner,
+            endpoint,
+            ownership,
+            dream,
+            entity_extraction,
+            entity,
+            embedding,
+            route_identity,
+            retry_episode,
+            options,
+            archive_layout,
+            archive_enabled,
+            entity_options,
+            unattended,
+            false,
+        )
+    }
+
+    pub fn start_processing_with_mode(
+        &self,
+        instance: Arc<Instance>,
+        owner: OwnerId,
+        endpoint: Option<Arc<dyn GeneralEndpoint>>,
+        ownership: Option<Arc<dyn GeneralEndpoint>>,
+        dream: Option<Arc<dyn GeneralEndpoint>>,
+        entity_extraction: Option<Arc<dyn GeneralEndpoint>>,
+        entity: Option<Arc<dyn GeneralEndpoint>>,
+        embedding: Option<Arc<dyn EmbeddingEndpoint>>,
+        route_identity: ProcessingRouteIdentity,
+        retry_episode: Option<EpisodeId>,
+        options: InsomniaRunOptions,
+        archive_layout: Option<reliquary_owner_session::ArchiveLayout>,
+        archive_enabled: bool,
+        entity_options: EntityProcessingOptions,
+        unattended: bool,
+        foreground: bool,
+    ) -> Result<ProcessingJob, GatewayError> {
+        if (unattended || foreground) && (options.import_id.is_none() || retry_episode.is_some()) {
             return Err(GatewayError::HostAdapter(
                 "unattended processing requires a native import and no named Episode".into(),
             ));
@@ -693,9 +741,27 @@ impl Gateway {
             instance.authorize_routed_owners(owner, phy)?;
             instance.with_entity_phy_writer(phy, |_| ())?;
         }
-        if let Some(id) = options.import_id.as_deref() {
+        let late_background = if let Some(id) = options.import_id.as_deref() {
             instance.check_import_processing_binding(owner, id, options.destination)?;
-        }
+            let (late, busy) = instance.with_writable_reliquary(owner, |session| {
+                (
+                    session.native_import_foreground_finished(id),
+                    session.native_import_background_suspended(id)
+                        && session.open_native_import_id().is_some(),
+                )
+            })?;
+            if late && busy {
+                return Err(GatewayError::ProcessingLeaseBusy);
+            }
+            if foreground && late {
+                return Err(GatewayError::HostAdapter(
+                    "foreground already completed; resume the background lifecycle".into(),
+                ));
+            }
+            late
+        } else {
+            false
+        };
         let keys = std::iter::once(owner)
             .chain(options.destination)
             .map(|owner| (owner, PROCESSING_LEASE))
@@ -760,6 +826,33 @@ impl Gateway {
             .spawn(move || {
                 let _lease = lease;
                 thread_live.observe(initial.complete, || {
+                    if foreground
+                        && let Some(id) = options.import_id.as_deref()
+                        && let Some(receipt) =
+                            instance.native_import_foreground_receipt(owner, id)?
+                    {
+                        let mut report = thread_report
+                            .lock()
+                            .map_err(|_| GatewayError::RegistryPoisoned)?;
+                        apply_foreground_receipt(&mut report, &receipt);
+                        return Ok(report.clone());
+                    }
+                    if late_background
+                        && let Some(id) = options.import_id.as_deref()
+                        && instance.with_writable_reliquary(owner, |session| {
+                            session.native_import_background_ready(id)
+                        })?
+                    {
+                        let receipt = instance
+                            .native_import_background_receipt(owner, id)?
+                            .ok_or(GatewayError::HostStatusUnknown)?;
+                        let mut report = thread_report
+                            .lock()
+                            .map_err(|_| GatewayError::RegistryPoisoned)?;
+                        apply_foreground_receipt(&mut report, &receipt);
+                        report.state = ProcessingState::BackgroundReady;
+                        return Ok(report.clone());
+                    }
                     let result = if let Some(endpoint) = endpoint {
                         thread_live.rel.running(LiveStage::Insomnia);
                         let observe = |endpoint| {
@@ -792,12 +885,36 @@ impl Gateway {
                                 &thread_stop,
                                 retry_episode,
                                 Some(&update_progress),
+                                foreground,
                             );
                             let (progress, pause) = match result {
                                 Ok(value) => value,
                                 Err(error) => break Err(error),
                             };
                             update_progress(progress.clone());
+                            if late_background {
+                                break Ok((progress, pause));
+                            }
+                            if foreground {
+                                if thread_stop.load(Ordering::Acquire)
+                                    || progress.import_complete
+                                    || pause.is_some()
+                                {
+                                    break Ok((progress, pause));
+                                }
+                                let id = options.import_id.as_deref().expect("foreground import");
+                                let pending = instance
+                                    .with_writable_reliquary(owner, |rel| {
+                                        rel.native_import_foreground_remaining(id, now_ns())
+                                    })??;
+                                if pending.is_empty() {
+                                    instance.with_rel_writer(owner, |writer| {
+                                        writer.admit_native_import_foreground(id, now_ns())
+                                    })??;
+                                    break Ok((progress, pause));
+                                }
+                                continue;
+                            }
                             if !unattended
                                 || thread_stop.load(Ordering::Acquire)
                                 || progress.import_complete
@@ -906,9 +1023,39 @@ impl Gateway {
                             } else {
                                 ProcessingState::Idle
                             };
-                            let postprocess = report.state == ProcessingState::Incomplete
+                            let foreground_admitted = foreground
+                                && options.import_id.as_deref().is_some_and(|id| {
+                                    instance
+                                        .with_writable_reliquary(owner, |rel| {
+                                            rel.native_import_foreground_admitted(id)
+                                        })
+                                        .unwrap_or(false)
+                                });
+                            let partial_foreground = foreground_admitted
+                                && progress.unfinished() > 0
+                                && !provider.is_some_and(|detail| {
+                                    detail.blocks_provider() || detail.pauses_provider()
+                                })
+                                && !thread_stop.load(Ordering::Acquire);
+                            let late_eligible = late_background
+                                && options.import_id.as_deref().is_some_and(|id| {
+                                    instance
+                                        .with_writable_reliquary(owner, |session| {
+                                            progress.complete
+                                                > session.native_import_background_covered(id)
+                                        })
+                                        .unwrap_or(false)
+                                })
+                                && !provider.is_some_and(|detail| {
+                                    detail.blocks_provider() || detail.pauses_provider()
+                                })
+                                && !thread_stop.load(Ordering::Acquire);
+                            let partial_late = late_eligible && progress.unfinished() > 0;
+                            let postprocess = (report.state == ProcessingState::Incomplete
                                 && progress.unfinished() == 0
-                                && options.import_id.is_some();
+                                && options.import_id.is_some())
+                                || partial_foreground
+                                || partial_late;
                             report.insomnia = progress;
                             if report.state == ProcessingState::Deferred {
                                 report.retry = provider;
@@ -926,6 +1073,8 @@ impl Gateway {
                                     options.destination,
                                     id,
                                     options.import_target,
+                                    partial_foreground || partial_late,
+                                    late_background,
                                     ImportProcessingRoutes {
                                         dream,
                                         entity_extraction,
@@ -959,12 +1108,58 @@ impl Gateway {
                                         report.state = state;
                                         report.insomnia =
                                             instance.insomnia_progress(owner, Some(id))?;
+                                        if state == ProcessingState::BackgroundReady {
+                                            let receipt = instance
+                                                .native_import_background_receipt(owner, id)?
+                                                .ok_or(GatewayError::HostStatusUnknown)?;
+                                            apply_foreground_receipt(&mut report, &receipt);
+                                            report.state = ProcessingState::BackgroundReady;
+                                        } else if late_background
+                                            && !matches!(state, ProcessingState::Ready)
+                                        {
+                                            instance.with_rel_writer(owner, |writer| {
+                                                writer.yield_native_import_background(id, false)
+                                            })??;
+                                        }
+                                        if state == ProcessingState::ForegroundReady {
+                                            let receipt = instance
+                                                .native_import_foreground_receipt(owner, id)?
+                                                .ok_or(GatewayError::HostStatusUnknown)?;
+                                            apply_foreground_receipt(&mut report, &receipt);
+                                        }
                                         return Ok(report.clone());
                                     }
                                     Err(error) => {
+                                        if late_background {
+                                            instance.with_rel_writer(owner, |writer| {
+                                                writer.yield_native_import_background(id, false)
+                                            })??;
+                                        }
                                         return thread_live.finish_failure(&mut report, error);
                                     }
                                 }
+                            }
+                            if late_background && let Some(id) = options.import_id.as_deref() {
+                                instance.with_rel_writer(owner, |writer| {
+                                    writer.yield_native_import_background(id, false)
+                                })??;
+                                if !matches!(
+                                    report.state,
+                                    ProcessingState::Stopped
+                                        | ProcessingState::Held
+                                        | ProcessingState::Failed
+                                ) {
+                                    report.state = if report.insomnia.pending
+                                        + report.insomnia.processing
+                                        + report.insomnia.retrying
+                                        > 0
+                                    {
+                                        ProcessingState::Deferred
+                                    } else {
+                                        ProcessingState::Held
+                                    };
+                                }
+                                return Ok(report.clone());
                             }
                             if options.import_id.is_none()
                                 && report.state != ProcessingState::Stopped
@@ -1245,7 +1440,7 @@ impl Instance {
         options: &InsomniaRunOptions,
         stop: &AtomicBool,
     ) -> Result<InsomniaProgress, GatewayError> {
-        self.drain_insomnia_selected(owner, endpoint, ownership, options, stop, None, None)
+        self.drain_insomnia_selected(owner, endpoint, ownership, options, stop, None, None, false)
             .map(|(progress, _)| progress)
     }
 
@@ -1258,6 +1453,7 @@ impl Instance {
         stop: &AtomicBool,
         target: Option<EpisodeId>,
         on_progress: Option<&(dyn Fn(InsomniaProgress) + Sync)>,
+        foreground: bool,
     ) -> Result<(InsomniaProgress, Option<InsomniaProviderStop>), GatewayError> {
         if !(1..=MAX_PROCESS_EPISODES).contains(&options.max_episodes)
             || options.lease_duration_ns <= 0
@@ -1375,6 +1571,13 @@ impl Instance {
                     }),
                 ));
             }
+            if foreground
+                && self.with_writable_reliquary(owner, |rel| {
+                    rel.native_import_foreground_admitted(id)
+                })?
+            {
+                return Ok((progress, None));
+            }
             self.with_rel_writer(owner, |writer| {
                 writer.normalize_native_insomnia_recovery(id, now_ns(), |snapshot| {
                     snapshot
@@ -1391,9 +1594,22 @@ impl Instance {
                         })
                 })
             })??;
-            let (_, due) = self.with_writable_reliquary(owner, |rel| {
-                inspect_insomnia_work(rel, import_id, now_ns(), options.max_episodes)
-            })??;
+            let due = if foreground {
+                self.with_rel_writer(owner, |writer| {
+                    writer.begin_native_import_foreground(id, now_ns())
+                })??;
+                self.with_writable_reliquary(owner, |rel| {
+                    rel.native_import_foreground_remaining(id, now_ns())
+                })??
+                .into_iter()
+                .take(options.max_episodes)
+                .collect()
+            } else {
+                self.with_writable_reliquary(owner, |rel| {
+                    inspect_insomnia_work(rel, import_id, now_ns(), options.max_episodes)
+                })??
+                .1
+            };
             Some((id, due))
         } else {
             None
@@ -1598,3 +1814,27 @@ mod entity_pool_diagnostics_tests {
 #[cfg(test)]
 #[path = "entity_resolution_parallel_tests.rs"]
 mod entity_resolution_parallel_tests;
+
+fn apply_foreground_receipt(
+    report: &mut ProcessingReport,
+    receipt: &reliquary_owner_session::ImportForegroundNativeReceipt,
+) {
+    report.state = ProcessingState::ForegroundReady;
+    for row in &mut report.stages {
+        let count = match row.stage {
+            ImportStage::EntityExtraction => Some(receipt.completed[0]),
+            ImportStage::Vectors => Some(receipt.completed[1]),
+            ImportStage::Dream => Some(receipt.completed[2]),
+            ImportStage::Entity => Some(receipt.completed[3]),
+            _ => None,
+        };
+        if let Some(n) = count {
+            row.state = StageState::Complete;
+            row.completed = n;
+        } else if row.stage == ImportStage::HistoricalFreshness {
+            row.state = StageState::Deferred;
+        } else {
+            row.state = StageState::NotConfigured;
+        }
+    }
+}

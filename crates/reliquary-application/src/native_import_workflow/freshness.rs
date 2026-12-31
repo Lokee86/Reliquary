@@ -41,6 +41,12 @@ pub fn rescore_completed_native_import_freshness(
     writer: &mut RelWriter,
     import_id: &str,
 ) -> Result<bool, OwnerSessionError> {
+    if writer
+        .read_session()
+        .native_import_foreground_finished(import_id)
+    {
+        return Err(OwnerSessionError::Record("late background uses current-cut Freshness; historical rescoring would rewrite accepted history".into()));
+    }
     if !matches!(
         writer.read_session().import_status(import_id),
         Some(ImportEpochStatus::Completed { .. })

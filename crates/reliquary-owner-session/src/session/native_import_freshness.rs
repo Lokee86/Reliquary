@@ -27,6 +27,11 @@ impl RelWriter {
         &self,
         import_id: &str,
     ) -> Result<NativeImportFreshnessInput, OwnerSessionError> {
+        if self.session.native_import_foreground_finished(import_id) {
+            return Err(OwnerSessionError::Record(
+                "late background uses current-cut Freshness".into(),
+            ));
+        }
         let start = self.freshness_import_start(import_id)?;
         let import_digest = super::decode_import_key(&start.import_key)
             .ok_or_else(|| OwnerSessionError::Record("invalid native import key".into()))?;

@@ -211,6 +211,50 @@ pub(super) fn validate_graph_prefix(
                     "archive resume semantic cut differs from its physical owner prefix".into(),
                 ));
             }
+            if frame
+                .payload
+                .starts_with(crate::records::import::foreground::MAGIC)
+                && let crate::records::import::foreground::Marker::Ready { receipt, .. } =
+                    crate::records::import::foreground::marker(frame.payload)
+                        .map_err(OwnerSessionError::Record)?
+                && (receipt.memory_version != memory_head || receipt.graph_version != graph_version)
+            {
+                return Err(OwnerSessionError::Record(
+                    "foreground native receipt differs from its physical owner prefix".into(),
+                ));
+            }
+            if frame
+                .payload
+                .starts_with(crate::records::import::foreground::MAGIC)
+            {
+                match crate::records::import::foreground::marker(frame.payload)
+                    .map_err(OwnerSessionError::Record)?
+                {
+                    crate::records::import::foreground::Marker::Resume {
+                        memory_version,
+                        graph_version: resume_graph,
+                        ..
+                    } if (memory_version != memory_head || resume_graph != graph_version) => {
+                        return Err(OwnerSessionError::Record(
+                            "late background resume differs from its current semantic cut".into(),
+                        ));
+                    }
+                    crate::records::import::foreground::Marker::BackgroundReady {
+                        receipt, ..
+                    }
+                    | crate::records::import::foreground::Marker::ReconcileManaged {
+                        receipt,
+                        ..
+                    } if (receipt.memory_version != memory_head
+                        || receipt.graph_version != graph_version) =>
+                    {
+                        return Err(OwnerSessionError::Record(
+                            "background ready differs from current semantic cut".into(),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
             if imports.open_epoch().is_none() {
                 native_births.clear();
                 native_receipt = None;

@@ -263,6 +263,13 @@ impl RelSession {
         &self,
         mapped: &ImportSourceMap,
     ) -> Result<(), OwnerSessionError> {
+        self.validate_import_work_mapped(mapped, true)
+    }
+    pub(super) fn validate_import_work_mapped(
+        &self,
+        mapped: &ImportSourceMap,
+        require_complete: bool,
+    ) -> Result<(), OwnerSessionError> {
         let mut covered = BTreeSet::new();
         for episode in self.archive.episodes() {
             if episode.origin != EpisodeOrigin::Import {
@@ -287,7 +294,8 @@ impl RelSession {
                 OwnerSessionError::Record("import Episode has no durable Insomnia work".into())
             })?;
             if !work.is_import_work()
-                || work.state != reliquary_insomnia_store::InsomniaWorkState::Complete
+                || (require_complete
+                    && work.state != reliquary_insomnia_store::InsomniaWorkState::Complete)
             {
                 return Err(OwnerSessionError::Record(
                     "import completion requires settled imported Episode work".into(),

@@ -414,6 +414,7 @@ impl RelWriter {
             INSOMNIA_EXPIRED_PUBLICATION, InsomniaWorkState as State, MAX_NATIVE_INSOMNIA_ATTEMPTS,
         };
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         let mut targets = Vec::new();
         self.session
             .scoped_insomnia_status(Some(import_id), now, |status| {
@@ -492,6 +493,7 @@ impl RelWriter {
         lease_duration_ns: i64,
     ) -> Result<RelInsomniaClaimInput, OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         self.require_import_processing_order(import_id)?;
         self.validate_import_episode_identity(import_id, episode_id)?;
         let episode = self.session.archive.episode(episode_id).cloned().ok_or(
@@ -556,6 +558,7 @@ impl RelWriter {
             return Ok(None);
         }
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         self.validate_import_episode_identity(import_id, episode_id)?;
         if state != State::Held {
             return Err(InsomniaError::InvalidTransition.into());
@@ -598,6 +601,7 @@ impl RelWriter {
         receipts: &[RoutedUserMemoryReceipt],
     ) -> Result<CompletionCheck, OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         self.validate_import_episode_identity(
             import_id,
             reliquary_archive::EpisodeId(completion.episode_id),
@@ -626,6 +630,7 @@ impl RelWriter {
         now_ns: i64,
     ) -> Result<(), OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         self.validate_import_episode_identity(import_id, claim.episode.id)?;
         self.validate_scoped_insomnia_claim(claim, now_ns)
     }
@@ -650,6 +655,7 @@ impl RelWriter {
         payload: Option<Vec<u8>>,
     ) -> Result<InsomniaWork, OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         self.validate_import_episode_identity(import_id, claim.episode.id)?;
         if claim.owner_id != self.owner_id() || claim.work.episode_id.0 != claim.episode.id.0 {
             return Err(OwnerSessionError::Insomnia(
@@ -678,6 +684,7 @@ impl RelWriter {
         now_ns: i64,
     ) -> Result<(), OwnerSessionError> {
         self.ensure_import_scope(import_id)?;
+        self.ensure_foreground_insomnia_mutation(import_id)?;
         self.validate_import_episode_identity(import_id, episode)?;
         let result =
             self.session

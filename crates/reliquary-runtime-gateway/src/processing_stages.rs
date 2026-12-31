@@ -48,6 +48,8 @@ pub(crate) fn run_import_stages(
     phy: Option<OwnerId>,
     import_id: &str,
     target: ImportProcessingTarget,
+    partial_foreground: bool,
+    late_background: bool,
     routes: ImportProcessingRoutes,
     stop: &AtomicBool,
     live: &ProcessingLive,
@@ -267,8 +269,13 @@ pub(crate) fn run_import_stages(
     let mut plan = NativeImportPostprocessingPlan::default();
     let dream = routes.dream;
     let mut profile = None;
+    let mut partial_counts = [None; 4];
     let result = coordinate_import_stages(
-        target,
+        if partial_foreground {
+            ImportProcessingTarget::EntityResolution
+        } else {
+            target
+        },
         stopped,
         |stage| {
             let result = match stage {
@@ -526,8 +533,40 @@ pub(crate) fn run_import_stages(
                 Err(error) => Err(error),
             }
         },
-        report,
+        |stage, state, count| {
+            if partial_foreground && state == StageState::Complete {
+                let index = match stage {
+                    ImportStage::EntityExtraction => Some(0),
+                    ImportStage::Vectors => Some(1),
+                    ImportStage::Dream => Some(2),
+                    ImportStage::Entity => Some(3),
+                    _ => None,
+                };
+                if let Some(index) = index {
+                    partial_counts[index] = Some(count);
+                }
+            }
+            report(stage, state, count);
+        },
     )?;
+    if partial_foreground
+        && !stopped()
+        && matches!(result, ImportStageRun::Incomplete)
+        && partial_counts.iter().all(Option::is_some)
+    {
+        let counts = partial_counts.map(|n| n.expect("verified stage"));
+        instance.with_rel_writer(owner,|writer|{
+            reliquary_application::native_import_workflow::validate_native_import_postprocessing_plan(writer,import_id,&plan)?;
+            if late_background{writer.publish_native_import_background_ready(import_id,counts)}else{writer.publish_native_import_foreground_ready(import_id,counts)}
+        })??;
+        report(ImportStage::HistoricalFreshness, StageState::Deferred, 0);
+        report(ImportStage::Relationship, StageState::NotConfigured, 0);
+        return Ok(if late_background {
+            ProcessingState::BackgroundReady
+        } else {
+            ProcessingState::ForegroundReady
+        });
+    }
     Ok(match result {
         ImportStageRun::Ready => ProcessingState::Ready,
         ImportStageRun::Incomplete => ProcessingState::Incomplete,

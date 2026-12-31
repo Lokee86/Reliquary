@@ -34,6 +34,9 @@ pub(crate) fn archive_close_marker(payload: &[u8]) -> Result<ImportArchiveBounda
     decode(payload, ARCHIVE_CLOSE_MAGIC)
 }
 
+#[path = "import_foreground.rs"]
+pub(crate) mod foreground;
+
 #[path = "import_processing.rs"]
 mod processing;
 pub(crate) use processing::{
@@ -53,6 +56,7 @@ pub(crate) fn is_import_epoch_marker(bytes: &[u8]) -> bool {
                 | COMPLETE_MAGIC_V1
                 | import_settlement::MAGIC
                 | IMPORT_PROCESSING_MAGIC
+                | foreground::MAGIC
         )
     )
 }
@@ -70,6 +74,8 @@ pub struct ImportEpochStore {
     archive_boundaries: BTreeMap<String, ImportArchiveBoundary>,
     #[serde(default)]
     parked: BTreeSet<String>,
+    #[serde(default)]
+    foreground: BTreeMap<String, foreground::ForegroundState>,
 }
 
 pub(crate) fn archive_close_supported_format(format: &str) -> bool {
@@ -104,6 +110,8 @@ impl ImportEpochStore {
             self.ingest_archive_resume(decode(payload, ARCHIVE_RESUME_MAGIC)?)
         } else if payload.starts_with(import_settlement::MAGIC) {
             self.ingest_settlement(ImportFreshnessSettlement::decode(payload)?)
+        } else if payload.starts_with(foreground::MAGIC) {
+            self.ingest_foreground(payload)
         } else if payload.starts_with(IMPORT_PROCESSING_MAGIC) {
             self.ingest_processing_binding(payload)
         } else if payload.starts_with(START_MAGIC) {

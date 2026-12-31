@@ -22,6 +22,9 @@ pub use reliquary_memory_core::MemoryId;
 pub use reliquary_perception_store::observation;
 pub mod model;
 pub mod records;
+pub use records::import::foreground::{
+    ImportForegroundException, ImportForegroundNativeReceipt, ImportForegroundRound,
+};
 pub use records::{
     DreamBeginAdmission, DreamMemoryCut, DreamNoLinkCut, DreamRelationCut,
     ExternalReferenceSnapshotManifest, ExternalReferenceSnapshotReceipt, InitialDreamFrontier,

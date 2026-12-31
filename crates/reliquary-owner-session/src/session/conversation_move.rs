@@ -28,7 +28,7 @@ impl RelWriter {
         key: Option<&ProtectionKey>,
     ) -> Result<Self, OwnerSessionError> {
         self.session.ensure_write_certain()?;
-        if self.session.imports.has_parked() {
+        if self.session.imports.has_parked() || self.session.imports.has_background_imports() {
             return Err(conflict());
         }
         let container = self.container.upgrade_rel_copy(path, key)?;
