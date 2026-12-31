@@ -68,10 +68,9 @@ impl RunningJob {
                         .map_err(|_| unavailable())??;
                     match status.disposition {
                         ImportLifecycleDisposition::Complete
-                            if status
-                                .background
-                                .as_ref()
-                                .is_some_and(|tail| !tail.native_import_complete) =>
+                            if status.background.as_ref().is_some_and(|tail| {
+                                !tail.native_import_complete || tail.managed_outstanding
+                            }) =>
                         {
                             ProcessingState::ForegroundReady
                         }
