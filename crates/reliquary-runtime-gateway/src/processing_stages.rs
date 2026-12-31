@@ -326,7 +326,10 @@ pub(crate) fn run_import_stages(
                         let phy_profile = instance.with_entity_phy_writer(phy, |writer| {
                             writer.publish_compatibility_profile(accepted)
                         })??;
-                        for ids in routed.chunks(VECTOR_BATCH) {
+                        let active = instance.with_entity_phy_writer(phy, |writer| {
+                            active_routed_vector_ids(writer, &routed)
+                        })??;
+                        for ids in active.chunks(VECTOR_BATCH) {
                             if stopped() {
                                 break;
                             }
@@ -513,6 +516,20 @@ fn routed_dream_error(error: DreamWorkflowError) -> GatewayError {
     }
 }
 
+/// Archived routed memories retain Dream coverage but no longer require vectors.
+fn active_routed_vector_ids(
+    writer: &PhyWriter,
+    ids: &[MemoryId],
+) -> Result<Vec<MemoryId>, OwnerSessionError> {
+    let read = writer.management_read()?;
+    let mut active = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if !read.memory_record(id, None)?.archived {
+            active.push(id);
+        }
+    }
+    Ok(active)
+}
 fn verify_import_seal(
     instance: &Instance,
     owner: OwnerId,
@@ -556,9 +573,11 @@ fn verify_import_seal(
         let routed = instance.native_import_routed_memory_ids(owner, import_id, phy)?;
         for ids in routed.chunks(VECTOR_BATCH) {
             instance.with_entity_phy_writer(phy, |writer| {
-                let has_vectors = writer
-                    .memory_vector_input(profile, ids)
-                    .map(|input| input.existing().iter().all(Option::is_some))?;
+                let active = active_routed_vector_ids(writer, ids)?;
+                let has_vectors = active.is_empty()
+                    || writer
+                        .memory_vector_input(profile, &active)
+                        .map(|input| input.existing().iter().all(Option::is_some))?;
                 if !has_vectors {
                     return Err(GatewayError::RetrievalUnavailable(
                         "sealed PHY vector coverage is incomplete",
@@ -602,4 +621,69 @@ fn verify_import_seal(
     }
     report(ImportStage::Relationship, StageState::NotConfigured, 0);
     Ok(profile)
+}
+
+#[cfg(test)]
+mod routed_vector_tests {
+    use super::*;
+    use reliquary_container::Container;
+    use reliquary_memory_core::{MemoryDraft, MemoryStore};
+
+    #[test]
+    fn routed_vectors_exclude_only_archived_memories() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".test-tmp");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join(format!("routed-vectors-{}.phy", uuid::Uuid::new_v4()));
+        drop(PhyWriter::create_path(&path, [84; 16]).unwrap());
+        let ids = {
+            let mut container = Container::open_writer(&path).unwrap();
+            let mut store = MemoryStore::open(&container).unwrap();
+            [false, true].map(|archived| {
+                let draft = MemoryDraft {
+                    title: format!("source {archived}"),
+                    content: "synthetic routed memory".into(),
+                    category: "fact".into(),
+                    memory_type: "semantic".into(),
+                    authority_kind: "user".into(),
+                    temporal_status: "current".into(),
+                    scope: "user".into(),
+                    lifecycle_state: "extracted".into(),
+                    archived,
+                    parent_id: None,
+                    superseded_by: None,
+                    source_node_id: None,
+                    content_source_conversation_id: None,
+                    content_source_node_id: None,
+                    grounding_source_conversation_id: None,
+                    grounding_source_node_id: None,
+                    source_episode_id: None,
+                    source_ref: None,
+                    source_time_ns: None,
+                    temporal_inference: None,
+                    mutation_id: format!("routed-vector-{archived}"),
+                    created_at_ns: 1,
+                    updated_at_ns: 1,
+                };
+                store
+                    .publish_versioned_creation(&mut container, draft, 1)
+                    .unwrap()
+                    .revision
+                    .record
+                    .id
+            })
+        };
+        let writer = PhyWriter::open_path_current(&path).unwrap();
+        assert_eq!(
+            active_routed_vector_ids(&writer, &ids).unwrap(),
+            vec![ids[0]]
+        );
+        assert!(
+            active_routed_vector_ids(&writer, &[ids[1]])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(active_routed_vector_ids(&writer, &[MemoryId([0; 32])]).is_err());
+        drop(writer);
+        std::fs::remove_file(path).unwrap();
+    }
 }
