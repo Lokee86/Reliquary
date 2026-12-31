@@ -35,7 +35,7 @@ Root uses the standalone policy crate for service identity and authorization. Th
 
 The Rust call direction is intentionally constrained: semantic crates do not own persistence; Application may depend on semantic owners and owner-session value/commit APIs; Gateway composes Application and owner sessions but does not implement semantic policy or encode domain-store records. Container and writable stores do not escape to higher layers. The exact permitted package edges are the DAG contract, not this table.
 
-Core and the standalone CLI share version 0.3.1. [Runtime policies](../configured-runtime.md#runtime-policies) use CVCFG 1.1 on first apply. Existing profiles stay on CVCFG 1.0 until then. REL and PHY format support is unchanged.
+Core and the standalone CLI share version 0.3.2. [Runtime policies](../configured-runtime.md#runtime-policies) use CVCFG 1.1 on first apply. Existing profiles stay on CVCFG 1.0 until then. REL and PHY format support is unchanged.
 
 ## Flow and state
 
