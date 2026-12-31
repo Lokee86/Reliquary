@@ -141,3 +141,5 @@ A standalone user-origin Memory uses the selected REL or PHY cut and the princip
 ## Notes
 
 This page describes shared workflow ownership; individual user and operator procedures belong to their guide/reference owners.
+
+The native Insomnia work projection retains the maximum active provider cooldown separately from the earliest runnable Episode, using only allowlisted persisted diagnostic codes and retry deadlines. The Root lifecycle consumes this projection on a cold restart rather than reopening the throttled route prematurely.
