@@ -143,3 +143,7 @@ A standalone user-origin Memory uses the selected REL or PHY cut and the princip
 This page describes shared workflow ownership; individual user and operator procedures belong to their guide/reference owners.
 
 The native Insomnia work projection retains the maximum active provider cooldown separately from the earliest runnable Episode, using only allowlisted persisted diagnostic codes and retry deadlines. The Root lifecycle consumes this projection on a cold restart rather than reopening the throttled route prematurely.
+
+## Foreground cohort versus physical completion
+
+Native import postprocessing validates the exact source-mapped, terminal accepted grouped Insomnia work. A bounded first-round barrier permits eligible accepted Memories to proceed through Entity Extraction, vector publication, Dream and Entity Resolution even when other Episodes are held or deferred; this does not weaken grouped owner or routed PHY evidence. Full native settlement still requires every imported Episode. The original historical Freshness cut is never assigned to an incomplete cohort. Late semantic work uses the current processing cut and preserves original source-time provenance; historical rescoring is rejected for that path. The strict FIFO alternative is the archive-stage-close contract, which remains available when full chronological replay is necessary.

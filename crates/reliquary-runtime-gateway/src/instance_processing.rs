@@ -1228,7 +1228,14 @@ impl Gateway {
                             }
                             Ok(report.clone())
                         }
-                        Err(error) => thread_live.finish_failure(&mut report, error),
+                        Err(error) => {
+                            if late_background && let Some(id) = options.import_id.as_deref() {
+                                instance.with_rel_writer(owner, |writer| {
+                                    writer.yield_native_import_background(id, false)
+                                })??;
+                            }
+                            thread_live.finish_failure(&mut report, error)
+                        }
                     }
                 })
             });

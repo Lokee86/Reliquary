@@ -1025,6 +1025,9 @@ fn foreground_round_pins_accepted_siblings_and_preserves_retry_and_hold() {
             None,
         )
         .unwrap();
+    // Crash after durable retry/hold publication and before foreground receipt.
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
     assert!(writer.admit_native_import_foreground(id, 35).unwrap());
     assert!(
         writer
@@ -1173,7 +1176,79 @@ fn foreground_round_pins_accepted_siblings_and_preserves_retry_and_hold() {
             writer.initial_dream_settled(&RelWriter::native_import_dream_identity(id, memory).0)
         );
     }
-    writer.yield_native_import_background(id, false).unwrap();
+    // Reopen after the late accepted grouped Memory publication, before the
+    // downstream cohort's proof or queue completion. No repeated extraction.
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    let all_ids = writer.native_import_memory_ids(id).unwrap();
+    assert_eq!(all_ids.len(), 4);
+    let missing = writer
+        .native_import_missing_memory_vectors(id, profile)
+        .unwrap();
+    assert_eq!(missing.len(), 2);
+    let rows = memory_vectors(writer.read_session(), &missing);
+    writer
+        .publish_native_import_memory_vectors(id, profile, &rows)
+        .unwrap();
+    use crate::dream_fixed_pool::{
+        FixedDreamNext, prepare_fixed_dream, publish_fixed_dream, save_fixed_dream,
+    };
+    use reliquary_dream::{DreamClassifier, DreamVerifier};
+    let new_script = Script::default();
+    let run = FixedDreamRun {
+        scope: FixedDreamScope::Import(id.clone()),
+        profile,
+        model: new_script.model(),
+        route_policy: [0; 32],
+    };
+    let excluded = std::collections::BTreeSet::new();
+    let mut complete = false;
+    for _ in 0..32 {
+        let mut owner = DreamOwnerWriter::Rel(&mut writer);
+        match prepare_fixed_dream(&mut owner, &run, &all_ids, &excluded).unwrap() {
+            FixedDreamNext::Complete => {
+                complete = true;
+                break;
+            }
+            FixedDreamNext::Evaluate(work) => {
+                work.evaluate(
+                    &DreamClassifier::new(new_script.clone()),
+                    &DreamVerifier::new(new_script.clone()),
+                    8,
+                    || false,
+                    |id, rows| save_fixed_dream(&mut owner, id, rows),
+                )
+                .unwrap()
+                .unwrap();
+            }
+            FixedDreamNext::Publish { capture, .. } => {
+                assert!(publish_fixed_dream(&mut owner, capture, &excluded, 1003).unwrap());
+                settle_fixed_dream(&mut owner, capture, 1004).unwrap();
+            }
+            FixedDreamNext::Legacy(_) => panic!("unexpected unsettled legacy Dream capture"),
+        }
+    }
+    assert!(complete);
+    validate_native_import_postprocessing_plan(&writer, id, &plan).unwrap();
+    let late = writer
+        .publish_native_import_background_ready(id, [0, 4, 4, 0])
+        .unwrap();
+    assert_eq!(late.insomnia_completed, 2);
+    assert_eq!(late.exceptions.len(), 1);
+    assert_eq!(
+        writer.read_session().native_import_foreground_receipt(id),
+        Some(&receipt)
+    );
+    // A reopen after native Ready but before managed reconciliation still
+    // has the exact late receipt and no chance to replay accepted extraction.
+    drop(writer);
+    let mut writer = RelWriter::open_path_current(&path).unwrap();
+    assert_eq!(
+        writer.read_session().native_import_background_receipt(id),
+        Some(&late)
+    );
+    assert!(writer.read_session().native_import_managed_ready(id));
+    writer.yield_native_import_background(id, true).unwrap();
     drop(writer);
     let reopened = RelWriter::open_path_current(&path).unwrap();
     assert_eq!(

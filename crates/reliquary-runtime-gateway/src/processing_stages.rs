@@ -546,7 +546,16 @@ pub(crate) fn run_import_stages(
                     partial_counts[index] = Some(count);
                 }
             }
-            report(stage, state, count);
+            if late_background
+                && stage == ImportStage::HistoricalFreshness
+                && state == StageState::Complete
+            {
+                // The late cohort settles against the current projection, not
+                // by re-publishing the immutable original historical cut.
+                report(stage, StageState::NotConfigured, 0);
+            } else {
+                report(stage, state, count);
+            }
         },
     )?;
     if partial_foreground

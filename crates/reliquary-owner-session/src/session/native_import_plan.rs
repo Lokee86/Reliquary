@@ -185,6 +185,9 @@ impl RelSession {
                     // A copied background tail is discoverable only for this exact
                     // canonical namespace and only when no current epoch owns REL.
                     let mut eligible = Vec::new();
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(i64::MAX));
                     for candidate in self.imports.statuses() {
                         let ImportEpochStatus::Open(start) = candidate else {
                             continue;
@@ -196,13 +199,8 @@ impl RelSession {
                             continue;
                         }
                         let mut runnable = self.native_import_background_ready(&start.import_id);
-                        self.scoped_insomnia_status(Some(&start.import_id), 0, |s| {
-                            runnable |= matches!(
-                                s.state,
-                                reliquary_insomnia_store::InsomniaWorkState::Pending
-                                    | reliquary_insomnia_store::InsomniaWorkState::Failed
-                                    | reliquary_insomnia_store::InsomniaWorkState::Processing
-                            );
+                        self.scoped_insomnia_status(Some(&start.import_id), now, |s| {
+                            runnable |= s.due;
                         })?;
                         if runnable {
                             eligible.push(start);

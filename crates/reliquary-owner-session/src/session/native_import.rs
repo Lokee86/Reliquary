@@ -192,7 +192,29 @@ pub(super) fn validate_native_import_receipts(
                     "foreground admission precedes its exact Archive receipt".into(),
                 ));
             }
-            if let crate::records::import::foreground::Marker::Begin { round, .. } = &record {
+            use crate::records::import::foreground::Marker;
+            let marker_cut = match &record {
+                Marker::Begin { round, .. } => Some((
+                    round.receipt_digest,
+                    round
+                        .eligible
+                        .iter()
+                        .map(|(episode, _)| *episode)
+                        .collect::<Vec<_>>(),
+                )),
+                Marker::Ready { receipt, .. }
+                | Marker::BackgroundReady { receipt, .. }
+                | Marker::ReconcileManaged { receipt, .. } => Some((
+                    receipt.receipt_digest,
+                    receipt
+                        .exceptions
+                        .iter()
+                        .map(|exception| exception.episode_id)
+                        .collect(),
+                )),
+                _ => None,
+            };
+            if let Some((digest, episodes)) = marker_cut {
                 let start = prefix
                     .open_epoch()
                     .ok_or(OwnerSessionError::ManagementConflict)?;
@@ -200,7 +222,7 @@ pub(super) fn validate_native_import_receipts(
                     .ok_or(OwnerSessionError::ManagementConflict)?;
                 if archive
                     .import_receipt_identity(&key)
-                    .is_none_or(|receipt| receipt.receipt_digest != round.receipt_digest)
+                    .is_none_or(|receipt| receipt.receipt_digest != digest)
                 {
                     return Err(OwnerSessionError::ManagementConflict);
                 }
@@ -208,12 +230,15 @@ pub(super) fn validate_native_import_receipts(
                     .import_receipt(&key)?
                     .ok_or(OwnerSessionError::ManagementConflict)?;
                 let mapped = ImportSourceMap::from_receipt(&receipt);
-                for (episode, _) in &round.eligible {
-                    if !native_dream_episode_is_mapped(
-                        archive,
-                        reliquary_archive::EpisodeId(*episode),
-                        |conversation, node| mapped.contains(conversation, node),
-                    )? {
+                let mut observed = std::collections::BTreeSet::new();
+                for episode in episodes {
+                    if !observed.insert(episode)
+                        || !native_dream_episode_is_mapped(
+                            archive,
+                            reliquary_archive::EpisodeId(episode),
+                            |conversation, node| mapped.contains(conversation, node),
+                        )?
+                    {
                         return Err(OwnerSessionError::ManagementConflict);
                     }
                 }

@@ -141,3 +141,7 @@ Archive passage preparation redacts the original whole turn before clipping, acc
 Format conversion and migration commands are specified by the relevant reference/operations owners; this page only identifies the normal runtime ownership boundary.
 
 Perception audit history exposes a content-safe proof of the exact accepted publication version and digest, including checkpoint-only audit records. Verification searches validated history by publication version rather than substituting the newest checkpoint, so later legitimate publishes do not invalidate historical import receipts and a restored or divergent owner cannot falsely satisfy them.
+
+### Native semantic background tails
+
+Foreground-ready semantic work is a durable owner journal record with the source receipt digest, initial attempt boundary, accepted native cohort and exception snapshot. A finished foreground may retain a suspended semantic tail independent of the active import epoch. This is not an Archive-stage-only parked FIFO batch. New imports may progress before late semantic success. Resumption takes a new current semantic cut without altering the original Archive source date or any historical settlement already emitted. Background cohort readiness and managed reconciliation are independently replayable. Read-only reports do not reopen an epoch or perform inference.

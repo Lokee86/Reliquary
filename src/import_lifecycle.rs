@@ -620,7 +620,7 @@ impl ImportLifecycle {
                     .ok_or_else(|| invalid("accepted import missing"))?;
                 if native.state != NativeImportState::Completed
                     && !(journal.native_foreground_digest.is_some()
-                        && instance.inner.native_import_foreground_ready(
+                        && instance.inner.native_import_managed_ready(
                             request.owner.into(),
                             &request.import_id,
                         )?)
